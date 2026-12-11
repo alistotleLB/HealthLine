@@ -1,0 +1,159 @@
+{
+  "id": "t11-qadisha-en-mixed",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T1",
+  "language": "en",
+  "kind": "mixed-pdf",
+  "units": "conventional",
+  "files": [
+    "tune/t11-qadisha-en-mixed.pdf"
+  ],
+  "lab": {
+    "name": "Qadisha Ridge Laboratories",
+    "address": "12 Example Street, Jounieh (invented address)",
+    "phone": "+961 9 000 001"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "QR-25-01290",
+  "collection": {
+    "date": "2025-04-22",
+    "time": "08:05",
+    "printed": "22/04/2025 08:05"
+  },
+  "report": {
+    "date": "2025-04-22",
+    "time": "14:45",
+    "printed": "22/04/2025 14:45"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [
+    2
+  ],
+  "pageCount": 2,
+  "specialCases": [
+    "Mixed PDF: page 1 is text, page 2 is a scanned image"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Glucose (fasting)",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "95",
+      "comparator": null,
+      "number": 95,
+      "unit": "mg/dL",
+      "reference": "70 - 100",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Creatinine",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "0.99",
+      "comparator": null,
+      "number": 0.99,
+      "unit": "mg/dL",
+      "reference": "0.70 - 1.30",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "ALT (SGPT)",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "31",
+      "comparator": null,
+      "number": 31,
+      "unit": "U/L",
+      "reference": "< 41",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Total cholesterol",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "205",
+      "comparator": null,
+      "number": 205,
+      "unit": "mg/dL",
+      "reference": "< 200",
+      "flag": "H",
+      "flagKind": "high"
+    },
+    {
+      "page": 2,
+      "section": "Complete blood count",
+      "label": "WBC",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "7,100",
+      "comparator": null,
+      "number": 7100,
+      "unit": "/µL",
+      "reference": "4,000 - 11,000",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 2,
+      "section": "Complete blood count",
+      "label": "Hemoglobin",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "15.0",
+      "comparator": null,
+      "number": 15,
+      "unit": "g/dL",
+      "reference": "13.5 - 17.5",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 2,
+      "section": "Complete blood count",
+      "label": "Platelets",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "239,000",
+      "comparator": null,
+      "number": 239000,
+      "unit": "/µL",
+      "reference": "150,000 - 400,000",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 2,
+      "section": "Complete blood count",
+      "label": "MCV",
+      "current": true,
+      "date": "2025-04-22",
+      "value": "88.1",
+      "comparator": null,
+      "number": 88.1,
+      "unit": "fL",
+      "reference": "80 - 100",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

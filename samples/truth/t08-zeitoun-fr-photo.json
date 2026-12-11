@@ -1,0 +1,145 @@
+{
+  "id": "t08-zeitoun-fr-photo",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T3",
+  "language": "fr",
+  "kind": "photo-png",
+  "units": "SI",
+  "files": [
+    "tune/t08-zeitoun-fr-photo.png"
+  ],
+  "lab": {
+    "name": "Laboratoire d'Analyses Médicales Bayt Zeitoun",
+    "address": "Rue Imaginaire, Zahlé (adresse fictive)",
+    "phone": "+961 8 000 003"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "printedName": "M. Rami HADDAD",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "BZ/25/05102",
+  "collection": {
+    "date": "2025-08-19",
+    "time": "08:15",
+    "printed": "19/08/2025 à 08h15"
+  },
+  "report": {
+    "date": "2025-08-19",
+    "time": "13:00",
+    "printed": "19/08/2025 à 13h00"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Phone photo PNG of a French report",
+    "Decimal commas"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Glycémie à jeun",
+      "current": true,
+      "date": "2025-08-19",
+      "value": "5,9",
+      "comparator": null,
+      "number": 5.9,
+      "unit": "mmol/L",
+      "reference": "3,9 - 5,8",
+      "flag": "↑",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Hémoglobine glyquée (HbA1c)",
+      "current": true,
+      "date": "2025-08-19",
+      "value": "6,0",
+      "comparator": null,
+      "number": 6,
+      "unit": "%",
+      "reference": "4,0 - 6,0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Créatinine",
+      "current": true,
+      "date": "2025-08-19",
+      "value": "91",
+      "comparator": null,
+      "number": 91,
+      "unit": "µmol/L",
+      "reference": "62 - 106",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "ALAT",
+      "current": true,
+      "date": "2025-08-19",
+      "value": "34",
+      "comparator": null,
+      "number": 34,
+      "unit": "UI/L",
+      "reference": "< 45",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "ASAT",
+      "current": true,
+      "date": "2025-08-19",
+      "value": "27",
+      "comparator": null,
+      "number": 27,
+      "unit": "UI/L",
+      "reference": "< 35",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Gamma GT",
+      "current": true,
+      "date": "2025-08-19",
+      "value": "39",
+      "comparator": null,
+      "number": 39,
+      "unit": "UI/L",
+      "reference": "10 - 71",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "CRP",
+      "current": true,
+      "date": "2025-08-19",
+      "value": "2,1",
+      "comparator": null,
+      "number": 2.1,
+      "unit": "mg/L",
+      "reference": "< 5,0",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

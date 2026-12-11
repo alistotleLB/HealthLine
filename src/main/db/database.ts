@@ -1,0 +1,214 @@
+// Opens the SQLite database and applies ordered migrations.
+// Uses Node/Electron's built-in node:sqlite (no native build). Never import electron here:
+// vitest runs this file in plain Node.
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+export const DB_FILE = 'healthline.db'
+
+interface Migration {
+  version: number
+  name: string
+  sql: string
+}
+
+// Append new migrations at the end; never edit one that has shipped.
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    name: 'initial schema',
+    sql: `
+CREATE TABLE profiles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  date_of_birth TEXT NOT NULL,
+  sex TEXT NOT NULL CHECK (sex IN ('female','male')),
+  is_demo INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE tests (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT,
+  category TEXT NOT NULL,
+  specimen TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('quantitative','qualitative')),
+  default_unit TEXT,
+  loinc TEXT,
+  loinc_verified INTEGER NOT NULL DEFAULT 0,
+  icon TEXT NOT NULL,
+  sort_order INTEGER NOT NULL DEFAULT 0
+);
+
+-- lab_name '' = applies to every lab; otherwise an alias confirmed for that lab only.
+CREATE TABLE test_aliases (
+  id TEXT PRIMARY KEY,
+  test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  lang TEXT NOT NULL CHECK (lang IN ('en','fr','ar')),
+  lab_name TEXT NOT NULL DEFAULT '',
+  UNIQUE (test_id, text, lang, lab_name)
+);
+CREATE INDEX idx_test_aliases_text ON test_aliases(text COLLATE NOCASE);
+
+CREATE TABLE source_files (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  sha256 TEXT NOT NULL,
+  stored_path TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  original_name TEXT NOT NULL,
+  size_bytes INTEGER,
+  added_at TEXT NOT NULL,
+  UNIQUE (profile_id, sha256)
+);
+
+CREATE TABLE reports (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  source_file_id TEXT REFERENCES source_files(id) ON DELETE SET NULL,
+  lab_name TEXT NOT NULL,
+  lab_location TEXT,
+  collected_at TEXT NOT NULL,
+  report_date TEXT,
+  fasting INTEGER,
+  pages INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL CHECK (status IN ('pending_review','confirmed','superseded')),
+  supersedes_report_id TEXT REFERENCES reports(id) ON DELETE SET NULL,
+  accession TEXT,
+  source_kind TEXT NOT NULL CHECK (source_kind IN ('pdf','scan','photo','manual','csv')),
+  pending_note TEXT,
+  confirmed_at TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_reports_profile ON reports(profile_id, status, collected_at);
+
+-- reported_name / reported_text are exactly as printed and are never updated.
+-- value/unit/comparator/ref_* are the working fields; every change to them is logged in corrections.
+CREATE TABLE results (
+  id TEXT PRIMARY KEY,
+  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  test_id TEXT REFERENCES tests(id),
+  position INTEGER NOT NULL DEFAULT 0,
+  reported_name TEXT NOT NULL,
+  reported_text TEXT NOT NULL,
+  value REAL,
+  comparator TEXT CHECK (comparator IS NULL OR comparator IN ('<','<=','>','>=')),
+  unit TEXT,
+  ref_text TEXT,
+  ref_low REAL,
+  ref_high REAL,
+  lab_flag TEXT,
+  qualitative TEXT,
+  specimen TEXT,
+  method TEXT,
+  fasting INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('pending','confirmed')),
+  page INTEGER,
+  bbox TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_results_profile_test ON results(profile_id, test_id, status);
+CREATE INDEX idx_results_report ON results(report_id, position);
+
+CREATE TABLE corrections (
+  id TEXT PRIMARY KEY,
+  result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_corrections_result ON corrections(result_id, created_at);
+-- Append-only edit history.
+CREATE TRIGGER corrections_no_update BEFORE UPDATE ON corrections
+BEGIN SELECT RAISE(ABORT, 'corrections are append-only'); END;
+-- The printed text is never altered.
+CREATE TRIGGER results_reported_immutable BEFORE UPDATE OF reported_text, reported_name ON results
+WHEN NEW.reported_text IS NOT OLD.reported_text OR NEW.reported_name IS NOT OLD.reported_name
+BEGIN SELECT RAISE(ABORT, 'reported text is never altered'); END;
+
+CREATE TABLE ai_outputs (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  report_id TEXT REFERENCES reports(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  model TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  input_json TEXT NOT NULL,
+  evidence_json TEXT NOT NULL,
+  outdated INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_ai_outputs_profile ON ai_outputs(profile_id, kind, created_at);
+
+CREATE TABLE timeline_events (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  starts_at TEXT NOT NULL,
+  ends_at TEXT,
+  details TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE retest_reminders (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  test_id TEXT NOT NULL REFERENCES tests(id),
+  due_date TEXT NOT NULL,
+  note TEXT,
+  done_at TEXT,
+  created_at TEXT NOT NULL
+);
+`
+  }
+]
+
+export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version
+
+export function currentSchemaVersion(db: DatabaseSync): number {
+  const row = db.prepare('SELECT MAX(version) AS v FROM schema_version').get() as { v: number | null } | undefined
+  return row?.v ?? 0
+}
+
+/** Applies every migration newer than the stored version, each in its own transaction. Safe to call repeatedly. */
+export function migrate(db: DatabaseSync): number {
+  db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
+  const from = currentSchemaVersion(db)
+  for (const m of MIGRATIONS) {
+    if (m.version <= from) continue
+    db.exec('BEGIN')
+    try {
+      db.exec(m.sql)
+      db.prepare('INSERT INTO schema_version (version, name, applied_at) VALUES (?, ?, ?)').run(m.version, m.name, new Date().toISOString())
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
+  return currentSchemaVersion(db)
+}
+
+/** Opens <dataDir>/healthline.db (creating dataDir and dataDir/files), WAL mode, foreign keys on, migrated. */
+export function openDatabase(dataDir: string): DatabaseSync {
+  mkdirSync(join(dataDir, 'files'), { recursive: true })
+  const db = new DatabaseSync(join(dataDir, DB_FILE))
+  db.exec('PRAGMA journal_mode = WAL')
+  db.exec('PRAGMA foreign_keys = ON')
+  db.exec('PRAGMA busy_timeout = 5000')
+  migrate(db)
+  return db
+}

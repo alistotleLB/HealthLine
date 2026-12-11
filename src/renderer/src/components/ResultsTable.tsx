@@ -1,0 +1,305 @@
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { changeQuality, rateConcern, type ChangeQuality } from '../../../core/concern'
+import type { RangeStatus, ResultRow } from '../../../shared/types'
+import { measureDecimals, fmtPct, fmtRate, fmtShortDate, fmtSigned, rateBasis, fmtValue } from '../lib/format'
+import { Ruler } from './Ruler'
+import { StatusPill } from './StatusPill'
+import { TestIcon } from './TestIcon'
+
+export type ForcedState = 'hover' | 'focus'
+
+function valueDecimals(row: ResultRow): number {
+  const all = row.history.map((h) => measureDecimals(h.measure))
+  if (row.measure) all.push(measureDecimals(row.measure))
+  return all.length ? Math.max(...all) : 0
+}
+
+/** Words for a change's direction against the lab range (N-007). Red or green is never the only signal. */
+export function changeWords(quality: ChangeQuality, status: RangeStatus): string | null {
+  const outside = status === 'high' || status === 'low'
+  if (quality === 'better') return outside ? 'Moving back toward the lab range' : 'Moving away from the edges of the lab range'
+  if (quality === 'worse') return outside ? 'Moving further outside the lab range' : 'Moving toward the edge of the lab range'
+  return null
+}
+
+export function ChangeCell({ row }: { row: ResultRow }) {
+  if (!row.previous) return <span className="muted">First result</span>
+  if (!row.change || !row.measure) return <span className="muted">Not comparable</span>
+  const dec = Math.max(measureDecimals(row.measure), measureDecimals(row.previous.measure))
+  const abs = Number(row.change.abs.toFixed(dec))
+  if (abs === 0) return <span>No change</span>
+  const pct = fmtPct(row.change.pct)
+  const quality = changeQuality(row.previous.measure, row.measure, row.ref)
+  const words = changeWords(quality, row.status)
+  return (
+    <span className="change" title={words ?? undefined} data-quality={quality}>
+      <span aria-hidden="true" className={`change-arrow is-${quality}`}>
+        {/* Not colour alone (N-007): worse is a filled arrow, better and neutral an outlined one. */}
+        {quality !== 'neutral' ? (abs > 0 ? '▲' : '▼') : abs > 0 ? '△' : '▽'}
+      </span>
+      {fmtSigned(row.change.abs, dec)}
+      {pct && <span className="change-pct"> ({pct})</span>}
+      {words && <span className="sr-only">. {words}</span>}
+    </span>
+  )
+}
+
+export function RateCell({ row }: { row: ResultRow }) {
+  const rate = row.rate
+  const concern = rateConcern(rate, row.measure, row.ref)
+  return (
+    <div className="stack">
+      {rate.status === 'ok' ? (
+        concern.concerning ? (
+          <span className="rate rate-concern" title={concern.reason} data-concern="true">
+            <span aria-hidden="true" className="rate-arrow">
+              {rate.perYear > 0 ? '▲' : '▼'}
+            </span>
+            {fmtRate(rate.perYear, valueDecimals(row))} <span className="unit">/ yr</span>
+            <span className="sr-only">. Concerning rate. {concern.reason}</span>
+          </span>
+        ) : (
+          <span className="rate" data-concern="false">
+            {fmtRate(rate.perYear, valueDecimals(row))} <span className="unit">/ yr</span>
+          </span>
+        )
+      ) : (
+        <span>Too few results</span>
+      )}
+      <span className="caption">{rateBasis(rate)}</span>
+    </div>
+  )
+}
+
+export function ResultRowView({
+  row,
+  reportDate,
+  selected,
+  focusable,
+  forced,
+  onSelect,
+  rowRef
+}: {
+  row: ResultRow
+  reportDate: string
+  selected: boolean
+  focusable: boolean
+  forced?: ForcedState
+  onSelect?: () => void
+  rowRef?: (el: HTMLTableRowElement | null) => void
+}) {
+  const out = row.status === 'high' || row.status === 'low'
+  const cls = ['row', selected && 'is-selected', out && 'is-out', forced === 'hover' && 'force-hover', forced === 'focus' && 'force-focus']
+    .filter(Boolean)
+    .join(' ')
+  return (
+    <tr
+      ref={rowRef}
+      className={cls}
+      aria-selected={selected}
+      tabIndex={focusable ? 0 : -1}
+      onClick={onSelect}
+      data-row-id={row.rowId}
+    >
+      <th scope="row" className="c-test">
+        <span className="test-cell">
+          <TestIcon icon={row.test.icon} />
+          <span className="stack">
+            <span className="test-name">{row.test.name}</span>
+            {row.calculated && (
+              // The table shows the short name, as in the mockup; the side column gives the full formula and source.
+              <span className="caption" title={row.calculated.formula}>
+                Calculated, {row.calculated.formula.replace(/\s*\(.*\)\s*$/, '')}
+              </span>
+            )}
+          </span>
+        </span>
+      </th>
+      {row.measure ? (
+        <>
+          <td className="c-result num">
+            <span className="value">{fmtValue(row.measure)}</span>
+          </td>
+          <td className="c-unit">
+            <span className="unit">{row.measure.unit}</span>
+          </td>
+        </>
+      ) : (
+        <td className="c-result c-qual" colSpan={2}>
+          <span className="value qualitative">{row.qualitative ?? '—'}</span>
+        </td>
+      )}
+      <td className="c-range num">{row.ref ? row.ref.text : <span className="muted">None given</span>}</td>
+      <td className="c-prev num">
+        {row.previous ? (
+          <div className="stack">
+            <span>{fmtValue(row.previous.measure)}</span>
+            <span className="caption">{fmtShortDate(row.previous.collectedAt, reportDate)}</span>
+          </div>
+        ) : (
+          <span className="muted">{'—'}</span>
+        )}
+      </td>
+      <td className="c-ruler">
+        <Ruler measure={row.measure} refRange={row.ref} status={row.status} />
+      </td>
+      <td className="c-change num">
+        <ChangeCell row={row} />
+      </td>
+      <td className="c-rate num">
+        <RateCell row={row} />
+      </td>
+      <td className="c-flag">
+        {row.calculated && !row.ref ? (
+          // A calculated value has no lab range and no lab flag.
+          <span className="muted" aria-label="No lab flag for a calculated value">
+            {'—'}
+          </span>
+        ) : (
+          <StatusPill status={row.status} labFlag={row.labFlag} />
+        )}
+      </td>
+    </tr>
+  )
+}
+
+export function TableHead() {
+  return (
+    <thead>
+      <tr>
+        <th scope="col" className="c-test">
+          Test
+        </th>
+        <th scope="col" className="c-result num">
+          Result
+        </th>
+        <th scope="col" className="c-unit">
+          <span className="sr-only">Unit</span>
+        </th>
+        <th scope="col" className="c-range num">
+          Lab range
+        </th>
+        <th scope="col" className="c-prev num">
+          vs previous
+        </th>
+        <th scope="col" className="c-ruler">
+          Position in range
+        </th>
+        <th scope="col" className="c-change num">
+          Change
+        </th>
+        <th scope="col" className="c-rate num">
+          Rate per year
+        </th>
+        <th scope="col" className="c-flag">
+          Lab flag
+        </th>
+      </tr>
+    </thead>
+  )
+}
+
+export function ResultsTable({
+  rows,
+  reportDate,
+  selectedId,
+  onSelect,
+  onOpen,
+  label,
+  focusOnMount,
+  onFocused
+}: {
+  rows: ResultRow[]
+  reportDate: string
+  selectedId: string | null
+  onSelect: (rowId: string) => void
+  onOpen: (rowId: string) => void
+  label: string
+  focusOnMount?: boolean
+  onFocused?: () => void
+}) {
+  const refs = useRef(new Map<string, HTMLTableRowElement>())
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [overflowing, setOverflowing] = useState(false)
+
+  // In narrow windows or at 200% the table scrolls sideways; the flag column stays pinned at the right edge
+  // and a shadow shows that more columns sit underneath.
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const check = (): void => setOverflowing(el.scrollWidth > el.clientWidth + 1)
+    check()
+    const ro = new ResizeObserver(check)
+    ro.observe(el)
+    if (el.firstElementChild) ro.observe(el.firstElementChild)
+    return () => ro.disconnect()
+  }, [])
+  const focusNext = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (focusNext.current && focusNext.current === selectedId) {
+      const el = refs.current.get(selectedId)
+      el?.focus()
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      focusNext.current = null
+    }
+  }, [selectedId])
+
+  useEffect(() => {
+    // Coming back from a test's history: put keyboard focus back on the row the user left from.
+    if (!focusOnMount || !selectedId) return
+    const el = refs.current.get(selectedId)
+    el?.focus()
+    el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    onFocused?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusOnMount])
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTableSectionElement>): void => {
+    if (!rows.length) return
+    const i = Math.max(0, rows.findIndex((r) => r.rowId === selectedId))
+    let next = -1
+    if (e.key === 'ArrowDown') next = Math.min(rows.length - 1, i + 1)
+    else if (e.key === 'ArrowUp') next = Math.max(0, i - 1)
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = rows.length - 1
+    else if (e.key === 'Enter' && selectedId) {
+      e.preventDefault()
+      onOpen(selectedId)
+      return
+    }
+    if (next < 0) return
+    e.preventDefault()
+    const id = rows[next].rowId
+    if (id === selectedId) return
+    focusNext.current = id
+    onSelect(id)
+  }
+
+  return (
+    <div ref={scrollRef} className={overflowing ? 'table-scroll is-overflowing' : 'table-scroll'}>
+      <table className="results" role="grid" aria-label={label} aria-readonly="true">
+        <TableHead />
+        <tbody onKeyDown={onKeyDown}>
+          {rows.map((row, idx) => {
+            const selected = row.rowId === selectedId
+            return (
+              <ResultRowView
+                key={row.rowId}
+                row={row}
+                reportDate={reportDate}
+                selected={selected}
+                focusable={selected || (selectedId === null && idx === 0)}
+                onSelect={() => onSelect(row.rowId)}
+                rowRef={(el) => {
+                  if (el) refs.current.set(row.rowId, el)
+                  else refs.current.delete(row.rowId)
+                }}
+              />
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}

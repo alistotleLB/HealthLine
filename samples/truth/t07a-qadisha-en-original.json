@@ -1,0 +1,115 @@
+{
+  "id": "t07a-qadisha-en-original",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T1",
+  "language": "en",
+  "kind": "text-pdf",
+  "units": "conventional",
+  "files": [
+    "tune/t07a-qadisha-en-original.pdf"
+  ],
+  "lab": {
+    "name": "Qadisha Ridge Laboratories",
+    "address": "12 Example Street, Jounieh (invented address)",
+    "phone": "+961 9 000 001"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "QR-25-04418",
+  "collection": {
+    "date": "2025-11-04",
+    "time": "08:00",
+    "printed": "04/11/2025 08:00"
+  },
+  "report": {
+    "date": "2025-11-05",
+    "time": "11:00",
+    "printed": "05/11/2025 11:00"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Original report later superseded by t07b (same accession)"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Iron studies",
+      "label": "Serum iron",
+      "current": true,
+      "date": "2025-11-04",
+      "value": "52",
+      "comparator": null,
+      "number": 52,
+      "unit": "µg/dL",
+      "reference": "65 - 175",
+      "flag": "L",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Iron studies",
+      "label": "TIBC",
+      "current": true,
+      "date": "2025-11-04",
+      "value": "380",
+      "comparator": null,
+      "number": 380,
+      "unit": "µg/dL",
+      "reference": "250 - 450",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Iron studies",
+      "label": "Transferrin saturation",
+      "current": true,
+      "date": "2025-11-04",
+      "value": "14",
+      "comparator": null,
+      "number": 14,
+      "unit": "%",
+      "reference": "20 - 50",
+      "flag": "L",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Iron studies",
+      "label": "Ferritin",
+      "current": true,
+      "date": "2025-11-04",
+      "value": "18",
+      "comparator": null,
+      "number": 18,
+      "unit": "ng/mL",
+      "reference": "30 - 400",
+      "flag": "L",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Iron studies",
+      "label": "Vitamin B12",
+      "current": true,
+      "date": "2025-11-04",
+      "value": "389",
+      "comparator": null,
+      "number": 389,
+      "unit": "pg/mL",
+      "reference": "197 - 771",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

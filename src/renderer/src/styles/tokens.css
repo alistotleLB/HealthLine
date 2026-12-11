@@ -1,0 +1,90 @@
+/* HealthLine design tokens. The one place colours, type, spacing, radius, lines and shadows are defined.
+   Direction (PROJECT.md): the approved mockup's look with BUILD.md section 5 rules.
+   Yellow = selected / current / main action only. Red = outside, or moving toward / near a concerning range edge;
+   green = inside, or moving away from the edges (Ali, N-007 to N-010). Red is never the only signal: a word, arrow or accessible text goes with it. */
+
+:root {
+  /* Surfaces */
+  --paper: #f3f4f0; /* page background */
+  --panel: #ffffff; /* panels, table, side column */
+  --header: #151922; /* ink header bar */
+  --hover: #f4f5f1; /* row hover */
+  --sunken: #f4f5f2; /* quiet fills inside panels */
+  --note: #edf1f5; /* the plain-sentence box under the trend chart */
+  --backdrop: rgba(17, 19, 21, 0.45); /* behind dialogs */
+
+  /* Text */
+  --ink: #111315; /* text, rules, secondary buttons */
+  --muted: #555a5f; /* units, captions, secondary text on white and paper (>= 6:1 on white) */
+  --muted-on-yellow: #3f4448; /* secondary text inside a selected row */
+  --on-header: #f3f4f0; /* text on the ink header */
+  --on-header-muted: #b9bec6; /* inactive nav text on the header (>= 8:1) */
+
+  /* Signal yellow: selection, current nav item, primary action */
+  --signal: #ffd21f;
+  --signal-pale: #fff6d1; /* selected row fill */
+  --signal-edge: #e8b800; /* selected row outline, chart line accents */
+  --signal-ink: #8a6a00; /* yellow-family line on white, >= 4.5:1 */
+
+  /* Status */
+  --alarm: #b42a18; /* outside the lab range, worse changes, concerning rates (>= 5.9:1 on white and selected yellow). Always with a word or arrow */
+  --alarm-pale: #fbe8e4;
+  --ok: #1e6b3a; /* "In range" text, better-change arrows (>= 6:1 on white and selected yellow) */
+  --ok-pale: #e4f2e7;
+  --ai: #4b3a8c; /* AI summary heading */
+  --ai-pale: #f1eefb; /* AI summary box */
+  --ai-edge: #ddd6f3;
+
+  /* Range ruler and trend chart */
+  --track: #e3e6e8;
+  --band: #9fd2aa; /* ruler: middle of the lab range */
+  --zone-near: #f2b35b; /* ruler: amber step of the gradual transition toward a concerning edge */
+  --zone: #e05a47; /* ruler: beyond a concerning edge, on every row */
+  --chart-ok: #e3f2e6; /* trend chart background: middle of the lab range */
+  --chart-near: #fbe2b6; /* trend chart background: nearing a concerning edge */
+  --chart-out: #f8d5cd; /* trend chart background: beyond a concerning edge */
+
+  /* Lines */
+  --rule: #e5e7e2; /* between rows */
+  --rule-strong: #cfd2ca; /* panel edges, control outlines */
+  --focus: #111315; /* 2 px focus outline on light surfaces */
+  --focus-on-header: #ffd21f; /* 2 px focus outline on the ink header */
+
+  /* Test icon colours (identify the test family; they carry no status) */
+  --icon-orange: #c2560c;
+  --icon-rose: #b5306e;
+  --icon-blue: #2459b8;
+  --icon-teal: #0f6f68;
+  --icon-purple: #6d3fc0;
+  --icon-gold: #a86b00;
+
+  /* Type. One family; Arabic falls back to Segoe UI. Sizes are a closed set. */
+  --font-text: 'Inter', 'Segoe UI', system-ui, sans-serif;
+  --fs-caption: 0.8125rem; /* 13 px: units, captions, column headers. Never smaller */
+  --fs-body: 0.9375rem; /* 15 px: body and table text, navigation */
+  --fs-value: 1.25rem; /* 20 px: result value in the table, app name */
+  --fs-title: 1.5rem; /* 24 px: lab name, side-column test name, section titles */
+  --fs-big: 2.125rem; /* 34 px: selected test value */
+  --fs-masthead: 2.875rem; /* 46 px: masthead day */
+  --lh-body: 1.35;
+
+  /* Spacing: 4 px scale */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 20px;
+  --s6: 24px;
+  --s8: 32px;
+
+  /* Shape */
+  --radius: 10px; /* panels, date block, selected row */
+  --radius-sm: 7px; /* buttons, chips, pills, inputs */
+  --shadow-panel: 0 1px 2px rgba(17, 19, 21, 0.05), 0 2px 10px rgba(17, 19, 21, 0.04);
+  --shadow-float: 0 10px 32px rgba(17, 19, 21, 0.22), 0 2px 6px rgba(17, 19, 21, 0.12);
+
+  /* Layout */
+  --side-width: 340px;
+  --header-height: 60px;
+  --target: 32px; /* minimum click target */
+}

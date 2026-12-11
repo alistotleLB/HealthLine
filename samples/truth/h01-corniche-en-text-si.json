@@ -1,0 +1,186 @@
+{
+  "id": "h01-corniche-en-text-si",
+  "synthetic": true,
+  "split": "holdout",
+  "layout": "T5",
+  "language": "en",
+  "kind": "text-pdf",
+  "units": "SI",
+  "files": [
+    "holdout/h01-corniche-en-text-si.pdf"
+  ],
+  "lab": {
+    "name": "Corniche Point Diagnostics",
+    "address": "Fictional Seafront Road, Saida",
+    "phone": "+961 7 000 005"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "CPD-0318-0442",
+  "collection": {
+    "date": "2025-03-18",
+    "time": "09:20",
+    "printed": "18-Mar-2025 09:20"
+  },
+  "report": {
+    "date": "2025-03-18",
+    "time": "17:00",
+    "printed": "18-Mar-2025 17:00"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Bounded value \"<0.01\" (unseen layout)",
+    "SI units"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Cardiac and inflammation",
+      "label": "Troponin I, high sensitivity",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "<0.01",
+      "comparator": "<",
+      "number": 0.01,
+      "unit": "µg/L",
+      "reference": "< 0.04",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Cardiac and inflammation",
+      "label": "C-reactive protein",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "1.8",
+      "comparator": null,
+      "number": 1.8,
+      "unit": "mg/L",
+      "reference": "< 5.0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Glucose, fasting",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "6.1",
+      "comparator": null,
+      "number": 6.1,
+      "unit": "mmol/L",
+      "reference": "3.9 - 5.6",
+      "flag": "▲ High",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Creatinine",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "97",
+      "comparator": null,
+      "number": 97,
+      "unit": "µmol/L",
+      "reference": "62 - 115",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "eGFR (CKD-EPI 2021)",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "84",
+      "comparator": null,
+      "number": 84,
+      "unit": "mL/min/1.73m²",
+      "reference": "> 60",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Sodium",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "141",
+      "comparator": null,
+      "number": 141,
+      "unit": "mmol/L",
+      "reference": "136 - 145",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Potassium",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "4.6",
+      "comparator": null,
+      "number": 4.6,
+      "unit": "mmol/L",
+      "reference": "3.5 - 5.1",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Cholesterol, total",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "4.9",
+      "comparator": null,
+      "number": 4.9,
+      "unit": "mmol/L",
+      "reference": "< 5.2",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Ferritin",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "66",
+      "comparator": null,
+      "number": 66,
+      "unit": "µg/L",
+      "reference": "30 - 400",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "PSA, total",
+      "current": true,
+      "date": "2025-03-18",
+      "value": "0.62",
+      "comparator": null,
+      "number": 0.62,
+      "unit": "µg/L",
+      "reference": "< 4.0",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

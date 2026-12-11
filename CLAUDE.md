@@ -1,0 +1,19 @@
+# HealthLine: map and rules
+
+Read `PROJECT.md` first (state, decisions, design direction). Requirements: `BUILD.md`.
+
+## Map
+- `src/shared/` types and the `window.healthline` API contract (types.ts, api.ts). Change it only on purpose; both sides depend on it.
+- `src/core/` pure calculations (trend, eGFR, ranges, ruler geometry). No I/O. Every function has unit tests in `tests/unit/`.
+- `src/main/` Electron main: `db/` is the only code that touches SQLite (`node:sqlite`); `services/` builds view models; `ipc.ts` registers handlers.
+- `src/preload/` exposes the API. `src/renderer/` React UI; it never imports Electron or Node.
+- `tools/samples/` synthetic report generator. `samples/` its output.
+- `tests/unit` (vitest), `tests/e2e` (Playwright against the built app in `out/`).
+
+## Rules that break things when missed
+- Only confirmed results feed charts, calculations and AI. Reported text is never altered; corrections are stored beside it.
+- The language model never does arithmetic or supplies conversion factors.
+- No better-sqlite3 or other native modules: no C++ tools on this PC.
+- Synthetic data only. Tests set HEALTHLINE_DATA_DIR to a folder under `.test-data/`.
+- No system dialogs (`alert`, `confirm`, `dialog.showMessageBox`); the app's own dialogs only.
+- Version lives only in package.json.

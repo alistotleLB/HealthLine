@@ -1,0 +1,59 @@
+{
+  "id": "t09b-qadisha-en-sameday-pm",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T1",
+  "language": "en",
+  "kind": "text-pdf",
+  "units": "conventional",
+  "files": [
+    "tune/t09b-qadisha-en-sameday-pm.pdf"
+  ],
+  "lab": {
+    "name": "Qadisha Ridge Laboratories",
+    "address": "12 Example Street, Jounieh (invented address)",
+    "phone": "+961 9 000 001"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "QR-25-05561",
+  "collection": {
+    "date": "2025-12-01",
+    "time": "16:15",
+    "printed": "01/12/2025 16:15"
+  },
+  "report": {
+    "date": "2025-12-01",
+    "time": "18:30",
+    "printed": "01/12/2025 18:30"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Same-day draw 2 of 2: same glucose value as t09a, different collection time and accession"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Glucose",
+      "current": true,
+      "date": "2025-12-01",
+      "value": "112",
+      "comparator": null,
+      "number": 112,
+      "unit": "mg/dL",
+      "reference": "70 - 100",
+      "flag": "H",
+      "flagKind": "high"
+    }
+  ]
+}

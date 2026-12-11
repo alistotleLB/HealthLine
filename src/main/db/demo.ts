@@ -1,0 +1,183 @@
+// Invented demo profile. Every name, lab, value and text below is made up for illustration;
+// it reproduces the approved mockup (docs/mockups/approved-home.webp). The profile is isDemo: true.
+import { parseRefRange } from '../../core/calc'
+import type { Comparator, Profile } from '../../shared/types'
+import { CATALOGUE } from './catalogue'
+import type { Store } from './store'
+
+export const DEMO_LAB = 'Laboratoire Al-Manara' // invented
+export const DEMO_LOCATION = 'Beirut'
+
+// Five confirmed collections (local time of the draw).
+const REPORTS = [
+  { key: 'r1', collectedAt: '2024-06-18T08:05:00', confirmedAt: '2024-06-19T18:20:00' },
+  { key: 'r2', collectedAt: '2025-03-06T07:55:00', confirmedAt: '2025-03-07T19:02:00' },
+  { key: 'r3', collectedAt: '2025-11-20T08:10:00', confirmedAt: '2025-11-21T17:45:00' },
+  { key: 'r4', collectedAt: '2026-05-12T07:50:00', confirmedAt: '2026-05-13T20:10:00' },
+  { key: 'r5', collectedAt: '2026-11-28T07:40:00', confirmedAt: '2026-11-29T09:15:00' }
+] as const
+
+type Key = (typeof REPORTS)[number]['key']
+
+interface DemoTest {
+  testId: string
+  reportedName: string // the lab's own label
+  unit: string
+  ref: string // as printed
+  values: Partial<Record<Key, string>> // as printed
+}
+
+// Row order matches the mockup. Lab flags are derived from the printed range below (H / L).
+const TESTS: DemoTest[] = [
+  { testId: 'ferritin', reportedName: 'Ferritine', unit: 'ng/mL', ref: '30 - 400', values: { r1: '126', r2: '112', r3: '84', r4: '61', r5: '38' } },
+  { testId: 'haemoglobin', reportedName: 'Hémoglobine', unit: 'g/dL', ref: '13.5 - 17.5', values: { r1: '14.6', r2: '14.3', r3: '14.5', r4: '14.4', r5: '13.9' } },
+  { testId: 'ldl', reportedName: 'Cholestérol LDL', unit: 'mg/dL', ref: '< 130', values: { r2: '122', r3: '134', r4: '136', r5: '142' } },
+  { testId: 'hdl', reportedName: 'Cholestérol HDL', unit: 'mg/dL', ref: '> 40', values: { r2: '51', r3: '50', r4: '49', r5: '47' } },
+  { testId: 'triglycerides', reportedName: 'Triglycérides', unit: 'mg/dL', ref: '< 150', values: { r2: '142', r3: '125', r4: '131', r5: '118' } },
+  { testId: 'glucose-fasting', reportedName: 'Glycémie à jeun', unit: 'mg/dL', ref: '70 - 99', values: { r1: '91', r2: '94', r3: '92', r4: '93', r5: '96' } },
+  { testId: 'hba1c', reportedName: 'HbA1c', unit: '%', ref: '< 5.7', values: { r3: '5.4', r4: '5.5', r5: '5.6' } },
+  { testId: 'tsh', reportedName: 'TSH us', unit: 'mIU/L', ref: '0.40 - 4.00', values: { r1: '2.61', r2: '2.45', r3: '2.20', r4: '2.34', r5: '2.10' } },
+  { testId: 'vitamin-d', reportedName: '25-OH Vitamine D', unit: 'ng/mL', ref: '30 - 100', values: { r3: '17', r4: '19', r5: '24' } },
+  { testId: 'creatinine', reportedName: 'Créatinine', unit: 'mg/dL', ref: '0.70 - 1.30', values: { r1: '0.91', r2: '0.93', r3: '0.96', r4: '0.95', r5: '0.98' } },
+  { testId: 'alt', reportedName: 'ALAT (SGPT)', unit: 'U/L', ref: '< 41', values: { r1: '24', r2: '26', r3: '25', r4: '28', r5: '31' } }
+]
+
+function flagFor(value: number, low: number | null, high: number | null): string | null {
+  if (low !== null && value < low) return 'L'
+  if (high !== null && value > high) return 'H'
+  return null
+}
+
+/** Creates the invented demo profile with its reports, results, AI summary and reminder. Returns the profile. */
+export function createDemoProfile(store: Store): Profile {
+  return store.transaction(() => {
+    if (!store.getTest('ferritin')) store.seedCatalogue(CATALOGUE)
+    const profile = store.createProfile({ name: 'Karim H.', dateOfBirth: '1984-03-14', sex: 'male' }, { isDemo: true })
+    const reportIds = {} as Record<Key, string>
+    const resultIds: Record<string, Partial<Record<Key, string>>> = {}
+
+    for (const r of REPORTS) {
+      reportIds[r.key] = store.createReport({
+        profileId: profile.id,
+        labName: DEMO_LAB,
+        labLocation: DEMO_LOCATION,
+        collectedAt: r.collectedAt,
+        reportDate: r.collectedAt.slice(0, 10),
+        fasting: true,
+        pages: 2,
+        status: 'confirmed',
+        sourceKind: 'pdf',
+        confirmedAt: r.confirmedAt
+      })
+    }
+
+    TESTS.forEach((t, position) => {
+      const range = parseRefRange(t.ref)
+      resultIds[t.testId] = {}
+      for (const r of REPORTS) {
+        const printed = t.values[r.key]
+        if (printed === undefined) continue
+        const value = Number(printed)
+        resultIds[t.testId][r.key] = store.addResult({
+          reportId: reportIds[r.key],
+          profileId: profile.id,
+          testId: t.testId,
+          position,
+          reportedName: t.reportedName,
+          reportedText: printed,
+          value,
+          comparator: null,
+          unit: t.unit,
+          refText: t.ref,
+          refLow: range?.low ?? null,
+          refHigh: range?.high ?? null,
+          labFlag: flagFor(value, range?.low ?? null, range?.high ?? null),
+          specimen: t.testId === 'haemoglobin' || t.testId === 'hba1c' ? 'whole blood' : 'serum',
+          fasting: true,
+          status: 'confirmed',
+          page: position < 6 ? 1 : 2
+        })
+      }
+    })
+
+    // Two reports waiting for review. Their rows are pending and must never feed calculations.
+    const pendingScan = store.createReport({
+      profileId: profile.id,
+      labName: DEMO_LAB,
+      labLocation: DEMO_LOCATION,
+      collectedAt: '2023-09-03T08:00:00',
+      reportDate: '2023-09-04',
+      fasting: null,
+      pages: 2,
+      status: 'pending_review',
+      sourceKind: 'scan',
+      pendingNote: '3 fields uncertain'
+    })
+    const pendingRows: { report: string; testId: string; name: string; text: string; unit: string; ref: string; c?: Comparator }[] = [
+      { report: pendingScan, testId: 'ferritin', name: 'Ferritine', text: '310', unit: 'ng/mL', ref: '30 - 400' },
+      { report: pendingScan, testId: 'ldl', name: 'Cholestérol LDL', text: '98', unit: 'mg/dL', ref: '< 130' },
+      { report: pendingScan, testId: 'vitamin-d', name: '25-OH Vitamine D', text: '41', unit: 'ng/mL', ref: '30 - 100' }
+    ]
+    const pendingPhoto = store.createReport({
+      profileId: profile.id,
+      labName: DEMO_LAB,
+      labLocation: DEMO_LOCATION,
+      collectedAt: '2022-01-14T09:30:00',
+      reportDate: '2022-01-14',
+      fasting: null,
+      pages: 1,
+      status: 'pending_review',
+      sourceKind: 'photo',
+      pendingNote: 'possible duplicate'
+    })
+    pendingRows.push(
+      { report: pendingPhoto, testId: 'glucose-fasting', name: 'Glycémie à jeun', text: '104', unit: 'mg/dL', ref: '70 - 99' },
+      { report: pendingPhoto, testId: 'ferritin', name: 'Ferritine', text: '205', unit: 'ng/mL', ref: '30 - 400' }
+    )
+    pendingRows.forEach((p, position) => {
+      const range = parseRefRange(p.ref)
+      store.addResult({
+        reportId: p.report,
+        profileId: profile.id,
+        testId: p.testId,
+        position,
+        reportedName: p.name,
+        reportedText: p.text,
+        value: Number(p.text),
+        comparator: p.c ?? null,
+        unit: p.unit,
+        refText: p.ref,
+        refLow: range?.low ?? null,
+        refHigh: range?.high ?? null,
+        status: 'pending',
+        page: 1
+      })
+    })
+
+    // Saved AI summary (invented text, as in the mockup).
+    const ldlHigh = (['r3', 'r4', 'r5'] as Key[]).map((k) => resultIds.ldl[k]!)
+    const ferritinAll = REPORTS.map((r) => resultIds.ferritin[r.key]!)
+    store.saveAiOutput({
+      profileId: profile.id,
+      reportId: reportIds.r5,
+      kind: 'report_summary',
+      model: 'demo - invented text',
+      createdAt: '2026-11-29T09:16:00.000Z',
+      text:
+        'LDL cholesterol has been above the lab range on three reports in a row. Ferritin is in range but lower at each of five tests. Both are worth asking your doctor about.',
+      input: { note: 'Demo profile: invented text, no model was called.' },
+      evidence: [
+        { label: 'LDL cholesterol above the lab range', resultIds: ldlHigh },
+        { label: 'Ferritin lower at each test', resultIds: ferritinAll }
+      ]
+    })
+
+    store.addRetestReminder({ profileId: profile.id, testId: 'vitamin-d', dueDate: '2027-02-28', note: 'Recheck vitamin D in 3 months (invented).' })
+    return profile
+  })
+}
+
+/** Returns the demo profile, creating it if missing. */
+export function ensureDemoProfile(store: Store): Profile {
+  return store.findDemoProfile() ?? createDemoProfile(store)
+}

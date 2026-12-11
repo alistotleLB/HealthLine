@@ -1,0 +1,217 @@
+{
+  "id": "t03-qadisha-en-scan-si",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T1",
+  "language": "en",
+  "kind": "scan-pdf",
+  "units": "SI",
+  "files": [
+    "tune/t03-qadisha-en-scan-si.pdf"
+  ],
+  "lab": {
+    "name": "Qadisha Ridge Laboratories",
+    "address": "12 Example Street, Jounieh (invented address)",
+    "phone": "+961 9 000 001"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "QR-25-02210",
+  "collection": {
+    "date": "2025-09-03",
+    "time": "08:25",
+    "printed": "03/09/2025 08:25"
+  },
+  "report": {
+    "date": "2025-09-03",
+    "time": "16:10",
+    "printed": "03/09/2025 16:10"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [
+    1
+  ],
+  "pageCount": 1,
+  "specialCases": [
+    "Bounded value \"<0.01\"",
+    "SI units (mmol/L, µmol/L)",
+    "Image-only scan PDF"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Glucose (fasting)",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "5.4",
+      "comparator": null,
+      "number": 5.4,
+      "unit": "mmol/L",
+      "reference": "3.9 - 5.6",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Urea",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "5.8",
+      "comparator": null,
+      "number": 5.8,
+      "unit": "mmol/L",
+      "reference": "2.5 - 7.5",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Creatinine",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "93",
+      "comparator": null,
+      "number": 93,
+      "unit": "µmol/L",
+      "reference": "62 - 115",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Uric acid",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "398",
+      "comparator": null,
+      "number": 398,
+      "unit": "µmol/L",
+      "reference": "202 - 416",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Potassium",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "4.1",
+      "comparator": null,
+      "number": 4.1,
+      "unit": "mmol/L",
+      "reference": "3.5 - 5.0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "Total cholesterol",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "5.3",
+      "comparator": null,
+      "number": 5.3,
+      "unit": "mmol/L",
+      "reference": "< 5.2",
+      "flag": "H",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "LDL cholesterol",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "3.5",
+      "comparator": null,
+      "number": 3.5,
+      "unit": "mmol/L",
+      "reference": "< 3.4",
+      "flag": "H",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "HDL cholesterol",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "1.15",
+      "comparator": null,
+      "number": 1.15,
+      "unit": "mmol/L",
+      "reference": "> 1.04",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "Triglycerides",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "1.42",
+      "comparator": null,
+      "number": 1.42,
+      "unit": "mmol/L",
+      "reference": "< 1.70",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Other",
+      "label": "Hemoglobin A1c (IFCC)",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "38",
+      "comparator": null,
+      "number": 38,
+      "unit": "mmol/mol",
+      "reference": "< 42",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Other",
+      "label": "Ferritin",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "47",
+      "comparator": null,
+      "number": 47,
+      "unit": "µg/L",
+      "reference": "30 - 400",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Other",
+      "label": "Troponin I",
+      "current": true,
+      "date": "2025-09-03",
+      "value": "<0.01",
+      "comparator": "<",
+      "number": 0.01,
+      "unit": "µg/L",
+      "reference": "< 0.04",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

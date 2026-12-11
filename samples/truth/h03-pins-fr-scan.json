@@ -1,0 +1,176 @@
+{
+  "id": "h03-pins-fr-scan",
+  "synthetic": true,
+  "split": "holdout",
+  "layout": "T6",
+  "language": "fr",
+  "kind": "scan-pdf",
+  "units": "conventional",
+  "files": [
+    "holdout/h03-pins-fr-scan.pdf"
+  ],
+  "lab": {
+    "name": "Laboratoire Central des Pins",
+    "address": "Place Fictive, Batroun",
+    "phone": "+961 6 000 006"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "printedName": "M. Rami HADDAD",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "25-PIN-00981",
+  "collection": {
+    "date": "2025-01-12",
+    "time": "08:20",
+    "printed": "12/01/2025 à 08:20"
+  },
+  "report": {
+    "date": "2025-01-13",
+    "time": "09:00",
+    "printed": "13/01/2025 à 09:00"
+  },
+  "previousResultsDate": "2024-07-03",
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [
+    1
+  ],
+  "pageCount": 1,
+  "specialCases": [
+    "Scan PDF, French mass units (g/L, mg/L)",
+    "Qualitative result (Négatif)",
+    "Previous results printed inline (unseen layout)"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Glycémie à jeun",
+      "current": true,
+      "date": "2025-01-12",
+      "value": "0,97",
+      "comparator": null,
+      "number": 0.97,
+      "unit": "g/L",
+      "reference": "0,70 - 1,10",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Glycémie à jeun",
+      "current": false,
+      "date": "2024-07-03",
+      "value": "0,92",
+      "comparator": null,
+      "number": 0.92,
+      "unit": "g/L",
+      "reference": null,
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Urée",
+      "current": true,
+      "date": "2025-01-12",
+      "value": "0,32",
+      "comparator": null,
+      "number": 0.32,
+      "unit": "g/L",
+      "reference": "0,15 - 0,45",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Créatinine",
+      "current": true,
+      "date": "2025-01-12",
+      "value": "9,8",
+      "comparator": null,
+      "number": 9.8,
+      "unit": "mg/L",
+      "reference": "7,0 - 12,0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Créatinine",
+      "current": false,
+      "date": "2024-07-03",
+      "value": "10,1",
+      "comparator": null,
+      "number": 10.1,
+      "unit": "mg/L",
+      "reference": null,
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Cholestérol total",
+      "current": true,
+      "date": "2025-01-12",
+      "value": "1,94",
+      "comparator": null,
+      "number": 1.94,
+      "unit": "g/L",
+      "reference": "< 2,00",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Cholestérol total",
+      "current": false,
+      "date": "2024-07-03",
+      "value": "2,08",
+      "comparator": null,
+      "number": 2.08,
+      "unit": "g/L",
+      "reference": null,
+      "flag": "H",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "BIOCHIMIE SANGUINE",
+      "label": "Triglycérides",
+      "current": true,
+      "date": "2025-01-12",
+      "value": "1,12",
+      "comparator": null,
+      "number": 1.12,
+      "unit": "g/L",
+      "reference": "< 1,50",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "SÉROLOGIE",
+      "label": "Antigène HBs",
+      "current": true,
+      "date": "2025-01-12",
+      "value": "Négatif",
+      "comparator": null,
+      "number": null,
+      "unit": null,
+      "reference": "Négatif",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

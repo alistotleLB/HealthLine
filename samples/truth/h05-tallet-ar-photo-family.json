@@ -1,0 +1,153 @@
+{
+  "id": "h05-tallet-ar-photo-family",
+  "synthetic": true,
+  "split": "holdout",
+  "layout": "T7",
+  "language": "ar",
+  "kind": "photo-png",
+  "units": "conventional",
+  "files": [
+    "holdout/h05-tallet-ar-photo-family.png"
+  ],
+  "lab": {
+    "name": "Tallet al-Ward Clinical Labs",
+    "nameAr": "مختبرات تلة الورد السريرية",
+    "address": "حي مختلق، بعلبك (عنوان وهمي)",
+    "phone": "+961 8 000 007"
+  },
+  "patient": {
+    "name": "Nour Haddad",
+    "nameAr": "نور حداد",
+    "dob": "1987-09-25",
+    "sex": "F",
+    "isMainProfile": false
+  },
+  "accession": "TW-25-7012",
+  "collection": {
+    "date": "2025-11-14",
+    "time": "09:50",
+    "printed": "2025-11-14 09:50"
+  },
+  "report": {
+    "date": "2025-11-14",
+    "time": "14:00",
+    "printed": "2025-11-14 14:00"
+  },
+  "previousResultsDate": "2025-06-20",
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Family-member report (Nour Haddad) as a phone photo",
+    "Qualitative results (Negative, Trace)"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "تعداد الدم والحديد / Blood count and iron",
+      "label": "Hemoglobin",
+      "labelAlt": "الهيموغلوبين",
+      "current": true,
+      "date": "2025-11-14",
+      "value": "11.6",
+      "comparator": null,
+      "number": 11.6,
+      "unit": "g/dL",
+      "reference": "12.0 - 15.5",
+      "flag": "منخفض",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "تعداد الدم والحديد / Blood count and iron",
+      "label": "Hemoglobin",
+      "labelAlt": "الهيموغلوبين",
+      "current": false,
+      "date": "2025-06-20",
+      "value": "12.1",
+      "comparator": null,
+      "number": 12.1,
+      "unit": "g/dL",
+      "reference": null,
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "تعداد الدم والحديد / Blood count and iron",
+      "label": "Ferritin",
+      "labelAlt": "الفيريتين",
+      "current": true,
+      "date": "2025-11-14",
+      "value": "15",
+      "comparator": null,
+      "number": 15,
+      "unit": "ng/mL",
+      "reference": "13 - 150",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "تعداد الدم والحديد / Blood count and iron",
+      "label": "Ferritin",
+      "labelAlt": "الفيريتين",
+      "current": false,
+      "date": "2025-06-20",
+      "value": "23",
+      "comparator": null,
+      "number": 23,
+      "unit": "ng/mL",
+      "reference": null,
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "فحص البول / Urinalysis",
+      "label": "Protein",
+      "labelAlt": "البروتين",
+      "current": true,
+      "date": "2025-11-14",
+      "value": "Trace",
+      "comparator": null,
+      "number": null,
+      "unit": null,
+      "reference": "Negative",
+      "flag": "غير طبيعي",
+      "flagKind": "abnormal"
+    },
+    {
+      "page": 1,
+      "section": "فحص البول / Urinalysis",
+      "label": "Glucose (urine)",
+      "labelAlt": "السكر في البول",
+      "current": true,
+      "date": "2025-11-14",
+      "value": "Negative",
+      "comparator": null,
+      "number": null,
+      "unit": null,
+      "reference": "Negative",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "فحص البول / Urinalysis",
+      "label": "Nitrite",
+      "labelAlt": "النتريت",
+      "current": true,
+      "date": "2025-11-14",
+      "value": "Negative",
+      "comparator": null,
+      "number": null,
+      "unit": null,
+      "reference": "Negative",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

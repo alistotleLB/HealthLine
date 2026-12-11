@@ -1,0 +1,144 @@
+{
+  "id": "t10-hillside-en-family",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T2",
+  "language": "en",
+  "kind": "text-pdf",
+  "units": "conventional",
+  "files": [
+    "tune/t10-hillside-en-family.pdf"
+  ],
+  "lab": {
+    "name": "Hillside Example Medical Laboratory",
+    "address": "Invented Building, 3rd floor, Beirut",
+    "phone": "+961 1 000 002"
+  },
+  "patient": {
+    "name": "Nour Haddad",
+    "dob": "1987-09-25",
+    "sex": "F",
+    "isMainProfile": false
+  },
+  "accession": "HS-2025-120376",
+  "collection": {
+    "date": "2025-06-20",
+    "time": "08:30",
+    "printed": "20/06/2025 08:30"
+  },
+  "report": {
+    "date": "2025-06-20",
+    "time": "15:40",
+    "printed": "20/06/2025 15:40"
+  },
+  "previousResultsDate": "2025-01-09",
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Family-member report (Nour Haddad, not the main profile) for mismatch warnings",
+    "Current / Previous columns"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Haematology and iron",
+      "label": "Hemoglobin",
+      "current": true,
+      "date": "2025-06-20",
+      "value": "12.1",
+      "comparator": null,
+      "number": 12.1,
+      "unit": "g/dL",
+      "reference": "12.0 - 15.5",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology and iron",
+      "label": "Hemoglobin",
+      "current": false,
+      "date": "2025-01-09",
+      "value": "11.8",
+      "comparator": null,
+      "number": 11.8,
+      "unit": "g/dL",
+      "reference": null,
+      "flag": "L",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Haematology and iron",
+      "label": "Ferritin",
+      "current": true,
+      "date": "2025-06-20",
+      "value": "23",
+      "comparator": null,
+      "number": 23,
+      "unit": "ng/mL",
+      "reference": "13 - 150",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology and iron",
+      "label": "Ferritin",
+      "current": false,
+      "date": "2025-01-09",
+      "value": "19",
+      "comparator": null,
+      "number": 19,
+      "unit": "ng/mL",
+      "reference": null,
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology and iron",
+      "label": "TSH",
+      "current": true,
+      "date": "2025-06-20",
+      "value": "3.10",
+      "comparator": null,
+      "number": 3.1,
+      "unit": "µIU/mL",
+      "reference": "0.27 - 4.20",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology and iron",
+      "label": "TSH",
+      "current": false,
+      "date": "2025-01-09",
+      "value": "2.85",
+      "comparator": null,
+      "number": 2.85,
+      "unit": "µIU/mL",
+      "reference": null,
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology and iron",
+      "label": "25-OH Vitamin D",
+      "current": true,
+      "date": "2025-06-20",
+      "value": "27",
+      "comparator": null,
+      "number": 27,
+      "unit": "ng/mL",
+      "reference": "30 - 100",
+      "flag": "L",
+      "flagKind": "low"
+    }
+  ]
+}

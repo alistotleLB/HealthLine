@@ -1,0 +1,130 @@
+{
+  "id": "h02-corniche-en-photo",
+  "synthetic": true,
+  "split": "holdout",
+  "layout": "T5",
+  "language": "en",
+  "kind": "photo-jpg",
+  "units": "conventional",
+  "files": [
+    "holdout/h02-corniche-en-photo.jpg"
+  ],
+  "lab": {
+    "name": "Corniche Point Diagnostics",
+    "address": "Fictional Seafront Road, Saida",
+    "phone": "+961 7 000 005"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "CPD-0729-1187",
+  "collection": {
+    "date": "2025-07-29",
+    "time": "10:10",
+    "printed": "29-Jul-2025 10:10"
+  },
+  "report": {
+    "date": "2025-07-29",
+    "time": "16:20",
+    "printed": "29-Jul-2025 16:20"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Phone photo JPG (unseen layout)",
+    "Thousands separators"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "White blood cells",
+      "current": true,
+      "date": "2025-07-29",
+      "value": "9,400",
+      "comparator": null,
+      "number": 9400,
+      "unit": "/µL",
+      "reference": "4,000 - 11,000",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "Haemoglobin",
+      "current": true,
+      "date": "2025-07-29",
+      "value": "13.2",
+      "comparator": null,
+      "number": 13.2,
+      "unit": "g/dL",
+      "reference": "13.5 - 17.5",
+      "flag": "▼ Low",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "Platelets",
+      "current": true,
+      "date": "2025-07-29",
+      "value": "412,000",
+      "comparator": null,
+      "number": 412000,
+      "unit": "/µL",
+      "reference": "150,000 - 400,000",
+      "flag": "▲ High",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "MCV",
+      "current": true,
+      "date": "2025-07-29",
+      "value": "79.4",
+      "comparator": null,
+      "number": 79.4,
+      "unit": "fL",
+      "reference": "80.0 - 100.0",
+      "flag": "▼ Low",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Chemistry",
+      "label": "Glucose, fasting",
+      "current": true,
+      "date": "2025-07-29",
+      "value": "99",
+      "comparator": null,
+      "number": 99,
+      "unit": "mg/dL",
+      "reference": "70 - 99",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Chemistry",
+      "label": "Ferritin",
+      "current": true,
+      "date": "2025-07-29",
+      "value": "24",
+      "comparator": null,
+      "number": 24,
+      "unit": "ng/mL",
+      "reference": "30 - 400",
+      "flag": "▼ Low",
+      "flagKind": "low"
+    }
+  ]
+}
