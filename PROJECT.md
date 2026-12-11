@@ -11,7 +11,7 @@ Works:   Stage 1 built (0.2.0, not committed): import text PDFs (drag-and-drop o
 Broken:  nothing failing. typecheck 0, unit 354/354 (1 opt-in Credential Manager test skipped), e2e 12/12 on the built app.
 Next:    Ali tries Stage 1 (checklist below), then go-ahead for Stage 2 (scans, photos, OCR, three languages, AI vision cross-check).
 Not yet tried by Ali: Stage 1 (everything new). Codex/Gemini second-opinion review not run (both out of quota until 15 Dec): run it on Stage 1 before Stage 2 work.
-Waiting on Ali: Stage 1 check and his OK to commit.
+Waiting on Ali: Stage 1 check (committed b016865).
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -116,7 +116,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-11 Result/vs-previous columns looked misaligned to Ali while the e2e alignment test passed and the screenshot review said OK / cause: the test measured invisible sizing boxes, not the visible text, and the review looked only at a downscaled full-window screenshot / rule: alignment tests measure the visible text (Range over text nodes, plus gap/overlap checks); visual checks of dense columns use a 2x crop, never only the full screenshot.
 
 ## Handoff                   (replaced each session)
-STATE     Stage 1 built and tested, not committed (0.2.0). Waiting for Ali's check and OK to commit.
+STATE     Stage 1 committed (b016865, 0.2.0). Waiting for Ali's check.
 CHANGED   src/main/extract (pdf.js text reader, layout-agnostic header/column detection, source boxes), src/core parse/match/plausibility/units/conversion-rules (PubChem/NGSP-cited, docs/CONVERSIONS.md), migration 2 (review state, date questions, lab layouts, display units), services import/review/history, src/main/ai (provider interface, Anthropic via fetch, stand-in, Credential Manager via PowerShell, cited claims, outdated tracking), renderer Review/History/SourcePage/ImportFlow/AiPanel/Settings, tests/e2e/stage1.spec.ts.
 TESTS     typecheck 0; unit 354/354 (+1 skipped opt-in); e2e 12/12.
 OPEN      Codex and Gemini second-opinion review (quota until 15 Dec). Stand-in AI writes "1 mg/dL" for creatinine 1.0 (stand-in only). Catalogue gaps covered by an extra alias table in src/core/match.ts (move into catalogue in Stage 3). No IU/L <-> U/L rule yet.
