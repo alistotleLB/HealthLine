@@ -1,0 +1,322 @@
+// Pure parsers for printed lab text: numbers, reference ranges and dates. No I/O.
+// Everything here reads text exactly as printed and never guesses silently: when a reading is
+// ambiguous (a date like 04/05/2025) the caller gets both candidates.
+import type { Comparator } from '../shared/types'
+
+export interface ParsedNumber {
+  value: number
+  comparator: Comparator | null
+  /** Decimal places as printed ("2.10" -> 2, "7 800" -> 0). */
+  decimals: number
+}
+
+export interface NumberOptions {
+  /** true when the report writes decimals with a comma (French style). null = decide from the text alone. */
+  decimalComma?: boolean | null
+}
+
+const SPACES = /[\s    ]+/g
+
+/** Normalise the comparator spellings labs print. */
+function readComparator(s: string): { comparator: Comparator | null; rest: string } {
+  const m = /^(<=|>=|≤|≥|<|>|=<|=>)\s*/.exec(s)
+  if (!m) return { comparator: null, rest: s }
+  const map: Record<string, Comparator> = { '<': '<', '>': '>', '<=': '<=', '=<': '<=', '≤': '<=', '>=': '>=', '=>': '>=', '≥': '>=' }
+  return { comparator: map[m[1]], rest: s.slice(m[0].length) }
+}
+
+/**
+ * Parse a printed number such as "5,6", "6,800", "7 800", "<0.01", "≥ 60", "1.020".
+ * Returns null when the text is not exactly one number (with an optional comparator).
+ */
+export function parseNumber(text: string, opts: NumberOptions = {}): ParsedNumber | null {
+  let s = text.trim().replace(/[−–]/g, '-')
+  if (!s) return null
+  const { comparator, rest } = readComparator(s)
+  s = rest.trim()
+  let sign = 1
+  if (s.startsWith('-') || s.startsWith('+')) {
+    if (comparator) return null
+    sign = s[0] === '-' ? -1 : 1
+    s = s.slice(1)
+  }
+  if (!/^\d/.test(s)) return null
+
+  // Thousands separated by spaces: "7 800", "265 000" (groups of exactly three digits).
+  if (/[\s    ]/.test(s)) {
+    const m = /^(\d{1,3})((?:[\s    ]\d{3})+)([.,]\d+)?$/.exec(s)
+    if (!m) return null
+    const int = (m[1] + m[2]).replace(SPACES, '')
+    const frac = m[3] ? m[3].slice(1) : ''
+    return { value: sign * Number(frac ? `${int}.${frac}` : int), comparator, decimals: frac.length }
+  }
+
+  // Only digits.
+  if (/^\d+$/.test(s)) return { value: sign * Number(s), comparator, decimals: 0 }
+
+  const hasDot = s.includes('.')
+  const hasComma = s.includes(',')
+  if (hasDot && hasComma) {
+    // "1,234.5" (comma thousands) or "1.234,5" (dot thousands).
+    let m = /^(\d{1,3}(?:,\d{3})+)\.(\d+)$/.exec(s)
+    if (m) return { value: sign * Number(`${m[1].replace(/,/g, '')}.${m[2]}`), comparator, decimals: m[2].length }
+    m = /^(\d{1,3}(?:\.\d{3})+),(\d+)$/.exec(s)
+    if (m) return { value: sign * Number(`${m[1].replace(/\./g, '')}.${m[2]}`), comparator, decimals: m[2].length }
+    return null
+  }
+  if (hasComma) {
+    const groups = /^\d{1,3}(?:,\d{3})+$/.test(s)
+    const single = /^(\d+),(\d+)$/.exec(s)
+    if (groups) {
+      const multi = (s.match(/,/g) ?? []).length > 1
+      // "6,800" is thousands unless the report uses decimal commas; "0,123" is always a decimal.
+      const thousands = multi || (!opts.decimalComma && !s.startsWith('0,'))
+      if (thousands) return { value: sign * Number(s.replace(/,/g, '')), comparator, decimals: 0 }
+    }
+    if (single) return { value: sign * Number(`${single[1]}.${single[2]}`), comparator, decimals: single[2].length }
+    return null
+  }
+  if (hasDot) {
+    // On a decimal-comma report a dot only groups thousands: "248.000" = 248000, "150.000 - 400.000".
+    if (opts.decimalComma === true && /^\d{1,3}(?:\.\d{3})+$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
+    const m = /^(\d+)\.(\d+)$/.exec(s)
+    if (m) return { value: sign * Number(s), comparator, decimals: m[2].length }
+    // "1.234.567" dot thousands.
+    if (/^\d{1,3}(?:\.\d{3}){2,}$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
+    return null
+  }
+  return null
+}
+
+export interface ValueSplit {
+  /** The numeric part exactly as printed, e.g. "8 300" or "<0.01". */
+  numberText: string
+  number: ParsedNumber
+  /** What followed the number on the same line (flag words, units), trimmed. */
+  rest: string
+}
+
+/** Read the longest leading run of space-separated tokens that forms one number: "4,52 HH" -> 4,52 + "HH". */
+export function splitLeadingNumber(text: string, opts: NumberOptions = {}): ValueSplit | null {
+  const tokens = text.trim().split(/[\s  ]+/).filter(Boolean)
+  if (tokens.length === 0) return null
+  // A lone comparator token: "< 0.01".
+  let start = 0
+  let prefix = ''
+  if (/^(<=|>=|≤|≥|<|>)$/.test(tokens[0]) && tokens.length > 1) {
+    prefix = tokens[0]
+    start = 1
+  }
+  for (let end = tokens.length; end > start; end--) {
+    const numberText = (prefix ? prefix + ' ' : '') + tokens.slice(start, end).join(' ')
+    const number = parseNumber(numberText, opts)
+    if (number) return { numberText, number, rest: tokens.slice(end).join(' ') }
+  }
+  return null
+}
+
+export interface ParsedRange {
+  low: number | null
+  high: number | null
+  /** The range text with decorative outer parentheses removed, otherwise as printed. */
+  text: string
+}
+
+/** Remove decorative brackets around a printed range: "(0,70 - 1,40)" -> "0,70 - 1,40". */
+export function stripRangeBrackets(text: string): string {
+  let s = text.trim().replace(/\s+/g, ' ')
+  while (/^[([].*[)\]]$/.test(s)) s = s.slice(1, -1).trim()
+  return s
+}
+
+/** Parse "3.5 - 5.0", "3,5 - 5,0", "< 200", "> 60", "<= 5", "4 000 - 10 000", "up to 40". */
+export function parseRange(text: string, opts: NumberOptions = {}): ParsedRange | null {
+  const s = stripRangeBrackets(text).replace(/[−]/g, '-')
+  if (!s) return null
+  const one = (t: string) => parseNumber(t, opts)
+
+  // Open ranges.
+  const open = /^(<=|>=|≤|≥|<|>)\s*(.+)$/.exec(s)
+  if (open) {
+    const n = one(open[2])
+    if (!n) return null
+    const upper = open[1] === '<' || open[1] === '<=' || open[1] === '≤'
+    return { low: upper ? null : n.value, high: upper ? n.value : null, text: s }
+  }
+  const upTo = /^(?:up to|jusqu'?à|jusqu’à|until|max\.?|maximum|inférieur à|inferieur a|less than)\s+(.+)$/i.exec(s)
+  if (upTo) {
+    const n = one(upTo[1])
+    return n ? { low: null, high: n.value, text: s } : null
+  }
+  const above = /^(?:above|over|more than|supérieur à|superieur a|min\.?|minimum)\s+(.+)$/i.exec(s)
+  if (above) {
+    const n = one(above[1])
+    return n ? { low: n.value, high: null, text: s } : null
+  }
+
+  // Closed ranges: prefer a dash with spaces around it (keeps "4 000 - 10 000" intact), then a bare dash.
+  const seps = [/\s+[-–—]\s+/, /\s+(?:to|à|a|إلى)\s+/i, /(?<=\d)\s*[-–—]\s*(?=\d)/]
+  for (const sep of seps) {
+    const parts = s.split(sep)
+    if (parts.length !== 2) continue
+    const a = one(parts[0])
+    const b = one(parts[1])
+    if (a && b && !a.comparator && !b.comparator && a.value <= b.value) return { low: a.value, high: b.value, text: s }
+  }
+  return null
+}
+
+// ---------------------------------------------------------------------------
+// Dates
+
+export type DateOrder = 'DMY' | 'MDY'
+
+export interface ParsedDate {
+  printed: string
+  iso: string | null
+  candidates: string[]
+}
+
+const MONTHS: Record<string, number> = {
+  jan: 1, january: 1, janvier: 1, janv: 1,
+  feb: 2, february: 2, fev: 2, fevr: 2, fevrier: 2,
+  mar: 3, march: 3, mars: 3,
+  apr: 4, april: 4, avr: 4, avril: 4,
+  may: 5, mai: 5,
+  jun: 6, june: 6, juin: 6,
+  jul: 7, july: 7, juil: 7, juillet: 7,
+  aug: 8, august: 8, aou: 8, aout: 8,
+  sep: 9, sept: 9, september: 9, septembre: 9,
+  oct: 10, october: 10, octobre: 10,
+  nov: 11, november: 11, novembre: 11,
+  dec: 12, december: 12, decembre: 12
+}
+
+function stripAccents(s: string): string {
+  return s.normalize('NFKD').replace(/[̀-ͯ]/g, '')
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, '0')
+}
+
+function validYmd(y: number, m: number, d: number): boolean {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false
+  const dt = new Date(Date.UTC(y, m - 1, d))
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d
+}
+
+function fullYear(y: string): number {
+  const n = Number(y)
+  return y.length === 2 ? (n >= 70 ? 1900 + n : 2000 + n) : n
+}
+
+/** A pattern that finds printed dates in running text (used to locate them on a page). */
+export const DATE_PATTERN =
+  /\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}[\s-](?:[A-Za-zÀ-ÿ]{3,9})\.?[\s-]\d{4})\b/
+
+const TIME_PATTERN = /(?:^|\s)(?:à\s+|a\s+|at\s+|-\s*)?(\d{1,2})\s*[:h]\s*(\d{2})(?:\s*(am|pm))?\b/i
+
+/**
+ * Parse a printed date (with optional time). DD/MM vs MM/DD: when both readings are valid and
+ * differ, iso is null and both are returned as candidates (day-first reading first), unless
+ * `order` is known from the lab's layout memory.
+ */
+export function parseDate(text: string, order: DateOrder | null = null): ParsedDate | null {
+  const printed = text.trim()
+  const m = DATE_PATTERN.exec(printed)
+  if (!m) return null
+  const datePart = m[1]
+  const after = printed.slice(m.index + m[0].length)
+  let time: string | null = null
+  const t = TIME_PATTERN.exec(after)
+  if (t) {
+    let h = Number(t[1])
+    const min = Number(t[2])
+    if (t[3]) {
+      const pm = t[3].toLowerCase() === 'pm'
+      if (pm && h < 12) h += 12
+      if (!pm && h === 12) h = 0
+    }
+    if (h < 24 && min < 60) time = `${pad(h)}:${pad(min)}`
+  }
+  const withTime = (iso: string) => (time ? `${iso}T${time}` : iso)
+
+  let ymd: [number, number, number][] = []
+  let iso: string | null = null
+  let ambiguous = false
+  let mm = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(datePart)
+  if (mm) {
+    ymd = [[Number(mm[1]), Number(mm[2]), Number(mm[3])]]
+  } else if ((mm = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/.exec(datePart))) {
+    const a = Number(mm[1])
+    const b = Number(mm[2])
+    const y = fullYear(mm[3])
+    const dmy: [number, number, number] = [y, b, a]
+    const mdy: [number, number, number] = [y, a, b]
+    const dmyOk = validYmd(...dmy)
+    const mdyOk = validYmd(...mdy)
+    if (dmyOk && mdyOk && a !== b) {
+      if (order === 'DMY') ymd = [dmy]
+      else if (order === 'MDY') ymd = [mdy]
+      else {
+        ymd = [dmy, mdy]
+        ambiguous = true
+      }
+    } else if (dmyOk) ymd = [dmy]
+    else if (mdyOk) ymd = [mdy]
+  } else if ((mm = /^(\d{1,2})[\s-]([A-Za-zÀ-ÿ]{3,9})\.?[\s-](\d{4})$/.exec(datePart))) {
+    const mon = MONTHS[stripAccents(mm[2]).toLowerCase()]
+    if (mon) ymd = [[Number(mm[3]), mon, Number(mm[1])]]
+  }
+  ymd = ymd.filter((d) => validYmd(...d))
+  if (ymd.length === 0) return { printed, iso: null, candidates: [] }
+  const candidates = ymd.map(([y, mo, d]) => withTime(`${y}-${pad(mo)}-${pad(d)}`))
+  if (!ambiguous) iso = candidates[0]
+  return { printed, iso, candidates: ambiguous ? candidates : [] }
+}
+
+// ---------------------------------------------------------------------------
+// Words printed in result and flag columns
+
+function fold(s: string): string {
+  return stripAccents(s).toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+const QUALITATIVE = new Set(
+  [
+    'negative', 'positive', 'trace', 'traces', 'nil', 'none', 'absent', 'present', 'normal', 'abnormal',
+    'detected', 'not detected', 'non detected', 'undetected', 'reactive', 'non reactive', 'non-reactive', 'nonreactive',
+    'indeterminate', 'inconclusive', 'equivocal', 'borderline', 'few', 'rare', 'many', 'moderate', 'small', 'large', 'occasional',
+    'clear', 'cloudy', 'turbid', 'hazy', 'slightly turbid', 'slightly cloudy', 'yellow', 'pale yellow', 'light yellow', 'dark yellow',
+    'straw', 'amber', 'red', 'brown', 'orange', 'colourless', 'colorless', 'pink',
+    'negatif', 'negative', 'positif', 'positive', 'traces', 'absence', 'presence', 'present', 'presente', 'absente',
+    'limpide', 'clair', 'claire', 'trouble', 'legerement trouble', 'jaune', 'jaune clair', 'jaune pale', 'jaune fonce', 'ambre', 'ambree', 'incolore', 'rouge',
+    'rares', 'quelques', 'nombreux', 'nombreuses', 'detecte', 'non detecte', 'douteux', 'indetermine',
+    '+', '++', '+++', '++++', '1+', '2+', '3+', '4+', '+/-', '±',
+    'سلبي', 'ايجابي', 'إيجابي', 'آثار', 'اثار', 'طبيعي', 'صافي', 'رائق', 'اصفر', 'أصفر', 'عكر'
+  ].map(fold)
+)
+
+/** A qualitative result word as labs print it ("Negative", "Trace", "Négatif", "Clear", "2+"). */
+export function isQualitativeWord(text: string): boolean {
+  const t = fold(text)
+  return t.length > 0 && QUALITATIVE.has(t)
+}
+
+const FLAG_TOKENS = new Set(
+  [
+    'h', 'l', 'hh', 'll', 'h*', 'l*', '*', '**', '***', 'c', 'ch', 'cl', 'a', 'n', 'b', 'hi', 'lo',
+    '↑', '↓', '↑↑', '↓↓', '▲', '▼', '▲▲', '▼▼', '!', '!!',
+    'high', 'low', 'critical', 'abnormal', 'panic', 'haut', 'bas', 'eleve', 'elevee', 'anormal', 'critique', 'tres eleve',
+    'مرتفع', 'منخفض', 'حرج', 'غير طبيعي', 'عالي', 'منخفضة', 'مرتفعة'
+  ].map(fold)
+)
+
+/** True when every space-separated token is a flag mark ("H", "▲ High", "HH", "↓", "مرتفع"). */
+export function isFlagText(text: string): boolean {
+  const t = fold(text)
+  if (!t) return false
+  if (FLAG_TOKENS.has(t)) return true
+  return t.split(' ').every((tok) => FLAG_TOKENS.has(tok))
+}

@@ -1,10 +1,36 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronRight, FileText, Info } from 'lucide-react'
-import type { HistoryPoint, LatestView, RefRange, ResultRow } from '../../../shared/types'
-import { fmtDate, fmtNum, fmtValue, plural, rateBasis, sourceWords } from '../lib/format'
+import type { HistoryPoint, LatestView, RefRange, ReportSummary, ResultRow } from '../../../shared/types'
+import { getApi } from '../api'
+import { errorText } from '../lib/errors'
+import { fmtDate, fmtNum, fmtValue, plural, rateBasis, sourceWords, unitLabel, rangeText } from '../lib/format'
+import { AiPanel, type CitedResult } from './AiPanel'
 import { StatusPill } from './StatusPill'
 import { TestIcon } from './TestIcon'
 import { TrendChart } from './TrendChart'
+
+/** Imported reports waiting for review, each with a Review button. Also shown on the empty first screen. */
+export function PendingList({ pending, onReview }: { pending: ReportSummary[]; onReview: (reportId: string) => void }) {
+  return (
+    <ul className="review-list">
+      {pending.map((r) => (
+        <li key={r.id} className="review-item">
+          <FileText aria-hidden="true" size={18} className="review-icon" />
+          <div className="stack">
+            <span className="review-name">Report of {fmtDate(r.collectedAt)}</span>
+            <span className="caption">
+              {sourceWords(r.sourceKind)}, {plural(r.pages, 'page', 'pages')}
+              {r.pendingNote ? ` · ${r.pendingNote}` : ''}
+            </span>
+          </div>
+          <button type="button" className="btn btn-ink" onClick={() => onReview(r.id)} aria-label={`Review the report of ${fmtDate(r.collectedAt)}`}>
+            Review
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
 
 function rangeShort(ref: RefRange): string {
   if (ref.low !== null && ref.high !== null) return `the lab range of ${fmtNum(ref.low)} to ${fmtNum(ref.high)}`
@@ -25,7 +51,7 @@ export function trendSentence(row: ResultRow, points: HistoryPoint[]): string {
     else if (rising) parts.push('Higher at every test.')
   }
   if (!parts.length && row.previous && row.change && row.measure) {
-    const unit = row.measure.unit
+    const unit = unitLabel(row.measure.unit)
     const prevDate = fmtDate(row.previous.collectedAt)
     if (row.change.abs === 0) parts.push(`Same as on ${prevDate}.`)
     else parts.push(`${row.change.abs > 0 ? 'Up' : 'Down'} from ${fmtValue(row.previous.measure)} ${unit} on ${prevDate}.`)
@@ -47,10 +73,71 @@ export function trendSentence(row: ResultRow, points: HistoryPoint[]): string {
   return parts.join(' ')
 }
 
-function SelectedTest({ row, onOpenHistory }: { row: ResultRow; onOpenHistory: () => void }) {
+/** "Show in" unit switch for the selected test. Choices come from the test's history view (verified rules only). */
+function UnitSwitch({ profileId, row, onChanged }: { profileId: string; row: ResultRow; onChanged: () => Promise<void> }) {
+  const [choices, setChoices] = useState<{ units: string[]; defaultUnit: string | null } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    if (row.calculated || !row.measure) return
+    let alive = true
+    getApi()
+      .then((api) => api.history.test(profileId, row.test.id))
+      .then((v) => alive && setChoices({ units: v.unitChoices, defaultUnit: v.test.defaultUnit }))
+      .catch(() => alive && setChoices(null))
+    return () => {
+      alive = false
+    }
+  }, [profileId, row.test.id, row.calculated, row.measure])
+  if (!choices || choices.units.length < 2 || !row.measure) return null
+  const change = async (unit: string): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const api = await getApi()
+      await api.history.setDisplayUnit(profileId, row.test.id, unit === choices.defaultUnit ? null : unit)
+      await onChanged()
+    } catch (e) {
+      setError(`Couldn't switch the unit. ${errorText(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="unit-line">
+      <label className="unit-switch">
+        <span className="caption">Show in</span>
+        <select value={row.measure.unit} onChange={(e) => void change(e.target.value)} disabled={busy}>
+          {choices.units.map((u) => (
+            <option key={u} value={u}>
+              {unitLabel(u)}
+            </option>
+          ))}
+        </select>
+      </label>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function SelectedTest({
+  row,
+  profileId,
+  onOpenHistory,
+  onUnitChanged
+}: {
+  row: ResultRow
+  profileId: string
+  onOpenHistory: () => void
+  onUnitChanged: () => Promise<void>
+}) {
   const [span, setSpan] = useState<'5' | 'all'>('5')
   const points = span === '5' ? row.history.slice(-5) : row.history
-  const unit = row.measure?.unit ?? ''
+  const unit = unitLabel(row.measure?.unit ?? '')
   const rateLine = `${rateBasis(row.rate)} · ${row.sameLabAndMethod ? 'same lab and method' : 'different labs or methods'}`
   return (
     <section className="side-section" aria-labelledby="side-test-name">
@@ -70,19 +157,20 @@ function SelectedTest({ row, onOpenHistory }: { row: ResultRow; onOpenHistory: (
         <div className="value-box-main">
           {row.measure ? (
             <span className={row.status === 'high' || row.status === 'low' ? 'big-value is-out' : 'big-value'}>
-              {fmtValue(row.measure)} <span className="big-unit">{row.measure.unit}</span>
+              {fmtValue(row.measure)} <span className="big-unit">{unitLabel(row.measure.unit)}</span>
             </span>
           ) : (
             <span className="big-value">{row.qualitative ?? '—'}</span>
           )}
           <StatusPill status={row.status} check labFlag={row.labFlag} />
         </div>
-        <p className="caption">{row.ref ? `Lab range: ${row.ref.text} ${unit}` : 'The lab gave no range for this test.'}</p>
+        <p className="caption">{row.ref ? `Lab range: ${rangeText(row.ref)} ${unit}` : 'The lab gave no range for this test.'}</p>
         {row.calculated && (
           <p className="caption">
             Calculated with {row.calculated.formula} from {row.calculated.source}.
           </p>
         )}
+        <UnitSwitch profileId={profileId} row={row} onChanged={onUnitChanged} />
       </div>
 
       {row.measure && (
@@ -122,88 +210,48 @@ export function SideColumn({
   row,
   onOpenHistory,
   onReview,
-  onSelectRow
+  onSelectRow,
+  onUnitChanged,
+  onOpenSettings
 }: {
   view: LatestView
   row: ResultRow | null
   onOpenHistory: () => void
-  onReview: () => void
+  onReview: (reportId: string) => void
   onSelectRow: (rowId: string) => void
+  onUnitChanged: () => Promise<void>
+  onOpenSettings: () => void
 }) {
-  const ai = view.aiSummary
   // Evidence cites result ids; map each (latest or earlier result) to the table row that shows its test.
-  const rowFor = new Map<string, string>()
-  for (const r of view.rows) {
-    for (const h of r.history) rowFor.set(h.resultId, r.rowId)
-    rowFor.set(r.rowId, r.rowId)
+  const rowFor = new Map<string, CitedResult>()
+  // Lab rows first, so a creatinine result links to Creatinine, not to the eGFR row calculated from it.
+  const ordered = [...view.rows].sort((a, b) => Number(a.calculated !== null) - Number(b.calculated !== null))
+  for (const r of ordered) {
+    for (const h of r.history)
+      if (!rowFor.has(h.resultId)) rowFor.set(h.resultId, { rowId: r.rowId, testName: r.test.name, collectedAt: h.collectedAt })
+    if (!rowFor.has(r.rowId)) rowFor.set(r.rowId, { rowId: r.rowId, testName: r.test.name, collectedAt: view.report.collectedAt })
   }
   return (
     <aside className="side panel" aria-label="Selected test and notes">
-      {row ? <SelectedTest key={row.rowId} row={row} onOpenHistory={onOpenHistory} /> : <p className="muted">Select a test to see its trend.</p>}
+      {row ? (
+        <SelectedTest key={row.rowId} row={row} profileId={view.profile.id} onOpenHistory={onOpenHistory} onUnitChanged={onUnitChanged} />
+      ) : <p className="muted">Select a test to see its trend.</p>}
 
       <section className="side-section side-divided" aria-labelledby="review-title">
         <h2 id="review-title" className="section-title section-title-sm">
-          Items waiting for your review ({view.pending.length})
+          Waiting for your review ({view.pending.length})
         </h2>
-        {view.pending.length === 0 ? (
-          <p className="caption">Nothing is waiting for review.</p>
-        ) : (
-          <ul className="review-list">
-            {view.pending.map((r) => (
-              <li key={r.id} className="review-item">
-                <FileText aria-hidden="true" size={18} className="review-icon" />
-                <div className="stack">
-                  <span className="review-name">Report of {fmtDate(r.collectedAt)}</span>
-                  <span className="caption">
-                    {sourceWords(r.sourceKind)}, {plural(r.pages, 'page', 'pages')}
-                    {r.pendingNote ? ` · ${r.pendingNote}` : ''}
-                  </span>
-                </div>
-                <button type="button" className="btn btn-ink" onClick={onReview} aria-label={`Review the report of ${fmtDate(r.collectedAt)}`}>
-                  Review
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
+        {view.pending.length === 0 ? <p className="caption">Nothing is waiting for review.</p> : <PendingList pending={view.pending} onReview={onReview} />}
       </section>
 
-      <section className="ai-box" aria-labelledby="ai-title">
-        <div className="ai-head">
-          <h2 id="ai-title" className="section-title ai-title">
-            AI summary
-          </h2>
-          <span className="caption ai-tag">AI-generated</span>
-        </div>
-        {ai ? (
-          <>
-            {ai.outdated && <p className="ai-outdated">Outdated: results changed after this summary was written.</p>}
-            <p className="ai-text">{ai.text}</p>
-            {ai.evidence.length > 0 && (
-              <div className="ai-evidence">
-                <span className="caption">Based on:</span>
-                {ai.evidence.map((ev) => {
-                  const target = ev.resultIds.map((id) => rowFor.get(id)).find(Boolean)
-                  return target ? (
-                    <button key={ev.label} type="button" className="link-button" onClick={() => onSelectRow(target)}>
-                      {ev.label}
-                    </button>
-                  ) : (
-                    <span key={ev.label} className="caption">
-                      {ev.label}
-                    </span>
-                  )
-                })}
-              </div>
-            )}
-            <p className="caption">
-              {ai.model}, {fmtDate(ai.createdAt)}. It explains your confirmed results and does not diagnose.
-            </p>
-          </>
-        ) : (
-          <p className="ai-text">No AI summary for this report yet.</p>
-        )}
-      </section>
+      <AiPanel
+        profileId={view.profile.id}
+        reportId={view.report.id}
+        initial={view.aiSummary}
+        rowFor={rowFor}
+        onSelectRow={onSelectRow}
+        onOpenSettings={onOpenSettings}
+      />
 
       {view.nextRetest && (
         <p className="caption retest">

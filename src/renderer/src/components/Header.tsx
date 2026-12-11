@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, Folder, LayoutList, MessageSquareText, TestTube, TrendingUp, Upload, User } from 'lucide-react'
+import { Check, ChevronDown, Folder, LayoutList, MessageSquareText, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
 import type { Profile } from '../../../shared/types'
 import { getApi } from '../api'
 
@@ -22,7 +22,17 @@ function Logo() {
   )
 }
 
-function ProfileMenu({ profile, onSwitch, onOpenDemo }: { profile: Profile | null; onSwitch: (id: string) => void; onOpenDemo: () => void }) {
+function ProfileMenu({
+  profile,
+  onSwitch,
+  onOpenDemo,
+  onOpenSettings
+}: {
+  profile: Profile | null
+  onSwitch: (id: string) => void
+  onOpenDemo: () => void
+  onOpenSettings: () => void
+}) {
   const [open, setOpen] = useState(false)
   const [profiles, setProfiles] = useState<Profile[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -122,6 +132,25 @@ function ProfileMenu({ profile, onSwitch, onOpenDemo }: { profile: Profile | nul
               Open the demo profile
             </button>
           )}
+          {(profiles || failed) && (
+            <>
+              <div className="menu-sep" role="separator" />
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setOpen(false)
+                  onOpenSettings()
+                }}
+              >
+                <span className="menu-check">
+                  <Settings aria-hidden="true" size={16} />
+                </span>
+                Settings
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -133,13 +162,15 @@ export function Header({
   profile,
   onImport,
   onSwitchProfile,
-  onOpenDemo
+  onOpenDemo,
+  onOpenSettings
 }: {
   current: NavKey | null
   profile: Profile | null
   onImport: () => void
   onSwitchProfile: (id: string) => void
   onOpenDemo: () => void
+  onOpenSettings: () => void
 }) {
   return (
     <header className="app-header">
@@ -161,7 +192,7 @@ export function Header({
         </ul>
       </nav>
       <div className="header-actions">
-        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onOpenDemo={onOpenDemo} />
+        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onOpenDemo={onOpenDemo} onOpenSettings={onOpenSettings} />
         <button type="button" className="btn btn-primary" onClick={onImport}>
           <Upload aria-hidden="true" size={18} />
           Import reports

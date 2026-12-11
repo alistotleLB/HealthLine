@@ -1,0 +1,306 @@
+// Builds the exact data the model receives for a report summary (BUILD.md section 4):
+// only confirmed results (this report's and the comparable history of the same tests), values the app
+// calculated with src/core, and age and sex. Never the person's name, never unconfirmed rows.
+// Every number in here comes from the lab or from src/core; the model is never asked to calculate.
+// Values are in the profile's display units, converted exactly as Latest and History convert them
+// (services/history toDisplay), so the summary, the eGFR and the screen always show the same numbers.
+import { ageOn, changeBetween, egfrCkdEpi2021, monthsBetween, rangeStatus, robustTrend } from '../../core/calc'
+import type { Comparator, ConversionInfo, RangeStatus, RateResult, Sex } from '../../shared/types'
+import type { ConfirmedResult, Store, StoredResult } from '../db/store'
+import { displayUnitOf, refOf, toDisplay } from '../services/history'
+
+export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
+/** 2: values, ranges and history in the profile's display units (as on screen), printed values kept beside. */
+export const SUMMARY_INPUT_VERSION = 2
+
+type Converted = { printedValue: number; printedUnit: string; ruleId: string; ruleVersion: number; source: string } | null
+
+function convertedInfo(r: StoredResult, conversion: ConversionInfo | null): Converted {
+  if (!conversion || r.value === null || !r.unit) return null
+  return { printedValue: r.value, printedUnit: r.unit, ruleId: conversion.ruleId, ruleVersion: conversion.ruleVersion, source: conversion.source }
+}
+
+export interface InputResult {
+  resultId: string
+  testId: string | null
+  testName: string
+  reportedName: string // the lab's own label
+  value: number | null
+  comparator: Comparator | null
+  unit: string | null
+  qualitative: string | null
+  refText: string | null
+  refLow: number | null
+  refHigh: number | null
+  status: RangeStatus // app-calculated against the lab's printed range
+  labFlag: string | null // exactly as printed
+  criticalFlag: boolean
+  /** Set when value, unit and range were converted to the display unit with a verified rule. */
+  converted: (NonNullable<Converted> & { printedRefText: string | null }) | null
+}
+
+export interface InputPoint {
+  resultId: string
+  reportId: string
+  collectedOn: string // yyyy-mm-dd
+  labName: string
+  value: number
+  comparator: Comparator | null
+  unit: string
+  status: RangeStatus
+  /** Set when the app converted the printed value with a verified rule. */
+  converted: Converted
+}
+
+export type Pattern =
+  | { kind: 'single_result' }
+  | { kind: 'two_results'; monthsApart: number }
+  | { kind: 'several_results'; n: number; months: number; direction: 'rising' | 'falling' | 'mixed'; sustained: boolean }
+
+export interface InputTestHistory {
+  testId: string
+  testName: string
+  unit: string
+  /** Comparable confirmed results in this unit up to this report's date, oldest first; includes this report's result. */
+  points: InputPoint[]
+  /** Confirmed results of the same test the app could not compare (other unit without a verified rule). */
+  notCompared: { resultId: string; reportId: string; collectedOn: string; text: string; unit: string | null; reason: string }[]
+  calculated: {
+    changeFromPrevious: { previousResultId: string; abs: number; pct: number | null; unit: string } | null
+    rate: RateResult & { unit: string | null }
+    pattern: Pattern
+    outOfRangeCount: number
+    /** True when this report's result is out of range and every earlier comparable one was in range. */
+    onlyThisResultOutOfRange: boolean
+  }
+}
+
+export interface InputCalculated {
+  id: string
+  name: string
+  value: number
+  unit: string
+  formula: string
+  source: string
+  basedOnResultIds: string[]
+}
+
+export interface SummaryInput {
+  schema: typeof SUMMARY_INPUT_SCHEMA
+  version: typeof SUMMARY_INPUT_VERSION
+  person: { ageYears: number; sex: Sex }
+  report: { reportId: string; collectedOn: string; labName: string; fasting: boolean | null }
+  /** Confirmed reports cited by the history, oldest first. */
+  reports: { reportId: string; collectedOn: string; labName: string }[]
+  results: InputResult[]
+  history: InputTestHistory[]
+  calculated: InputCalculated[]
+  criticalFlags: { resultId: string; testName: string; flag: string }[]
+}
+
+export type BuildInputResult = { kind: 'ok'; input: SummaryInput; resultIds: Set<string> } | { kind: 'error'; message: string }
+
+const EGFR_FORMULA = 'CKD-EPI 2021 (creatinine, age, sex; race-free)'
+const EGFR_SOURCE = 'Inker LA et al., N Engl J Med 2021;385:1737-49 (National Kidney Foundation)'
+
+/** Lab flags that mean "critical" or "urgent" on common reports. Kept prominent in every summary. */
+export function isCriticalFlag(flag: string | null): boolean {
+  if (!flag) return false
+  const f = flag.trim().toLowerCase()
+  return /^(hh|ll|h\*|l\*|\*\*|!+|c|crit|critical|critique|panic|urgent|alert)$/.test(f) || /crit|panic|urgen/.test(f)
+}
+
+const day = (iso: string): string => iso.slice(0, 10)
+
+function statusOf(r: StoredResult): RangeStatus {
+  return r.value === null || !Number.isFinite(r.value) ? 'unknown' : rangeStatus(r.value, r.comparator, refOf(r))
+}
+
+function places(n: number): number {
+  const s = String(n)
+  if (s.includes('e')) return 6
+  const dot = s.indexOf('.')
+  return dot < 0 ? 0 : s.length - dot - 1
+}
+
+const round = (n: number, p: number): number => Number(n.toFixed(Math.min(Math.max(p, 0), 10)))
+
+const methodKey = (m: string | null | undefined): string | null => ((m ?? '').trim().toLowerCase() || null)
+function methodsCompatible(a: string | null, b: string | null): boolean {
+  const ka = methodKey(a)
+  const kb = methodKey(b)
+  return ka === null || kb === null || ka === kb
+}
+
+function patternOf(points: InputPoint[]): Pattern {
+  const n = points.length
+  if (n <= 1) return { kind: 'single_result' }
+  const months = monthsBetween(points[0].collectedOn, points[n - 1].collectedOn)
+  if (n === 2) return { kind: 'two_results', monthsApart: months }
+  const exact = points.filter((p) => p.comparator === null)
+  let up = 0
+  let down = 0
+  for (let i = 1; i < exact.length; i++) {
+    if (exact[i].value > exact[i - 1].value) up++
+    else if (exact[i].value < exact[i - 1].value) down++
+  }
+  const direction = up > 0 && down === 0 ? 'rising' : down > 0 && up === 0 ? 'falling' : 'mixed'
+  const rate = robustTrend(points.map((p) => ({ date: p.collectedOn, value: p.value, comparator: p.comparator })))
+  return { kind: 'several_results', n, months, direction, sustained: rate.status === 'ok' && direction !== 'mixed' && exact.length >= 4 }
+}
+
+function historyFor(current: StoredResult, testName: string, reportDate: string, all: ConfirmedResult[], unit: string): InputTestHistory | null {
+  if (!current.testId || current.value === null || !Number.isFinite(current.value)) return null
+  const points: InputPoint[] = []
+  const notCompared: InputTestHistory['notCompared'] = []
+  for (const r of all) {
+    if (r.testId !== current.testId || (r.collectedAt > reportDate && r.id !== current.id)) continue
+    if (r.value === null || !Number.isFinite(r.value)) continue
+    if (!methodsCompatible(r.method, current.method)) {
+      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason: 'Different assay method.' })
+      continue
+    }
+    const d = toDisplay(r, unit)
+    if ('error' in d) {
+      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason: 'Different unit and no verified conversion rule.' })
+      continue
+    }
+    points.push({
+      resultId: r.id,
+      reportId: r.reportId,
+      collectedOn: day(r.collectedAt),
+      labName: r.labName,
+      value: d.measure.value,
+      comparator: d.measure.comparator,
+      unit,
+      status: d.conversion ? rangeStatus(d.measure.value, d.measure.comparator, d.ref) : statusOf(r),
+      converted: convertedInfo(r, d.conversion)
+    })
+  }
+  points.sort((a, b) => (a.collectedOn < b.collectedOn ? -1 : a.collectedOn > b.collectedOn ? 1 : 0))
+  const idx = points.findIndex((p) => p.resultId === current.id)
+  const cur = points[idx]
+  const prev = idx > 0 ? points[idx - 1] : null
+  let changeFromPrevious: InputTestHistory['calculated']['changeFromPrevious'] = null
+  if (cur && prev && cur.comparator === null && prev.comparator === null) {
+    const c = changeBetween(cur.value, prev.value)
+    const p = Math.max(places(cur.value), places(prev.value))
+    changeFromPrevious = { previousResultId: prev.resultId, abs: round(c.abs, p), pct: c.pct === null ? null : round(c.pct, 1), unit }
+  }
+  const rate = robustTrend(points.map((p) => ({ date: p.collectedOn, value: p.value, comparator: p.comparator })))
+  const p = places(current.value) + 1
+  const rateOut = rate.status === 'ok' ? { ...rate, perYear: round(rate.perYear, p), unit: `${unit} per year` } : { ...rate, unit: null }
+  const earlier = points.slice(0, Math.max(idx, 0))
+  const out = (s: RangeStatus): boolean => s === 'low' || s === 'high'
+  return {
+    testId: current.testId,
+    testName,
+    unit,
+    points,
+    notCompared,
+    calculated: {
+      changeFromPrevious,
+      rate: rateOut,
+      pattern: patternOf(points),
+      outOfRangeCount: points.filter((x) => out(x.status)).length,
+      onlyThisResultOutOfRange: !!cur && out(cur.status) && earlier.length > 0 && earlier.every((x) => !out(x.status))
+    }
+  }
+}
+
+/** The exact summary input for one confirmed report of one profile. */
+export function buildSummaryInput(store: Store, profileId: string, reportId: string): BuildInputResult {
+  const profile = store.getProfile(profileId)
+  if (!profile) return { kind: 'error', message: 'That profile does not exist.' }
+  const report = store.getReport(reportId)
+  if (!report || report.profileId !== profileId) return { kind: 'error', message: 'That report is not in this profile.' }
+  if (report.status !== 'confirmed') return { kind: 'error', message: 'Only confirmed reports can be summarised. Confirm this report first.' }
+
+  const tests = new Map(store.listTests().map((t) => [t.id, t]))
+  const all = store.confirmedResults(profileId) // confirmed results on confirmed reports only
+  const own = all.filter((r) => r.reportId === reportId)
+  if (own.length === 0) return { kind: 'error', message: 'This report has no confirmed results to summarise.' }
+
+  const nameOf = (r: StoredResult): string => (r.testId ? tests.get(r.testId)?.name : undefined) ?? r.reportedName
+  const saved = store.listDisplayUnits(profileId)
+  /** A result in its test's display unit, as Latest shows it; as stored when there is no verified rule. */
+  const shown = (r: StoredResult): ReturnType<typeof toDisplay> | null => {
+    const t = r.testId ? tests.get(r.testId) : undefined
+    const unit = t ? displayUnitOf(store, profileId, t, saved) : null
+    if (r.value === null || !Number.isFinite(r.value)) return null
+    const d = toDisplay(r, unit)
+    return 'error' in d ? toDisplay(r, null) : d
+  }
+
+  const results: InputResult[] = own.map((r) => {
+    const d = shown(r)
+    const ok = d && !('error' in d) ? d : null
+    const ref = ok ? ok.ref : refOf(r)
+    const conv = ok ? convertedInfo(r, ok.conversion) : null
+    return {
+      resultId: r.id,
+      testId: r.testId,
+      testName: nameOf(r),
+      reportedName: r.reportedName,
+      value: ok ? ok.measure.value : r.value,
+      comparator: ok ? ok.measure.comparator : r.comparator,
+      unit: ok && ok.measure.unit ? ok.measure.unit : r.unit,
+      qualitative: r.qualitative,
+      refText: conv ? (ref?.text ?? null) : r.refText,
+      refLow: conv ? (ref?.low ?? null) : r.refLow,
+      refHigh: conv ? (ref?.high ?? null) : r.refHigh,
+      status: statusOf(r),
+      labFlag: r.labFlag,
+      criticalFlag: isCriticalFlag(r.labFlag),
+      converted: conv ? { ...conv, printedRefText: r.refText } : null
+    }
+  })
+
+  const history: InputTestHistory[] = []
+  for (const r of own) {
+    const d = shown(r)
+    const unit = d && !('error' in d) ? d.measure.unit : null
+    if (!unit) continue
+    const h = historyFor(r, nameOf(r), report.collectedAt, all, unit)
+    if (h) history.push(h)
+  }
+
+  const ageYears = ageOn(profile.dateOfBirth, report.collectedAt)
+  const calculated: InputCalculated[] = []
+  // Creatinine in mg/dL whatever unit it was printed in, converted exactly as Latest converts it for its eGFR row.
+  const creat = own.find((r) => r.testId === 'creatinine' && r.value !== null && r.comparator === null)
+  const creatMgDl = creat ? toDisplay(creat, 'mg/dL') : null
+  if (creat && creatMgDl && !('error' in creatMgDl) && creatMgDl.measure.comparator === null && creatMgDl.measure.value > 0 && ageYears >= 18) {
+    const v = egfrCkdEpi2021(creatMgDl.measure.value, ageYears, profile.sex)
+    if (Number.isFinite(v))
+      calculated.push({ id: 'egfr', name: 'eGFR', value: Math.round(v), unit: 'mL/min/1.73 m²', formula: EGFR_FORMULA, source: EGFR_SOURCE, basedOnResultIds: [creat.id] })
+  }
+
+  const reportIds = new Set<string>([reportId])
+  for (const h of history) for (const p of h.points) reportIds.add(p.reportId)
+  const reports = store
+    .listReports(profileId, 'confirmed')
+    .filter((x) => reportIds.has(x.id))
+    .map((x) => ({ reportId: x.id, collectedOn: day(x.collectedAt), labName: x.labName }))
+    .sort((a, b) => (a.collectedOn < b.collectedOn ? -1 : a.collectedOn > b.collectedOn ? 1 : 0))
+
+  const input: SummaryInput = {
+    schema: SUMMARY_INPUT_SCHEMA,
+    version: SUMMARY_INPUT_VERSION,
+    person: { ageYears, sex: profile.sex },
+    report: { reportId, collectedOn: day(report.collectedAt), labName: report.labName, fasting: report.fasting },
+    reports,
+    results,
+    history,
+    calculated,
+    criticalFlags: results.filter((r) => r.criticalFlag).map((r) => ({ resultId: r.resultId, testName: r.testName, flag: r.labFlag ?? '' }))
+  }
+
+  const resultIds = new Set<string>()
+  for (const r of results) resultIds.add(r.resultId)
+  for (const h of history) {
+    for (const p of h.points) resultIds.add(p.resultId)
+    for (const n of h.notCompared) resultIds.add(n.resultId)
+  }
+  return { kind: 'ok', input, resultIds }
+}

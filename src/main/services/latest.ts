@@ -14,6 +14,9 @@ import type {
   TestDef
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
+import { displayUnitOf, measureOf, printedDecimals, refOf, toDisplay } from './history'
+
+export { printedDecimals }
 
 export const EGFR_FORMULA = 'CKD-EPI 2021 (creatinine, age, sex; race-free)'
 export const EGFR_SOURCE = 'Inker LA et al., N Engl J Med 2021;385:1737-49 (National Kidney Foundation)'
@@ -38,24 +41,6 @@ function summary(r: StoredReport): ReportSummary {
   }
 }
 
-function refOf(r: StoredResult): RefRange | null {
-  if (r.refText === null && r.refLow === null && r.refHigh === null) return null
-  return { text: r.refText ?? '', low: r.refLow, high: r.refHigh }
-}
-
-function measureOf(r: StoredResult): Measure | null {
-  if (r.value === null || !Number.isFinite(r.value)) return null
-  return { value: r.value, comparator: r.comparator, unit: r.unit ?? '', decimals: printedDecimals(r.reportedText, r.value) }
-}
-
-/** Decimal places in the value as printed ("2.10" -> 2, "5,6" -> 1). Null when the text does not clearly match the value. */
-export function printedDecimals(text: string, value: number): number | null {
-  const m = /\d+(?:[.,](\d+))?/.exec(text ?? '')
-  if (!m) return null
-  const d = m[1]?.length ?? 0
-  if (d === 3 && Math.abs(value) >= 1000) return 0 // "1,234" is a thousands separator, not three decimals
-  return Number(m[0].replace(',', '.')) === value ? d : null
-}
 
 function decimals(n: number): number {
   const s = String(n)
@@ -101,26 +86,44 @@ function testInfo(tests: Map<string, TestDef>, r: StoredResult): TestInfo {
   return { id: r.testId ?? `unmatched:${r.id}`, name: r.reportedName, description: null, icon: 'flask', kind: r.value === null ? 'qualitative' : 'quantitative' }
 }
 
-function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string, TestDef>): ResultRow {
-  const measure = measureOf(current)
-  const ref = refOf(current)
+/**
+ * One Latest row in the display unit (value, range, previous, change, history and rate all in that unit).
+ * A result that cannot be shown in the display unit by a verified rule stays in its own unit, with only
+ * same-unit history beside it.
+ */
+function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string, TestDef>, displayUnit: string | null): ResultRow {
+  const own = measureOf(current)
+  let unit = displayUnit ?? own?.unit ?? null
+  let shown = own ? toDisplay(current, unit) : null
+  if (shown && 'error' in shown) {
+    unit = own!.unit
+    shown = toDisplay(current, unit)
+  }
+  const measure = shown && !('error' in shown) ? shown.measure : null
+  const ref = shown && !('error' in shown) ? shown.ref : refOf(current)
   const status: RangeStatus = measure ? rangeStatus(measure.value, measure.comparator, ref) : 'unknown'
 
-  // Comparable history: confirmed results of the same test in the same unit (unit conversion is Stage 3),
+  // Comparable history: confirmed results of the same test that can be shown in this unit by a verified rule,
   // and the same assay method when both results record one.
-  const comparable =
+  const history: HistoryPoint[] = []
+  const comparable: ConfirmedResult[] = []
+  const candidates =
     measure && current.testId
-      ? all.filter(
-          (r) => r.testId === current.testId && r.value !== null && (r.unit ?? '') === measure.unit && methodsCompatible(r.method, current.method)
-        )
+      ? all.filter((r) => r.testId === current.testId && r.value !== null && methodsCompatible(r.method, current.method))
       : all.filter((r) => r.id === current.id)
-  const history: HistoryPoint[] = comparable
-    .filter((r) => measureOf(r))
-    .map((r) => {
-      const m = measureOf(r)!
-      const rr = refOf(r)
-      return { resultId: r.id, collectedAt: r.collectedAt, measure: m, ref: rr, status: rangeStatus(m.value, m.comparator, rr), labName: r.labName }
+  for (const r of candidates) {
+    const d = toDisplay(r, unit)
+    if ('error' in d) continue
+    comparable.push(r)
+    history.push({
+      resultId: r.id,
+      collectedAt: r.collectedAt,
+      measure: d.measure,
+      ref: d.ref,
+      status: rangeStatus(d.measure.value, d.measure.comparator, d.ref),
+      labName: r.labName
     })
+  }
 
   const idx = history.findIndex((h) => h.resultId === current.id)
   const prevPoint = idx > 0 ? history[idx - 1] : null
@@ -186,23 +189,30 @@ function egfrRow(creatinineRow: ResultRow, creatinineResults: ConfirmedResult[],
 
 export function buildLatest(store: Store, profileId: string): LatestResponse {
   const profile = store.getProfile(profileId)
-  if (!profile) return { kind: 'empty', profile: null }
+  if (!profile) return { kind: 'empty', profile: null, pending: [] }
 
   const confirmedReports = store.listReports(profileId, 'confirmed') // newest first
   const latest = confirmedReports[0]
-  if (!latest) return { kind: 'empty', profile }
+  if (!latest) return { kind: 'empty', profile, pending: store.listReports(profileId, 'pending_review').map(summary) }
   const previousReport = confirmedReports.find((r) => r.collectedAt < latest.collectedAt) ?? null
 
   const tests = new Map(store.listTests().map((t) => [t.id, t]))
+  const saved = store.listDisplayUnits(profileId)
+  const unitFor = (testId: string | null): string | null => {
+    const t = testId ? tests.get(testId) : undefined
+    return t ? displayUnitOf(store, profileId, t, saved) : null
+  }
   const all = store.confirmedResults(profileId)
   const current = store.listReportResults(latest.id).filter((r) => r.status === 'confirmed')
 
   const rows: ResultRow[] = []
   for (const r of current) {
-    const row = rowFor(r, all, tests)
+    const row = rowFor(r, all, tests, unitFor(r.testId))
     rows.push(row)
     if (r.testId === 'creatinine') {
-      const calc = egfrRow(row, all.filter((x) => x.testId === 'creatinine'), profile, tests)
+      // eGFR needs creatinine in mg/dL whatever unit the row is shown in.
+      const inMgDl = row.measure?.unit === 'mg/dL' ? row : rowFor(r, all, tests, 'mg/dL')
+      const calc = egfrRow(inMgDl, all.filter((x) => x.testId === 'creatinine'), profile, tests)
       if (calc) rows.push(calc)
     }
   }

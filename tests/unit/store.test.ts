@@ -199,3 +199,70 @@ describe('integrity', () => {
     expect(store.getResult(resultId)!.value).toBe(4.1)
   })
 })
+
+describe('stage 1 storage (migration 2)', () => {
+  function pending(store: Store): { profileId: string; reportId: string; resultId: string } {
+    const p = store.createProfile({ name: 'Test S.', dateOfBirth: '1980-01-01', sex: 'female' })
+    const reportId = store.createReport({ profileId: p.id, labName: 'Invented Lab', collectedAt: '2025-01-01', status: 'pending_review', sourceKind: 'pdf', layoutKey: 'L1' })
+    const resultId = store.addResult({ reportId, testId: null, reportedName: 'X', reportedText: '1', value: 1, status: 'pending' })
+    return { profileId: p.id, reportId, resultId }
+  }
+
+  it('is at schema version 2 and new columns have safe defaults', () => {
+    const store = freshStore()
+    expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(2)
+    const { reportId, resultId } = pending(store)
+    expect(store.getResult(resultId)).toMatchObject({ review: null, accepted: false, valueDecimals: null })
+    expect(store.getReport(reportId)).toMatchObject({ layoutKey: 'L1', extract: null })
+  })
+
+  it('date questions, layouts, display units and lab aliases round-trip', () => {
+    const store = freshStore()
+    store.seedCatalogue(CATALOGUE)
+    const { profileId, reportId } = pending(store)
+    const q = { field: 'collectedAt' as const, printed: '04/05/2025', options: [{ iso: '2025-05-04', label: '4 May 2025' }], answer: null }
+    store.saveDateQuestion(reportId, q)
+    expect(store.listDateQuestions(reportId)).toEqual([q])
+    store.answerDateQuestion(reportId, 'collectedAt', '2025-05-04')
+    expect(store.listDateQuestions(reportId)[0].answer).toBe('2025-05-04')
+    expect(() => store.answerDateQuestion(reportId, 'reportDate', '2025-05-04')).toThrow()
+
+    expect(store.getLabLayout('L1')).toBeNull()
+    store.rememberDateFormat('L1', 'Invented Lab', 'dmy')
+    expect(store.getLabLayout('L1')).toEqual({ layoutKey: 'L1', labName: 'Invented Lab', dateFormat: 'dmy' })
+
+    store.setDisplayUnit(profileId, 'glucose-fasting', 'mmol/L')
+    expect(store.getDisplayUnit(profileId, 'glucose-fasting')).toBe('mmol/L')
+    expect(store.listDisplayUnits(profileId).get('glucose-fasting')).toBe('mmol/L')
+    store.setDisplayUnit(profileId, 'glucose-fasting', null)
+    expect(store.getDisplayUnit(profileId, 'glucose-fasting')).toBeNull()
+
+    store.addLabAlias('ferritin', 'Ferr.', 'en', 'Invented Lab')
+    expect(store.listLabAliases()).toEqual([{ text: 'Ferr.', testId: 'ferritin', labName: 'Invented Lab' }])
+  })
+
+  it('deleting a pending report removes its rows and file record; a confirmed one is refused', () => {
+    const store = freshStore()
+    const { profileId, reportId, resultId } = pending(store)
+    const fileId = store.addSourceFile({ profileId, sha256: 'h', storedPath: 'a.pdf', mime: 'application/pdf', originalName: 'a.pdf' })
+    store.db.prepare('UPDATE reports SET source_file_id = ? WHERE id = ?').run(fileId, reportId)
+    expect(store.findReportBySourceFile(fileId)).toBe(reportId)
+    expect(store.deletePendingReport(reportId)).toEqual({ storedPath: 'a.pdf' })
+    expect(store.getResult(resultId)).toBeNull()
+    expect(store.getSourceFile(fileId)).toBeNull()
+
+    const other = pending(store)
+    store.confirmReport(other.reportId)
+    expect(() => store.deletePendingReport(other.reportId)).toThrow(/Only a report still waiting/)
+  })
+
+  it('accepting rows is limited to the report they belong to', () => {
+    const store = freshStore()
+    const a = pending(store)
+    const b = pending(store)
+    store.setAccepted(a.reportId, [a.resultId])
+    expect(store.getResult(a.resultId)?.accepted).toBe(true)
+    expect(() => store.setAccepted(a.reportId, [b.resultId])).toThrow()
+    expect(store.getResult(b.resultId)?.accepted).toBe(false)
+  })
+})

@@ -1,6 +1,6 @@
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdirSync, rmSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
 
 const ROOT = resolve(__dirname, '../..')
 
@@ -11,11 +11,11 @@ export interface Launched {
 }
 
 /** Launches out/main/index.js with a fresh data folder under .test-data/ and collects console errors. */
-export async function launch(name: string): Promise<Launched> {
+export async function launch(name: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
   const dataDir = join(ROOT, '.test-data', `${name.replace(/[^a-z0-9-]+/gi, '-')}-${process.pid}-${Date.now()}`)
   rmSync(dataDir, { recursive: true, force: true })
   mkdirSync(dataDir, { recursive: true })
-  const env = { ...process.env, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
+  const env = { ...process.env, ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
   delete env.ELECTRON_RENDERER_URL
   delete env.ELECTRON_RUN_AS_NODE
   const app = await electron.launch({ args: [join(ROOT, 'out/main/index.js')], cwd: ROOT, env })
@@ -48,4 +48,21 @@ export async function settleForScreenshot(app: ElectronApplication, page: Page):
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(true))
   await page.mouse.move(700, 120)
   await page.waitForTimeout(150)
+}
+
+/** Drops real files onto the window the way the OS would (a synthetic drop event with File objects); no system dialog. */
+export async function dropFiles(page: Page, paths: string[]): Promise<void> {
+  const files = paths.map((p) => ({ name: basename(p), b64: readFileSync(p).toString('base64') }))
+  await page.evaluate((list) => {
+    const dt = new DataTransfer()
+    for (const f of list) {
+      const bin = atob(f.b64)
+      const bytes = new Uint8Array(bin.length)
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+      dt.items.add(new File([bytes], f.name, { type: 'application/pdf' }))
+    }
+    window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    window.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }))
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+  }, files)
 }

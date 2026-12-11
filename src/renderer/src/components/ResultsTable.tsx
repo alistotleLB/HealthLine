@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { changeQuality, rateConcern, type ChangeQuality } from '../../../core/concern'
 import type { RangeStatus, ResultRow } from '../../../shared/types'
-import { measureDecimals, fmtPct, fmtRate, fmtShortDate, fmtSigned, rateBasis, fmtValue } from '../lib/format'
+import { measureDecimals, fmtPct, fmtRate, fmtShortDate, fmtSigned, rateBasis, fmtValue, unitLabel, rangeText } from '../lib/format'
 import { Ruler } from './Ruler'
 import { StatusPill } from './StatusPill'
 import { TestIcon } from './TestIcon'
@@ -121,7 +121,7 @@ export function ResultRowView({
             <span className="value">{fmtValue(row.measure)}</span>
           </td>
           <td className="c-unit">
-            <span className="unit">{row.measure.unit}</span>
+            <span className="unit">{unitLabel(row.measure.unit)}</span>
           </td>
         </>
       ) : (
@@ -129,7 +129,7 @@ export function ResultRowView({
           <span className="value qualitative">{row.qualitative ?? '—'}</span>
         </td>
       )}
-      <td className="c-range num">{row.ref ? row.ref.text : <span className="muted">None given</span>}</td>
+      <td className="c-range num">{row.ref ? rangeText(row.ref) : <span className="muted">None given</span>}</td>
       <td className="c-prev num">
         {row.previous ? (
           <div className="stack">

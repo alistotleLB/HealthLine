@@ -5,12 +5,17 @@ import { join } from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type {
   Comparator,
+  DateQuestion,
   Lang,
   NewProfile,
   Profile,
   ReportStatus,
   ReportSummary,
+  ReviewField,
+  ReviewIssue,
   Sex,
+  SourceBox,
+  TestCandidate,
   TestDef
 } from '../../shared/types'
 import { currentSchemaVersion, openDatabase } from './database'
@@ -47,6 +52,20 @@ export interface NewReport {
   sourceKind: SourceKind
   pendingNote?: string | null
   confirmedAt?: string | null
+  layoutKey?: string | null
+  extract?: ReportExtract | null
+}
+
+/** What the reader found on the report besides its rows. Kept for review and context; never results. */
+export interface ReportExtract {
+  language: Lang | 'mixed'
+  printedPatient: { name: string | null; dateOfBirth: string | null; dobIso: string | null; dobCandidates: string[]; sex: Sex | null }
+  comments: string[]
+  amended: boolean
+  /** The report's decimal style (true = comma, false = point, null/missing = unknown); typed corrections are read the same way. */
+  decimalComma?: boolean | null
+  /** Values printed in a Previous column: context only, never imported as results. */
+  previousRows: { reportedName: string; reportedText: string; unit: string | null; testId: string | null }[]
 }
 
 export interface StoredReport extends ReportSummary {
@@ -54,6 +73,27 @@ export interface StoredReport extends ReportSummary {
   supersedesReportId: string | null
   accession: string | null
   createdAt: string
+  layoutKey: string | null
+  extract: ReportExtract | null
+}
+
+/** Per-row review state from the reader. Printed fields are exactly as printed. */
+export interface ReviewState {
+  section: string | null
+  labelAlt: string | null
+  printedUnit: string | null
+  printedRef: string | null
+  printedFlag: string | null
+  issues: ReviewIssue[]
+  fieldBoxes: Partial<Record<ReviewField, SourceBox>>
+  candidates: TestCandidate[]
+  box: SourceBox | null
+}
+
+export interface LabLayout {
+  layoutKey: string
+  labName: string | null
+  dateFormat: 'dmy' | 'mdy' | null
 }
 
 export interface NewResult {
@@ -79,6 +119,9 @@ export interface NewResult {
   page?: number | null
   bbox?: { x: number; y: number; w: number; h: number } | null
   note?: string | null
+  review?: ReviewState | null
+  accepted?: boolean
+  valueDecimals?: number | null
 }
 
 export interface StoredResult {
@@ -105,12 +148,16 @@ export interface StoredResult {
   bbox: { x: number; y: number; w: number; h: number } | null
   note: string | null
   createdAt: string
+  review: ReviewState | null
+  accepted: boolean
+  valueDecimals: number | null
 }
 
 /** A confirmed result joined with its (confirmed) report. */
 export interface ConfirmedResult extends StoredResult {
   collectedAt: string
   labName: string
+  sourceFileId: string | null
 }
 
 /** Fields of a result that a correction may change. reported_name / reported_text are never correctable. */
@@ -164,6 +211,8 @@ export interface NewAiOutput {
   input: unknown
   evidence: { label: string; resultIds: string[] }[]
   createdAt?: string
+  /** Save already outdated (the profile's confirmed data changed while the output was being written). */
+  outdated?: boolean
 }
 
 export interface StoredAiOutput {
@@ -237,7 +286,22 @@ function toReport(r: Row): StoredReport {
     sourceFileId: str(r.source_file_id),
     supersedesReportId: str(r.supersedes_report_id),
     accession: str(r.accession),
-    createdAt: String(r.created_at)
+    createdAt: String(r.created_at),
+    layoutKey: str(r.layout_key),
+    extract: r.extract_json ? (JSON.parse(String(r.extract_json)) as ReportExtract) : null
+  }
+}
+
+function toSourceFile(r: Row): SourceFile {
+  return {
+    id: String(r.id),
+    profileId: String(r.profile_id),
+    sha256: String(r.sha256),
+    storedPath: String(r.stored_path),
+    mime: String(r.mime),
+    originalName: String(r.original_name),
+    sizeBytes: num(r.size_bytes),
+    addedAt: String(r.added_at)
   }
 }
 
@@ -265,7 +329,10 @@ function toResult(r: Row): StoredResult {
     page: num(r.page),
     bbox: r.bbox ? JSON.parse(String(r.bbox)) : null,
     note: str(r.note),
-    createdAt: String(r.created_at)
+    createdAt: String(r.created_at),
+    review: r.review_json ? (JSON.parse(String(r.review_json)) as ReviewState) : null,
+    accepted: Number(r.accepted ?? 0) === 1,
+    valueDecimals: num(r.value_decimals)
   }
 }
 
@@ -282,6 +349,7 @@ export function isRealPastDate(value: unknown): value is string {
 }
 
 export class Store {
+  private readonly aiVersions = new Map<string, number>()
   readonly db: DatabaseSync
   readonly dataDir: string
   readonly filesDir: string
@@ -424,28 +492,41 @@ export class Store {
     return this.listTests().find((t) => t.id === id) ?? null
   }
 
-  /** Remembers a confirmed alias for one lab (Stage 3 matching). */
+  /**
+   * Remembers a confirmed alias for one lab. Any older alias with the same lab and text is replaced, so the
+   * latest confirmed answer wins. A blank lab name is ignored: it would turn the alias into a catalogue alias.
+   */
   addLabAlias(testId: string, text: string, lang: Lang, labName: string): void {
-    this.db
-      .prepare('INSERT OR IGNORE INTO test_aliases (id, test_id, text, lang, lab_name) VALUES (?, ?, ?, ?, ?)')
-      .run(randomUUID(), testId, text, lang, labName)
+    if (!labName.trim() || !text.trim()) return
+    this.transaction(() => {
+      this.db.prepare("DELETE FROM test_aliases WHERE lab_name = ? AND lab_name <> '' AND text = ? COLLATE NOCASE").run(labName, text)
+      this.db
+        .prepare('INSERT OR IGNORE INTO test_aliases (id, test_id, text, lang, lab_name) VALUES (?, ?, ?, ?, ?)')
+        .run(randomUUID(), testId, text, lang, labName)
+    })
   }
 
   // ---------- source files ----------
 
   findSourceFile(profileId: string, sha256: string): SourceFile | null {
     const r = this.db.prepare('SELECT * FROM source_files WHERE profile_id = ? AND sha256 = ?').get(profileId, sha256) as Row | undefined
-    if (!r) return null
-    return {
-      id: String(r.id),
-      profileId: String(r.profile_id),
-      sha256: String(r.sha256),
-      storedPath: String(r.stored_path),
-      mime: String(r.mime),
-      originalName: String(r.original_name),
-      sizeBytes: num(r.size_bytes),
-      addedAt: String(r.added_at)
-    }
+    return r ? toSourceFile(r) : null
+  }
+
+  getSourceFile(id: string): SourceFile | null {
+    const r = this.db.prepare('SELECT * FROM source_files WHERE id = ?').get(id) as Row | undefined
+    return r ? toSourceFile(r) : null
+  }
+
+  /** The report made from a stored file (newest first when several). */
+  findReportBySourceFile(sourceFileId: string): string | null {
+    const r = this.db.prepare('SELECT id FROM reports WHERE source_file_id = ? ORDER BY created_at DESC LIMIT 1').get(sourceFileId) as Row | undefined
+    return r ? String(r.id) : null
+  }
+
+  /** Removes a source file row (the caller removes the stored bytes). */
+  deleteSourceFile(id: string): void {
+    this.db.prepare('DELETE FROM source_files WHERE id = ?').run(id)
   }
 
   /** Throws if the same file (by sha256) is already in this profile. */
@@ -464,8 +545,8 @@ export class Store {
     const id = randomUUID()
     this.db
       .prepare(`INSERT INTO reports (id, profile_id, source_file_id, lab_name, lab_location, collected_at, report_date, fasting, pages,
-        status, supersedes_report_id, accession, source_kind, pending_note, confirmed_at, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        status, supersedes_report_id, accession, source_kind, pending_note, confirmed_at, created_at, layout_key, extract_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         id,
         input.profileId,
@@ -482,7 +563,9 @@ export class Store {
         input.sourceKind,
         input.pendingNote ?? null,
         input.confirmedAt ?? null,
-        now()
+        now(),
+        input.layoutKey ?? null,
+        input.extract ? JSON.stringify(input.extract) : null
       )
     return id
   }
@@ -530,8 +613,9 @@ export class Store {
     const id = randomUUID()
     this.db
       .prepare(`INSERT INTO results (id, report_id, profile_id, test_id, position, reported_name, reported_text, value, comparator, unit,
-        ref_text, ref_low, ref_high, lab_flag, qualitative, specimen, method, fasting, status, page, bbox, note, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        ref_text, ref_low, ref_high, lab_flag, qualitative, specimen, method, fasting, status, page, bbox, note, created_at,
+        review_json, accepted, value_decimals)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(
         id,
         input.reportId,
@@ -555,7 +639,10 @@ export class Store {
         input.page ?? null,
         input.bbox ? JSON.stringify(input.bbox) : null,
         input.note ?? null,
-        now()
+        now(),
+        input.review ? JSON.stringify(input.review) : null,
+        input.accepted ? 1 : 0,
+        input.valueDecimals ?? null
       )
     return id
   }
@@ -574,12 +661,17 @@ export class Store {
    * This is the only query that may feed charts, calculations and the AI.
    */
   confirmedResults(profileId: string, testId?: string): ConfirmedResult[] {
-    const sql = `SELECT r.*, p.collected_at AS rep_collected_at, p.lab_name AS rep_lab_name
+    const sql = `SELECT r.*, p.collected_at AS rep_collected_at, p.lab_name AS rep_lab_name, p.source_file_id AS rep_source_file_id
       FROM results r JOIN reports p ON p.id = r.report_id
       WHERE r.profile_id = ? AND r.status = 'confirmed' AND p.status = 'confirmed' ${testId ? 'AND r.test_id = ?' : ''}
       ORDER BY p.collected_at, r.position`
     const rows = (testId ? this.db.prepare(sql).all(profileId, testId) : this.db.prepare(sql).all(profileId)) as Row[]
-    return rows.map((r) => ({ ...toResult(r), collectedAt: String(r.rep_collected_at), labName: String(r.rep_lab_name) }))
+    return rows.map((r) => ({
+      ...toResult(r),
+      collectedAt: String(r.rep_collected_at),
+      labName: String(r.rep_lab_name),
+      sourceFileId: str(r.rep_source_file_id)
+    }))
   }
 
   // ---------- corrections ----------
@@ -630,8 +722,8 @@ export class Store {
   saveAiOutput(input: NewAiOutput): string {
     const id = randomUUID()
     this.db
-      .prepare('INSERT INTO ai_outputs (id, profile_id, report_id, kind, text, model, created_at, input_json, evidence_json, outdated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)')
-      .run(id, input.profileId, input.reportId ?? null, input.kind, input.text, input.model, input.createdAt ?? now(), JSON.stringify(input.input ?? null), JSON.stringify(input.evidence))
+      .prepare('INSERT INTO ai_outputs (id, profile_id, report_id, kind, text, model, created_at, input_json, evidence_json, outdated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, input.profileId, input.reportId ?? null, input.kind, input.text, input.model, input.createdAt ?? now(), JSON.stringify(input.input ?? null), JSON.stringify(input.evidence), input.outdated ? 1 : 0)
     return id
   }
 
@@ -657,8 +749,186 @@ export class Store {
     }
   }
 
+  /** Changes whenever markAiOutdated runs for the profile: lets a slow AI call tell that its input went stale. */
+  aiDataVersion(profileId: string): number {
+    return this.aiVersions.get(profileId) ?? 0
+  }
+
   markAiOutdated(profileId: string): void {
+    this.aiVersions.set(profileId, this.aiDataVersion(profileId) + 1)
     this.db.prepare('UPDATE ai_outputs SET outdated = 1 WHERE profile_id = ? AND outdated = 0').run(profileId)
+  }
+
+  // ---------- review (Stage 1) ----------
+
+  /** Marks rows of one report accepted. Ids that are not in the report are rejected. */
+  setAccepted(reportId: string, resultIds: string[], accepted = true): void {
+    this.transaction(() => {
+      const stmt = this.db.prepare('UPDATE results SET accepted = ? WHERE id = ? AND report_id = ?')
+      for (const id of resultIds) {
+        const res = stmt.run(accepted ? 1 : 0, id, reportId)
+        if (Number(res.changes) !== 1) throw new Error('That row is not part of this report.')
+      }
+    })
+  }
+
+  /**
+   * Replaces the review issues of one row (after a correction re-checks it). For a row with no review state yet,
+   * pass `printed` (the row as read before the correction) so the printed unit, range and flag stay as printed.
+   */
+  setReviewIssues(resultId: string, issues: ReviewIssue[], printed?: Pick<StoredResult, 'unit' | 'refText' | 'labFlag'>): void {
+    const r = this.getResult(resultId)
+    if (!r) throw new Error('Result not found.')
+    const src = printed ?? r
+    const review: ReviewState = r.review ?? {
+      section: null,
+      labelAlt: null,
+      printedUnit: src.unit,
+      printedRef: src.refText,
+      printedFlag: src.labFlag,
+      issues: [],
+      fieldBoxes: {},
+      candidates: [],
+      box: null
+    }
+    this.db.prepare('UPDATE results SET review_json = ? WHERE id = ?').run(JSON.stringify({ ...review, issues }), resultId)
+  }
+
+  /** Display precision of the working value (as printed or as typed in a correction). Not the reported text. */
+  setValueDecimals(resultId: string, decimals: number | null): void {
+    this.db.prepare('UPDATE results SET value_decimals = ? WHERE id = ?').run(decimals, resultId)
+  }
+
+  /** Review fields changed by at least one correction, per result id, for a whole report. */
+  correctedFields(reportId: string): Map<string, Set<string>> {
+    const rows = this.db
+      .prepare('SELECT c.result_id, c.field FROM corrections c JOIN results r ON r.id = c.result_id WHERE r.report_id = ?')
+      .all(reportId) as Row[]
+    const out = new Map<string, Set<string>>()
+    for (const r of rows) {
+      const set = out.get(String(r.result_id)) ?? new Set<string>()
+      set.add(String(r.field))
+      out.set(String(r.result_id), set)
+    }
+    return out
+  }
+
+  /** Ids of a profile's results that have any correction. */
+  correctedResultIds(profileId: string): Set<string> {
+    const rows = this.db
+      .prepare('SELECT DISTINCT c.result_id FROM corrections c JOIN results r ON r.id = c.result_id WHERE r.profile_id = ?')
+      .all(profileId) as Row[]
+    return new Set(rows.map((r) => String(r.result_id)))
+  }
+
+  setPendingNote(reportId: string, note: string | null): void {
+    this.db.prepare('UPDATE reports SET pending_note = ? WHERE id = ?').run(note, reportId)
+  }
+
+  setSupersedes(reportId: string, supersedesReportId: string | null): void {
+    this.db.prepare('UPDATE reports SET supersedes_report_id = ? WHERE id = ?').run(supersedesReportId, reportId)
+  }
+
+  /** Sets the working collection or report date (an answer to a date question). */
+  setReportDate(reportId: string, field: 'collectedAt' | 'reportDate', iso: string): void {
+    const column = field === 'collectedAt' ? 'collected_at' : 'report_date'
+    this.db.prepare(`UPDATE reports SET ${column} = ? WHERE id = ?`).run(iso, reportId)
+  }
+
+  saveDateQuestion(reportId: string, q: DateQuestion): void {
+    this.db
+      .prepare(`INSERT INTO date_questions (report_id, field, printed, options_json, answer) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(report_id, field) DO UPDATE SET printed = excluded.printed, options_json = excluded.options_json, answer = excluded.answer`)
+      .run(reportId, q.field, q.printed, JSON.stringify(q.options), q.answer)
+  }
+
+  listDateQuestions(reportId: string): DateQuestion[] {
+    const rows = this.db.prepare("SELECT * FROM date_questions WHERE report_id = ? ORDER BY CASE field WHEN 'collectedAt' THEN 0 ELSE 1 END").all(reportId) as Row[]
+    return rows.map((r) => ({
+      field: String(r.field) as DateQuestion['field'],
+      printed: String(r.printed),
+      options: JSON.parse(String(r.options_json)),
+      answer: str(r.answer)
+    }))
+  }
+
+  answerDateQuestion(reportId: string, field: DateQuestion['field'], iso: string): void {
+    const res = this.db.prepare('UPDATE date_questions SET answer = ? WHERE report_id = ? AND field = ?').run(iso, reportId, field)
+    if (Number(res.changes) !== 1) throw new Error('There is no date question for that field.')
+  }
+
+  /** A confirmed report in the same profile with the same accession number, newest first (amended-report check). */
+  findReportByAccession(profileId: string, accession: string, excludeReportId: string): StoredReport | null {
+    const r = this.db
+      .prepare("SELECT * FROM reports WHERE profile_id = ? AND accession = ? AND id <> ? AND status = 'confirmed' ORDER BY created_at DESC LIMIT 1")
+      .get(profileId, accession, excludeReportId) as Row | undefined
+    return r ? toReport(r) : null
+  }
+
+  /**
+   * Deletes a pending report with its results, date questions and source file row.
+   * Returns the stored path of the file when no other report uses it, so the caller can remove the bytes.
+   */
+  deletePendingReport(reportId: string): { storedPath: string | null } {
+    return this.transaction(() => {
+      const report = this.getReport(reportId)
+      if (!report) throw new Error('Report not found.')
+      if (report.status !== 'pending_review') throw new Error('Only a report still waiting for review can be discarded.')
+      this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
+      this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)
+      let storedPath: string | null = null
+      if (report.sourceFileId) {
+        const used = this.db.prepare('SELECT COUNT(*) AS n FROM reports WHERE source_file_id = ?').get(report.sourceFileId) as Row
+        const file = this.getSourceFile(report.sourceFileId)
+        if (file && Number(used.n) === 0) {
+          this.deleteSourceFile(file.id)
+          storedPath = file.storedPath
+        }
+      }
+      return { storedPath }
+    })
+  }
+
+  // ---------- lab layouts and aliases ----------
+
+  getLabLayout(layoutKey: string): LabLayout | null {
+    const r = this.db.prepare('SELECT * FROM lab_layouts WHERE layout_key = ?').get(layoutKey) as Row | undefined
+    return r ? { layoutKey: String(r.layout_key), labName: str(r.lab_name), dateFormat: str(r.date_format) as LabLayout['dateFormat'] } : null
+  }
+
+  /** Remembers a lab layout's date format (learned from an answered date question). */
+  rememberDateFormat(layoutKey: string, labName: string | null, dateFormat: 'dmy' | 'mdy'): void {
+    this.db
+      .prepare(`INSERT INTO lab_layouts (layout_key, lab_name, date_format, updated_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(layout_key) DO UPDATE SET date_format = excluded.date_format, lab_name = COALESCE(excluded.lab_name, lab_layouts.lab_name), updated_at = excluded.updated_at`)
+      .run(layoutKey, labName, dateFormat, now())
+  }
+
+  /** Aliases confirmed for one lab (lab_name set), for the reader. */
+  listLabAliases(): { text: string; testId: string; labName: string }[] {
+    const rows = this.db.prepare("SELECT text, test_id, lab_name FROM test_aliases WHERE lab_name <> '' ORDER BY rowid").all() as Row[]
+    return rows.map((r) => ({ text: String(r.text), testId: String(r.test_id), labName: String(r.lab_name) }))
+  }
+
+  // ---------- display units ----------
+
+  getDisplayUnit(profileId: string, testId: string): string | null {
+    const r = this.db.prepare('SELECT unit FROM display_units WHERE profile_id = ? AND test_id = ?').get(profileId, testId) as Row | undefined
+    return r ? String(r.unit) : null
+  }
+
+  /** null clears the choice (back to the test's default unit). */
+  setDisplayUnit(profileId: string, testId: string, unit: string | null): void {
+    if (unit === null) this.db.prepare('DELETE FROM display_units WHERE profile_id = ? AND test_id = ?').run(profileId, testId)
+    else
+      this.db
+        .prepare('INSERT INTO display_units (profile_id, test_id, unit) VALUES (?, ?, ?) ON CONFLICT(profile_id, test_id) DO UPDATE SET unit = excluded.unit')
+        .run(profileId, testId, unit)
+  }
+
+  listDisplayUnits(profileId: string): Map<string, string> {
+    const rows = this.db.prepare('SELECT test_id, unit FROM display_units WHERE profile_id = ?').all(profileId) as Row[]
+    return new Map(rows.map((r) => [String(r.test_id), String(r.unit)]))
   }
 
   // ---------- reminders and timeline (minimal, for later stages) ----------

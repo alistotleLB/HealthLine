@@ -11,15 +11,19 @@ export function LatestScreen({
   onOpenHistory,
   onReview,
   focusOnMount,
-  onFocused
+  onFocused,
+  onUnitChanged,
+  onOpenSettings
 }: {
   view: LatestView
   selectedId: string | null
   onSelect: (rowId: string) => void
   onOpenHistory: (rowId: string) => void
-  onReview: () => void
+  onReview: (reportId: string) => void
   focusOnMount?: boolean
   onFocused?: () => void
+  onUnitChanged: () => Promise<void>
+  onOpenSettings: () => void
 }) {
   const row = view.rows.find((r) => r.rowId === selectedId) ?? null
   return (
@@ -43,7 +47,15 @@ export function LatestScreen({
           )}
         </div>
       </div>
-      <SideColumn view={view} row={row} onOpenHistory={() => row && onOpenHistory(row.rowId)} onReview={onReview} onSelectRow={onSelect} />
+      <SideColumn
+        view={view}
+        row={row}
+        onOpenHistory={() => row && onOpenHistory(row.rowId)}
+        onReview={onReview}
+        onSelectRow={onSelect}
+        onUnitChanged={onUnitChanged}
+        onOpenSettings={onOpenSettings}
+      />
     </div>
   )
 }

@@ -173,6 +173,47 @@ CREATE TABLE retest_reminders (
   created_at TEXT NOT NULL
 );
 `
+  },
+  {
+    version: 2,
+    name: 'stage 1: review state, date questions, lab layouts, display units',
+    sql: `
+-- Per-row review state from the PDF reader: section, printed unit/range/flag, issues, field boxes, candidates.
+ALTER TABLE results ADD COLUMN review_json TEXT;
+ALTER TABLE results ADD COLUMN accepted INTEGER NOT NULL DEFAULT 0;
+-- Decimal places to display (as printed, or as typed in a correction), so a printed zero is never dropped.
+ALTER TABLE results ADD COLUMN value_decimals INTEGER;
+
+ALTER TABLE reports ADD COLUMN layout_key TEXT;
+-- Printed patient, language, comments, amended flag and previous-column rows (context only, never results).
+ALTER TABLE reports ADD COLUMN extract_json TEXT;
+CREATE INDEX idx_reports_source_file ON reports(source_file_id);
+
+CREATE TABLE date_questions (
+  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  field TEXT NOT NULL CHECK (field IN ('collectedAt','reportDate')),
+  printed TEXT NOT NULL,
+  options_json TEXT NOT NULL,
+  answer TEXT,
+  PRIMARY KEY (report_id, field)
+);
+
+-- What HealthLine learns about a lab's layout: only its date format (aliases live in test_aliases by lab name).
+CREATE TABLE lab_layouts (
+  layout_key TEXT PRIMARY KEY,
+  lab_name TEXT,
+  date_format TEXT CHECK (date_format IS NULL OR date_format IN ('dmy','mdy')),
+  updated_at TEXT NOT NULL
+);
+
+-- Display unit chosen per profile and test; no row = the test's default unit.
+CREATE TABLE display_units (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  test_id TEXT NOT NULL REFERENCES tests(id) ON DELETE CASCADE,
+  unit TEXT NOT NULL,
+  PRIMARY KEY (profile_id, test_id)
+);
+`
   }
 ]
 

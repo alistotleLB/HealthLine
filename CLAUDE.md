@@ -4,8 +4,8 @@ Read `PROJECT.md` first (state, decisions, design direction). Requirements: `BUI
 
 ## Map
 - `src/shared/` types and the `window.healthline` API contract (types.ts, api.ts). Change it only on purpose; both sides depend on it.
-- `src/core/` pure calculations (trend, eGFR, ranges, ruler geometry). No I/O. Every function has unit tests in `tests/unit/`.
-- `src/main/` Electron main: `db/` is the only code that touches SQLite (`node:sqlite`); `services/` builds view models; `ipc.ts` registers handlers.
+- `src/core/` pure calculations (trend, eGFR, ranges, ruler geometry, number/date parsing, test matching, plausibility, unit conversion with cited rules in `conversion-rules.ts` and `docs/CONVERSIONS.md`). No I/O. Every function has unit tests in `tests/unit/`.
+- `src/main/` Electron main: `db/` is the only code that touches SQLite (`node:sqlite`); `extract/` reads text PDFs (pdf.js); `services/` import, review, history and view models; `ai/` model interface, prompts, key in Credential Manager; `ipc.ts` registers handlers.
 - `src/preload/` exposes the API. `src/renderer/` React UI; it never imports Electron or Node.
 - `tools/samples/` synthetic report generator. `samples/` its output.
 - `tests/unit` (vitest), `tests/e2e` (Playwright against the built app in `out/`).
@@ -17,3 +17,5 @@ Read `PROJECT.md` first (state, decisions, design direction). Requirements: `BUI
 - Synthetic data only. Tests set HEALTHLINE_DATA_DIR to a folder under `.test-data/`.
 - No system dialogs (`alert`, `confirm`, `dialog.showMessageBox`); the app's own dialogs only.
 - Version lives only in package.json.
+- A new conversion rule needs a looked-up published source in the rule and in docs/CONVERSIONS.md.
+- AI tests use the stand-in model (HEALTHLINE_AI_STANDIN=1); never call the real API in tests.

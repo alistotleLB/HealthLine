@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { ArrowLeft, RefreshCw, Upload } from 'lucide-react'
-import type { Profile, ResultRow } from '../../../shared/types'
-import { TestIcon } from '../components/TestIcon'
+import type { Profile, ReportSummary } from '../../../shared/types'
+import { PendingList } from '../components/SideColumn'
 
 function BackButton({ onBack }: { onBack: () => void }) {
   return (
@@ -9,33 +9,6 @@ function BackButton({ onBack }: { onBack: () => void }) {
       <ArrowLeft aria-hidden="true" size={18} />
       Back to latest results
     </button>
-  )
-}
-
-/** Stage 0 stand-in for a test's history. Escape also goes back. */
-export function HistoryPlaceholder({ row, onBack }: { row: ResultRow | null; onBack: () => void }) {
-  const heading = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    heading.current?.focus()
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]')) onBack()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onBack])
-  return (
-    <div className="page-narrow">
-      <div className="panel placeholder">
-        <div className="placeholder-head">
-          {row && <TestIcon icon={row.test.icon} size={26} />}
-          <h1 className="page-title" tabIndex={-1} ref={heading}>
-            {row ? `${row.test.name} history` : 'Test history'}
-          </h1>
-        </div>
-        <p>The full history of each test, with every result and its source page, arrives in Stage 4.</p>
-        <BackButton onBack={onBack} />
-      </div>
-    </div>
   )
 }
 
@@ -65,13 +38,37 @@ export function LaterScreen({ section, onBack }: { section: string; onBack: () =
   )
 }
 
-export function EmptyFirstRun({ profile, onImport, onOpenDemo, busy }: { profile: Profile | null; onImport: () => void; onOpenDemo: () => void; busy: boolean }) {
+export function EmptyFirstRun({
+  profile,
+  pending,
+  onReview,
+  onImport,
+  onOpenDemo,
+  busy
+}: {
+  profile: Profile | null
+  pending: ReportSummary[]
+  onReview: (reportId: string) => void
+  onImport: () => void
+  onOpenDemo: () => void
+  busy: boolean
+}) {
   return (
     <div className="page-wide">
       <div className="empty">
         <div className="empty-body">
-          <h1 className="lab-name">{profile ? `No reports for ${profile.name} yet` : 'No reports yet'}</h1>
-          <p className="empty-lead">Import a lab report (PDF, scan or phone photo) and its results will appear here, ready for you to check.</p>
+          <h1 className="lab-name">{profile ? `No ${pending.length > 0 ? 'confirmed ' : ''}reports for ${profile.name} yet` : 'No reports yet'}</h1>
+          {pending.length > 0 ? (
+            <section className="empty-pending" aria-labelledby="empty-review-title">
+              <h2 id="empty-review-title" className="section-title section-title-sm">
+                Waiting for your review ({pending.length})
+              </h2>
+              <p className="caption">Check each report against its page and confirm it; its results then appear here.</p>
+              <PendingList pending={pending} onReview={onReview} />
+            </section>
+          ) : (
+            <p className="empty-lead">Import a PDF lab report, or drop one anywhere on this window. Its results wait for you to check them against the page, then appear here.</p>
+          )}
           <div className="empty-actions">
             <button type="button" className="btn btn-primary btn-large" onClick={onImport}>
               <Upload aria-hidden="true" size={18} />

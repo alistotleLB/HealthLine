@@ -160,19 +160,46 @@ describe('only confirmed data feeds calculations', () => {
     expect(after.view.aiSummary?.outdated).toBe(true)
   })
 
-  it('a different unit is not comparable', () => {
+  it('a different unit is compared through a verified rule; a unit with no rule is not comparable', () => {
     const profile = store.createProfile({ name: 'Test E.', dateOfBirth: '1970-06-01', sex: 'female' })
     const a = store.createReport({ profileId: profile.id, labName: 'Invented Lab', collectedAt: '2025-01-01T08:00:00', status: 'confirmed', sourceKind: 'manual' })
     const b = store.createReport({ profileId: profile.id, labName: 'Invented Lab', collectedAt: '2026-01-01T08:00:00', status: 'confirmed', sourceKind: 'manual' })
-    store.addResult({ reportId: a, profileId: profile.id, testId: 'glucose-fasting', reportedName: 'Glucose', reportedText: '5.0', value: 5, unit: 'mmol/L', status: 'confirmed' })
+    store.addResult({ reportId: a, profileId: profile.id, testId: 'glucose-fasting', reportedName: 'Glucose', reportedText: '5.0', value: 5, unit: 'mmol/L', refText: '3.9 - 5.5', refLow: 3.9, refHigh: 5.5, status: 'confirmed' })
     store.addResult({ reportId: b, profileId: profile.id, testId: 'glucose-fasting', reportedName: 'Glucose', reportedText: '92', value: 92, unit: 'mg/dL', status: 'confirmed' })
-    const res = buildLatest(store, profile.id)
+    store.addResult({ reportId: a, profileId: profile.id, testId: 'ferritin', reportedName: 'Ferritin', reportedText: '40', value: 40, unit: 'mg/24h', status: 'confirmed' })
+    store.addResult({ reportId: b, profileId: profile.id, testId: 'ferritin', reportedName: 'Ferritin', reportedText: '42', value: 42, unit: 'ng/mL', status: 'confirmed' })
+    let res = buildLatest(store, profile.id)
     if (res.kind !== 'report') throw new Error('expected report')
-    const g = row(res.view, 'glucose-fasting')
-    expect(g.history).toHaveLength(1)
-    expect(g.previous).toBeNull()
-    expect(g.change).toBeNull()
+    let g = row(res.view, 'glucose-fasting')
+    expect(g.history.map((h) => [h.measure.value, h.measure.unit])).toEqual([
+      [90, 'mg/dL'],
+      [92, 'mg/dL']
+    ])
+    expect(g.history[0].ref).toMatchObject({ low: 70, high: 99 })
+    expect(g.previous?.measure).toMatchObject({ value: 90, unit: 'mg/dL' })
+    expect(g.change).toMatchObject({ abs: 2 })
+    const f = row(res.view, 'ferritin')
+    expect(f.history).toHaveLength(1)
+    expect(f.previous).toBeNull()
     expect(res.view.counts.calculated).toBe(0)
+
+    // The display unit applies to value, range, previous, change and history at once.
+    store.setDisplayUnit(profile.id, 'glucose-fasting', 'mmol/L')
+    res = buildLatest(store, profile.id)
+    if (res.kind !== 'report') throw new Error('expected report')
+    g = row(res.view, 'glucose-fasting')
+    expect(g.measure).toMatchObject({ value: 5.1, unit: 'mmol/L' })
+    expect(g.previous?.measure).toMatchObject({ value: 5, unit: 'mmol/L' })
+    expect(g.history.every((h) => h.measure.unit === 'mmol/L')).toBe(true)
+    expect(g.history[0].ref).toMatchObject({ low: 3.9, high: 5.5 })
+  })
+
+  it('eGFR still uses creatinine in mg/dL when creatinine is shown in umol/L', () => {
+    const before = row(demoView(), 'egfr').measure!.value
+    store.setDisplayUnit(demoView().profile.id, 'creatinine', 'umol/L')
+    const v = demoView()
+    expect(row(v, 'creatinine').measure?.unit).toBe('umol/L')
+    expect(row(v, 'egfr').measure?.value).toBe(before)
   })
 
   it('results from different known assay methods are not comparable', () => {
@@ -230,9 +257,9 @@ describe('only confirmed data feeds calculations', () => {
   })
 
   it('empty states', () => {
-    expect(buildLatest(store, 'missing')).toEqual({ kind: 'empty', profile: null })
+    expect(buildLatest(store, 'missing')).toEqual({ kind: 'empty', profile: null, pending: [] })
     const p = store.createProfile({ name: 'Test F.', dateOfBirth: '1991-02-03', sex: 'male' })
-    expect(buildLatest(store, p.id)).toEqual({ kind: 'empty', profile: p })
+    expect(buildLatest(store, p.id)).toEqual({ kind: 'empty', profile: p, pending: [] })
   })
 
   it('demo creation is idempotent', () => {
@@ -240,5 +267,15 @@ describe('only confirmed data feeds calculations', () => {
     const b = ensureDemoProfile(store)
     expect(b.id).toBe(a.id)
     expect(store.listProfiles().filter((p) => p.isDemo)).toHaveLength(1)
+  })
+})
+
+describe('empty Latest with imports waiting', () => {
+  it('still lists pending reports so they can be reviewed', () => {
+    const p = store.createProfile({ name: 'Test G.', dateOfBirth: '1990-01-01', sex: 'female' })
+    const id = store.createReport({ profileId: p.id, labName: 'Invented Lab', collectedAt: '2025-01-02T08:00', status: 'pending_review', sourceKind: 'pdf' })
+    const res = buildLatest(store, p.id)
+    if (res.kind !== 'empty') throw new Error('expected empty')
+    expect(res.pending.map((r) => r.id)).toEqual([id])
   })
 })

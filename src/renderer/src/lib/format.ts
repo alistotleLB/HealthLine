@@ -132,3 +132,30 @@ export function sourceWords(kind: ReportSummary['sourceKind']): string {
 export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
+
+// Unit codes are stored UCUM-style (10*3/uL, m[IU]/L, umol/L); people read them as printed on reports.
+const UNIT_LABELS: [RegExp, string][] = [
+  [/10\*(\d+)/g, '10^$1'],
+  [/\[([^\]]+)\]/g, '$1'],
+  [/(^|[^a-z])u(?=(mol|g|L|IU|U)\b)/g, '$1µ']
+]
+const SUPERSCRIPT: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', '3': '³', '4': '⁴', '5': '⁵', '6': '⁶', '7': '⁷', '8': '⁸', '9': '⁹' }
+
+/** "10*3/uL" -> "10³/µL", "m[IU]/L" -> "mIU/L", "umol/L" -> "µmol/L". Display only; the stored code is unchanged. */
+export function unitLabel(code: string | null | undefined): string {
+  if (!code) return ''
+  let out = code
+  for (const [re, to] of UNIT_LABELS) out = out.replace(re, to)
+  return out.replace(/\^(\d+)/g, (_m, d: string) => [...d].map((c) => SUPERSCRIPT[c]).join(''))
+}
+
+/** The range as printed, but with decimal points like the values beside it ("0,27 - 4,20" -> "0.27 - 4.20").
+ *  Commas are only swapped when doing so gives exactly the lab's parsed limits, so "1,200" thousands stay as printed. */
+export function rangeText(ref: RefRange): string {
+  if (!/\d,\d/.test(ref.text)) return ref.text
+  const swapped = ref.text.replace(/(\d),(\d)/g, '$1.$2')
+  const nums = (swapped.match(/\d+(?:\.\d+)?/g) ?? []).map(Number)
+  const limits = [ref.low, ref.high].filter((n): n is number => n !== null)
+  const same = nums.length === limits.length && nums.every((n, i) => Math.abs(n - limits[i]) < 1e-9)
+  return same ? swapped : ref.text
+}
