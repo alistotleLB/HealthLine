@@ -1,0 +1,132 @@
+# HealthLine architecture
+
+The short map is in `CLAUDE.md`; this file holds the detail that changes with the code. Update it in the same
+commit as the code it describes.
+
+## Reading a report (import)
+
+```
+file -> sniff type -> store the original -> readDocument (scan.ts) -> table reader (readReport) -> cross-check
+     -> save report, rows and pages -> unread lines -> AI check (scanned pages, when a key is set)
+```
+
+- `src/main/services/import.ts` runs one batch, one file at a time; a failure never undoes the other files.
+- `src/main/extract/scan.ts` `readDocument(bytes, mime)` turns any supported file into page readings
+  (`PageReading`, `src/main/extract/page.ts`): one per page, positioned text items in the page's own units.
+  - Text PDFs (`pdf.ts`, pdf.js): the PDF's own text, coordinates in PDF points, no confidence (printed text is certain).
+  - Scanned PDF pages (the page's picture is taken from pdf.js's operator list) and photos (JPG, PNG, HEIC via
+    jpeg-js, pngjs, libheif-js): straightened, then read by local OCR. Coordinates are pixels of the straightened
+    page picture, which is stored as a PNG and shown on Review (boxes are fractions of it).
+
+### Straightening (`src/main/extract/image/`)
+
+Pure JS, in the main process, no native module. `decode.ts` decodes the picture; `scan.ts` fits it within 3200 px;
+`straighten.ts` turns it the right way up (quarter turns), removes the small skew and, for photos of a sheet,
+corrects the perspective from the page's four corners. When OCR reads a page poorly it is tried the other way up
+and sideways, keeping the orientation that reads best.
+
+### OCR engines
+
+| Engine | Where | Chosen by |
+|---|---|---|
+| PaddleOCR PP-OCRv5 mobile (detection + Latin recognition), ONNX models run by onnxruntime-web (WASM, 4 threads) | `extract/paddle.ts`, models in `resources/ocr-models/` | default |
+| tesseract.js 7 (eng + fra, language data in `resources/tessdata/`) | `extract/ocr.ts` | `HEALTHLINE_OCR_ENGINE=tesseract` |
+
+Both return words with boxes in the straightened page's pixels and a confidence 0-1; `wordsToItems` (ocr.ts)
+turns them into text items whose height comes from the text line, the same for every word of a line.
+Arabic pages need tesseract (the Latin recogniser cannot read Arabic script); Arabic reports are out of scope.
+
+PaddleOCR pipeline (`paddle.ts`): detection (DB) gives a probability map, each blob becomes a rotated rectangle,
+grown back by the unclip ratio; recognition (CTC) reads each rectangle cut upright at height 48; the line's
+characters are grouped into words at spaces, each word's box taken from its ink. The recogniser confuses a
+decimal comma and point with high confidence, so a number written with the page's less common mark gets a low
+confidence (checked on Review). Model sets: `HEALTHLINE_PADDLE_MODELS=v5` (default), `server` (PP-OCRv5 server
+detection, measured only), `server-rec` (server detection and server recognition, measured only), `v6`.
+
+Options, each switchable on its own (off by default; measurements below):
+
+| Option | What it does |
+|---|---|
+| `HEALTHLINE_OCR_SPLIT=1` | Tighter detection boxes (unclip 1.3) and a word is split where a plain number meets letters or a sign across a blank gap in the ink ("13.2Low", "5,9↑"). Never between digits, at a decimal mark, a dash or a comparison sign. |
+| `HEALTHLINE_OCR_REREAD=1` | After the table is found, each value and unit cell is cut to its ink and read again, value cells with the decoding restricted to digits and `, . < > ≤ ≥ -`. Stored on the page (`PageReading.rereads`); where the readings differ the row gets a check ("A second, closer reading of the value gave ..."). The first reading is always the one kept. |
+| `HEALTHLINE_OCR_DUAL=1` | Every OCR page is also read by the other engine (tesseract), on the same straightened picture. Both readings go through the table reader and are cross-checked (below), reader `ocr2`. |
+
+### OCR measurements (2026-12-11, `tests/unit/extract-accuracy.test.ts`, non-Arabic samples)
+
+Tune = 14 tune reports (160 rows; tuning allowed). Holdout = the 9 holdout reports where a table is found (86 rows;
+measured only). h11 (tests printed across, a layout the reader does not handle) and h12 (no table found) are
+imported with their lines to add by hand. Accuracy = rows right; "review" = right rows still sent to review.
+
+| Set-up | Tune: missed / unflagged wrong / accuracy (scan, photo) / review | Holdout: missed / unflagged wrong / accuracy (scan, photo) / review | s/page |
+|---|---|---|---|
+| tesseract | 0 / 0 / 83.8% (68.8, 51.2) / 13 | 0 / 0 / 77.9% (72.7, 52.4) / 20 | 2.5 |
+| paddle mobile (default) | 0 / 0 / 93.8% (93.8, 79.1) / 10 | 0 / 0 / 83.7% (75.8, 71.4) / 18 | 2.3 |
+| + dual reading | 0 / 0 / 93.8% / 27 | 0 / 0 / 83.7% / 25 | 4.2 |
+| + re-read cells | 0 / 0 / 93.8% / 10 | 0 / 0 / 83.7% / 21 | 2.7 |
+| + word split | 0 / 0 / 95.6% (87.5, 88.4) / 5 | 0 / 3* / 83.7% / 22 | 2.5 |
+| server detection | 0 / 0 / 95.0% (87.5, 86.0) / 9 | 0 / 1* / 81.4% (66.7, 76.2) / 15 | 16.4 |
+| server detection + recognition | 0 / 1 / 91.3% / 21 | 1 / 0 / 69.8% / 12 | 94.7 |
+| split + re-read + dual | 0 / 0 / 95.6% / 28 | 0 / 0 / 83.7% / 27 | 4.2 |
+
+\* Printed-text differences only, no wrong number: a flag read "Low" for "▼ Low" (twice), a unit "/ µL" or "mg/ dL" with a space.
+The defaults stay plain paddle mobile: no option raised holdout accuracy; word split and server detection bring
+unflagged differences on the holdout; re-read caught nothing the other checks missed; dual reading is Ali's choice.
+
+### Table reader (`src/main/extract/index.ts` `readReport`)
+
+Pure, shared by all readers (PDF text, OCR, AI vision). `layout.ts` groups items into lines and phrases; header
+lines name the columns (test, result, unit, reference, flag, previous); OCR can miss a light column name, so
+columns are also named from what is printed under them. Lines below a header become rows (anchors with a value),
+wrapped label and range parts join their row, headings name sections. Values are parsed without changing the
+printed text; previous-column values become context rows (never results). On OCR and vision pages every row gets
+reader checks: low confidence, decimals that do not match the range, a value far outside its own range, a unit
+this test is never reported in, a flag that could not be read, a second reading that differs. A previous value
+that a reader read but that does not make a number is kept as an unread previous value, never dropped.
+
+### Unread lines (N-014)
+
+`extract/unread.ts` finds every printed line on an OCR page holding a number that no row covers (report details,
+headers, footers, comments and prose left out); `services/unread.ts` stores them, Review outlines them and
+confirming waits until each is added as a result or dismissed. When the table reader finds no results table on a
+scan or photo, the file is still imported: a report with no rows, its details read from the page, every
+number-holding line offered as an unread line, and Review says "HealthLine could not find the results table on
+this page. Add each result line below, or dismiss it." A text PDF with no table still fails, as does a picture
+with no line holding a number ("No results table was found in this photo.").
+
+### Cross-check (`src/main/extract/compare.ts`, `extract/report.ts`)
+
+`crossCheck(shown, second, pages, reader)` pairs rows of two readings of the same pages (by page, current or
+previous column, label, then printed order). Fields that differ become `readers_disagree` issues with the second
+reading in `otherReading`; rows only one reading found get `read_by_one`. The shown text is always the first
+reading's. The second reading is either the AI vision model (`services/aicheck.ts`, reader `vision`, run after
+import when a key is set; it replaces any earlier cross-check) or, with `HEALTHLINE_OCR_DUAL=1`, the other local
+OCR engine (reader `ocr2`). With no second reading, OCR rows are marked read once.
+
+### AI rows reading (`src/main/ai/vision-rows.ts`, measured only, not wired into import)
+
+`visionReadRows` sends one straightened page, redacted by `vision.ts` `redactPng` and then scaled to the size the
+model reads (`sentImageSize`: Claude 4.7+ tier, 2576 px edge, 4784 visual tokens), and asks for one JSON row per
+printed value (section, label, value, unit, range, flag, current/previous column with its date, row and value boxes
+in pixels of the sent image, stored as 0-1000). `parseRowsJson` is strict (any malformed row fails the page);
+`rowsToExtracted` keeps the printed text and parses numbers with `core/parse` (decimal style from the page). The
+opt-in real-API measurement is `tests/unit/ai-rows-real.test.ts` (`HEALTHLINE_REAL_AI=1`, skipped otherwise); it
+scores with `tests/unit/accuracy-score.ts`, the scorer shared with `extract-accuracy.test.ts`.
+
+## Database migrations (`src/main/db/database.ts`)
+
+| Version | What it adds |
+|---|---|
+| 1-2 | Stage 0-1 schema: profiles, catalogue, reports, results, corrections, lab layouts and aliases. |
+| 3 | `report_pages`: per page, how it was read, the stored straightened picture and the reading itself (JSON), so a report can be read again without the original. |
+| 4 | AI check state on `reports`; `result_readings`: which readers found each row, read once, the other reading, OCR confidence. |
+| 5 | `duplicate_answers` (keep both / skip new, never merged automatically); accession index for amendment checks. |
+| 6 | `import_batches` and `import_batch_files`: batches with each original stored at the start, so Retry and interrupted batches can read files again. |
+| 7 | None (manual entry saves a confirmed report with source kind `manual`); kept so versions stay in order. |
+| 8 | `report_unread_lines`: printed lines not read, with Ali's answer (dismissed or added, and the row made from it). |
+
+## Packaging
+
+`electron-builder.yml` ships `out/` and `package.json`, the production node_modules, the tesseract language
+data and the PaddleOCR mobile models (`extraResources`). From onnxruntime-web only the Node entry, the threaded
+SIMD WASM and its loader script ship; tesseract.js and the WASM files are unpacked from app.asar because worker
+threads cannot load scripts from inside it.

@@ -1,23 +1,53 @@
-// Import: one outcome per file, in order. Every file is handled on its own, so one failure never undoes the others.
+// Import: one batch per call, one outcome per file, in order. Every file is handled on its own, so one failure never
+// undoes the others. Per file: sniff the type -> store the original (at batch start, so Retry and interrupted batches
+// can read it again) -> readDocument (text, OCR) -> readReport -> save report and pages -> AI check for OCR'd pages.
 // Nothing here changes printed text: results keep reported_name/reported_text exactly as the reader found them.
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { normaliseUnit } from '../../core/units'
-import type { DateQuestion, ImportFile, ImportOutcome, Lang, ReviewIssue, TestDef } from '../../shared/types'
-import { type LabLayout, type ReportExtract, type Store } from '../db/store'
+import type { BatchProgress, DateQuestion, ImportFile, ImportOutcome, Lang, ReviewIssue, TestDef } from '../../shared/types'
+import { type BatchFileRow, type LabLayout, type ReportExtract, type SourceKind, type Store } from '../db/store'
+import type { PageReading } from '../extract/page'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from '../extract/types'
 import { removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
+import { alreadyInMessage, applyAmendLink, identicalReport, planAmendment } from './amend'
+import { batchProgress, isRunning, markRunning, needsRetry } from './batch'
+import { findDuplicates } from './duplicates'
+import { refreshUnread } from './unread'
 
-export const STAGE2_MESSAGE = 'Scans and photos can be imported from Stage 2. For now HealthLine reads PDF reports that contain text.'
-const NOT_A_REPORT = 'HealthLine reads PDF lab reports. This file is not a PDF.'
+const NOT_A_REPORT = 'HealthLine reads lab reports saved as PDF, JPG, PNG or HEIC files, and this file is none of these.'
 const MAX_BYTES = 100 * 1024 * 1024
+const ACCEPTED = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/heic'])
 
-/** The reader's signature (src/main/extract/index.ts extractPdf). */
-export type ExtractFn = (
+type DocMime = 'application/pdf' | 'image/jpeg' | 'image/png' | 'image/heic'
+type ReadOpts = { catalogue: TestDef[]; labAliases?: { text: string; testId: string; labName: string }[] }
+
+/** The text-PDF reader's signature (src/main/extract/index.ts extractPdf). Tests use it as a stand-in for text PDFs. */
+export type ExtractFn = (bytes: Uint8Array, opts: ReadOpts) => Promise<ExtractedReport>
+
+/** src/main/extract/scan.ts readDocument (images-ocr builder). */
+// The reader's own result type (type-only, so OCR modules still load on first use).
+import type { ReadDocumentResult } from '../extract/scan'
+export type { ReadDocumentResult }
+export type ReadDocumentFn = (
   bytes: Uint8Array,
-  opts: { catalogue: TestDef[]; labAliases?: { text: string; testId: string; labName: string }[] }
-) => Promise<ExtractedReport>
+  mime: DocMime,
+  opts?: { pages?: number[]; onPage?: (done: number, total: number) => void; signal?: AbortSignal }
+) => Promise<ReadDocumentResult>
 
+/** Everything the import calls out to; tests replace any of them. Missing ones load the real modules on first use. */
 export interface ImportDeps {
+  /** Text PDFs only: whole-file reader stand-in (no page readings stored). */
   extract?: ExtractFn
+  readDocument?: ReadDocumentFn
+  readReport?: (pages: PageReading[], opts: ReadOpts) => ExtractedReport
+  crossCheck?: (ocr: ExtractedReport, vision: ExtractedReport | null, pages?: number[], second?: 'vision' | 'ocr2') => ExtractedReport
+  savePages?: (store: Store, reportId: string, result: ReadDocumentResult) => void
+  pageReadings?: (store: Store, reportId: string) => PageReading[]
+  /** The AI vision cross-check (services/aicheck.ts runAiCheck with the AI service bound). Skipped when absent. */
+  aiCheck?: (store: Store, reportId: string) => Promise<void>
+  /** Live progress of the batch (ipc sends it to the window as IPC.importProgress). */
+  emit?: (batch: BatchProgress) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -125,7 +155,14 @@ function cleanName(name: unknown): string {
 
 const issueSort = (a: ReviewIssue, b: ReviewIssue): number => (a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1)
 
-function rowIssues(row: ExtractedRow, recognisedUnit: boolean): ReviewIssue[] {
+/** The unit a result is stored with: HealthLine's own spelling when it knows the unit, else the printed text trimmed. */
+export function storedUnit(unit: string | null): string | null {
+  return unit ? (normaliseUnit(unit) ?? unit.trim()) : null
+}
+
+/** The import checks every saved row gets, added to the reader's own issues. */
+export function rowIssues(row: ExtractedRow): ReviewIssue[] {
+  const recognisedUnit = row.unit ? normaliseUnit(row.unit) !== null : false
   const issues = [...(row.issues ?? [])]
   if (row.unit && !recognisedUnit && !issues.some((i) => i.kind === 'unknown_unit'))
     issues.push({ field: 'unit', kind: 'unknown_unit', severity: 'check', message: `The unit "${row.unit}" is not one HealthLine knows.` })
@@ -140,60 +177,416 @@ export function langOf(language: ExtractedReport['language']): Lang {
   return language === 'mixed' ? 'en' : language
 }
 
-/** Imports files into a profile as pending reports. */
+type Ctx = { store: Store; profileId: string; batchId: string; deps: ImportDeps }
+
+function emit(ctx: Ctx): void {
+  if (!ctx.deps.emit) return
+  const p = batchProgress(ctx.store, ctx.batchId)
+  try {
+    if (p) ctx.deps.emit(p)
+  } catch {
+    // A closed window must never stop an import.
+  }
+}
+
+function set(ctx: Ctx, idx: number, patch: Parameters<Store['updateBatchFile']>[2]): void {
+  ctx.store.updateBatchFile(ctx.batchId, idx, patch)
+  emit(ctx)
+}
+
+function rowOf(ctx: Ctx, idx: number): BatchFileRow {
+  const f = ctx.store.getBatch(ctx.batchId)?.files.find((x) => x.idx === idx)
+  if (!f) throw new Error('That import is not in HealthLine.')
+  return f
+}
+
+/** "Page 2 could not be read." / "Pages 2 and 3 could not be read." */
+export function pagesText(pages: number[]): string {
+  const p = [...pages].sort((a, b) => a - b)
+  if (p.length === 1) return `Page ${p[0]} could not be read.`
+  return `Pages ${p.slice(0, -1).join(', ')} and ${p[p.length - 1]} could not be read.`
+}
+
+/** Removes the kept original when nothing else uses it (unsupported, duplicate and hopeless files). */
+function dropOriginal(ctx: Ctx, idx: number, storedPath: string | null): void {
+  if (!storedPath) return
+  if (!ctx.store.storedPathInUse(storedPath, { batchId: ctx.batchId, idx })) removeOriginal(ctx.store, storedPath)
+  ctx.store.updateBatchFile(ctx.batchId, idx, { storedPath: null })
+}
+
+function readStored(store: Store, storedPath: string | null): Uint8Array | null {
+  if (!storedPath) return null
+  const p = join(store.filesDir, basename(storedPath))
+  return existsSync(p) ? new Uint8Array(readFileSync(p)) : null
+}
+
+function failed(ctx: Ctx, idx: number, fileName: string, message: string, retryable: boolean): ImportOutcome {
+  if (!retryable) dropOriginal(ctx, idx, rowOf(ctx, idx).storedPath)
+  set(ctx, idx, { state: 'failed', message, retryable })
+  return { kind: 'failed', fileName, message, retryable }
+}
+
+function duplicate(ctx: Ctx, idx: number, fileName: string, existingReportId: string | null): ImportOutcome {
+  const message = alreadyInMessage(ctx.store, existingReportId)
+  set(ctx, idx, { state: 'duplicate', existingReportId, message, retryable: false })
+  return { kind: 'duplicate_file', fileName, existingReportId, message }
+}
+
+function unsupported(ctx: Ctx, idx: number, fileName: string, message: string): ImportOutcome {
+  dropOriginal(ctx, idx, rowOf(ctx, idx).storedPath)
+  set(ctx, idx, { state: 'unsupported', message, retryable: false })
+  return { kind: 'unsupported', fileName, message }
+}
+
+/** Runs one file's work; anything unexpected becomes a retryable failure of that file alone (its original is kept). */
+async function guarded(ctx: Ctx, idx: number, fileName: string, work: () => Promise<ImportOutcome>): Promise<ImportOutcome> {
+  try {
+    return await work()
+  } catch {
+    try {
+      return failed(ctx, idx, fileName, 'Something went wrong while importing this file. Try again.', true)
+    } catch {
+      return { kind: 'failed', fileName, message: 'Something went wrong while importing this file. Try again.', retryable: true }
+    }
+  }
+}
+
+/** Registers a file in the batch and stores its original. Returns an outcome when there is nothing to read. */
+function prepareFile(store: Store, batchId: string, idx: number, f: unknown): { fileName: string; bytes: Uint8Array | null; outcome: ImportOutcome | null } {
+  const fileName = cleanName((f as ImportFile | null)?.name)
+  const bytes = toBytes((f as ImportFile | null)?.bytes)
+  const base = { batchId, idx, fileName, storedPath: null, mime: null, sha256: null, sizeBytes: bytes?.byteLength ?? null }
+  const stop = (outcome: ImportOutcome): { fileName: string; bytes: null; outcome: ImportOutcome } => {
+    const state = outcome.kind === 'unsupported' ? 'unsupported' : 'failed'
+    store.addBatchFile({ ...base, state, message: ('message' in outcome ? outcome.message : null) ?? null, retryable: false })
+    return { fileName, bytes: null, outcome }
+  }
+  if (!bytes || bytes.byteLength === 0) return stop({ kind: 'failed', fileName, message: 'This file is empty or could not be read.', retryable: false })
+  if (bytes.byteLength > MAX_BYTES) return stop({ kind: 'failed', fileName, message: 'This file is larger than 100 MB, which is too big for a lab report.', retryable: false })
+  const mime = sniffMime(bytes)
+  if (mime === null || !ACCEPTED.has(mime)) return stop({ kind: 'unsupported', fileName, message: NOT_A_REPORT })
+  let storedPath: string
+  try {
+    storedPath = writeOriginal(store, bytes, mime, fileName)
+  } catch {
+    return stop({ kind: 'failed', fileName, message: 'HealthLine could not save a copy of this file. Check that the disk has free space.', retryable: false })
+  }
+  store.addBatchFile({ ...base, storedPath, mime, sha256: sha256(bytes), state: 'waiting', message: null, retryable: false })
+  return { fileName, bytes, outcome: null }
+}
+
+/** Imports files into a profile as one batch of pending reports. One outcome per file, in order; a failure never undoes the others. */
 export async function importFiles(store: Store, profileId: string, files: ImportFile[], deps: ImportDeps = {}): Promise<ImportOutcome[]> {
   if (typeof profileId !== 'string' || !store.getProfile(profileId)) throw new Error('That profile does not exist.')
   if (!Array.isArray(files)) throw new Error('Files must be a list.')
-  // The reader (pdf.js) loads on first use, which keeps app start fast.
-  const extract: ExtractFn = deps.extract ?? (async (bytes, opts) => (await import('../extract')).extractPdf(bytes, opts))
-  const out: ImportOutcome[] = []
-  for (const f of files) {
-    const fileName = cleanName((f as ImportFile | null)?.name)
-    try {
-      out.push(await importOne(store, profileId, fileName, (f as ImportFile | null)?.bytes, extract))
-    } catch {
-      out.push({ kind: 'failed', fileName, message: 'Something went wrong while importing this file. Try again.', retryable: true })
+  const batch = store.createBatch(profileId)
+  const ctx: Ctx = { store, profileId, batchId: batch.id, deps }
+  markRunning(batch.id, true)
+  try {
+    const prepared = files.map((f, idx) => prepareFile(store, batch.id, idx, f))
+    emit(ctx)
+    const out: ImportOutcome[] = []
+    for (let idx = 0; idx < prepared.length; idx++) {
+      const p = prepared[idx]
+      out.push(p.outcome ?? (await guarded(ctx, idx, p.fileName, () => readAndSave(ctx, idx, p.bytes!))))
     }
+    return out
+  } finally {
+    store.finishBatch(batch.id)
+    markRunning(batch.id, false)
+    emit(ctx)
   }
-  return out
 }
 
-async function importOne(store: Store, profileId: string, fileName: string, raw: unknown, extract: ExtractFn): Promise<ImportOutcome> {
-  const bytes = toBytes(raw)
-  if (!bytes || bytes.byteLength === 0) return { kind: 'failed', fileName, message: 'This file is empty or could not be read.', retryable: false }
-  if (bytes.byteLength > MAX_BYTES) return { kind: 'failed', fileName, message: 'This file is larger than 100 MB, which is too big for a lab report.', retryable: false }
-
-  const hash = sha256(bytes)
-  const existing = store.findSourceFile(profileId, hash)
-  if (existing) return { kind: 'duplicate_file', fileName, existingReportId: store.findReportBySourceFile(existing.id) }
-
-  const mime = sniffMime(bytes)
-  if (mime === null) return { kind: 'unsupported', fileName, message: NOT_A_REPORT }
-  if (mime !== 'application/pdf') return { kind: 'unsupported', fileName, message: STAGE2_MESSAGE }
-
-  let ext: ExtractedReport
+/** Retries the failed and interrupted files of a batch, and the failed pages of partly read reports. */
+export async function retryBatch(store: Store, batchId: string, deps: ImportDeps = {}): Promise<ImportOutcome[]> {
+  const b = store.getBatch(batchId)
+  if (!b) throw new Error('That import is not in HealthLine.')
+  if (isRunning(batchId)) throw new Error('This import is still running.')
+  const ctx: Ctx = { store, profileId: b.profileId, batchId, deps }
+  const todo = b.files.filter((f) => needsRetry(f, store))
+  markRunning(batchId, true)
   try {
-    // The reader gets a copy: pdf.js may take over (detach) the buffer it is given.
-    ext = await extract(bytes.slice(), { catalogue: store.listTests(), labAliases: store.listLabAliases() })
+    for (const f of todo) store.updateBatchFile(batchId, f.idx, { state: 'waiting', message: null })
+    emit(ctx)
+    const out: ImportOutcome[] = []
+    for (const f of todo) out.push(await guarded(ctx, f.idx, f.fileName, () => retryOne(ctx, f)))
+    return out
+  } finally {
+    store.finishBatch(batchId)
+    markRunning(batchId, false)
+    emit(ctx)
+  }
+}
+
+async function retryOne(ctx: Ctx, f: BatchFileRow): Promise<ImportOutcome> {
+  const report = f.reportId ? ctx.store.getReport(f.reportId) : null
+  if (report && report.status !== 'pending_review') {
+    // Confirmed meanwhile: nothing left to redo.
+    set(ctx, f.idx, { state: 'done', failedPages: [], message: null, retryable: false })
+    return importedOutcome(ctx, f.fileName, report.id, [])
+  }
+  if (report && f.failedPages.length === 0) {
+    // Interrupted after the report was saved: only the AI check may be missing.
+    return finishImported(ctx, f.idx, f.fileName, report.id, [], ctx.store.getReport(report.id)?.sourceKind !== 'pdf')
+  }
+  const bytes = readStored(ctx.store, f.storedPath)
+  if (!bytes) return failed(ctx, f.idx, f.fileName, 'The copy HealthLine kept of this file is missing. Import the file again.', false)
+  if (report) return retryPages(ctx, f, report.id, bytes)
+  return readAndSave(ctx, f.idx, bytes)
+}
+
+/** Failed pages a Retry could still read (a permanently unreadable page is not offered again). */
+function retryablePages(doc: ReadDocumentResult): number[] {
+  return doc.failedPages.filter((p) => p.retryable !== false).map((p) => p.page)
+}
+
+async function loadReadDocument(deps: ImportDeps): Promise<ReadDocumentFn> {
+  return deps.readDocument ?? (await import('../extract/scan')).readDocument
+}
+
+/**
+ * The table reader over page readings (extract/report.ts): OCR'd reports are cross-checked with the second OCR
+ * engine's reading when there is one (dual reading), else marked as read once until the AI check runs.
+ */
+async function buildReport(deps: ImportDeps, pages: PageReading[], opts: ReadOpts, second?: PageReading[]): Promise<ExtractedReport> {
+  const { reportOfReadings } = await import('../extract/report')
+  return reportOfReadings(pages, opts, second ?? null, { readReport: deps.readReport, crossCheck: deps.crossCheck })
+}
+
+/** The plain sentence for a scan or photo where no results table was found, naming what the file is. */
+function noTableMessage(kind: ExtractedReport['kind']): string {
+  return kind === 'photo' ? 'No results table was found in this photo.' : kind === 'text-pdf' ? 'No results table was found in this PDF.' : 'No results table was found in this scan.'
+}
+
+/**
+ * A scan or photo where the table reader found no results table: a report with no rows, its details read from
+ * the page, so every printed line holding a number is offered as an unread line to add or dismiss (N-014).
+ * Null when no such line exists (nothing to offer): the import then fails with a plain sentence.
+ */
+async function noTableReport(doc: ReadDocumentResult): Promise<ExtractedReport | null> {
+  if (!doc.pages.some((p) => p.source === 'ocr')) return null
+  const { readReportDetails } = await import('../extract')
+  const { unreadLines } = await import('../extract/unread')
+  const ext: ExtractedReport = { ...readReportDetails(doc.pages), kind: doc.kind, pageCount: doc.pageCount, noTable: true }
+  return unreadLines(doc.pages, { rows: [], labName: ext.labName, labLocation: ext.labLocation, accession: ext.accession, patient: ext.patient }).length ? ext : null
+}
+
+/** One file from its bytes: duplicate check, read, save report and pages, AI check. */
+async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<ImportOutcome> {
+  const { store, profileId } = ctx
+  const row = rowOf(ctx, idx)
+  const fileName = row.fileName
+  const mime = row.mime as DocMime
+  const hash = row.sha256 ?? sha256(bytes)
+  set(ctx, idx, { state: 'reading', pagesDone: 0, pageCount: null, failedPages: [], reportId: null, message: null, retryable: false })
+
+  const existing = store.findSourceFile(profileId, hash)
+  if (existing) {
+    const existingReportId = store.findReportBySourceFile(existing.id)
+    dropOriginal(ctx, idx, row.storedPath)
+    return duplicate(ctx, idx, fileName, existingReportId)
+  }
+
+  const opts: ReadOpts = { catalogue: store.listTests(), labAliases: store.listLabAliases() }
+  let ext: ExtractedReport
+  let doc: ReadDocumentResult | null = null
+  try {
+    if (ctx.deps.extract && mime === 'application/pdf') {
+      // Readers get a copy: pdf.js may take over (detach) the buffer it is given.
+      ext = await ctx.deps.extract(bytes.slice(), opts)
+    } else {
+      const readDocument = await loadReadDocument(ctx.deps)
+      doc = await readDocument(bytes.slice(), mime, { onPage: (done, total) => set(ctx, idx, { pagesDone: done, pageCount: total }) })
+      set(ctx, idx, { pagesDone: doc.pageCount, pageCount: doc.pageCount })
+      if (doc.pages.length === 0) {
+        const again = retryablePages(doc)
+        if (again.length > 0) return failed(ctx, idx, fileName, `${pagesText(again)} Retry reads ${again.length === 1 ? 'it' : 'them'} again.`, true)
+        // Reading it again cannot help (a damaged or unsupported picture): say why, and do not keep the original.
+        const permanent = doc.failedPages.find((p) => p.retryable === false)
+        return failed(ctx, idx, fileName, permanent?.message ?? 'No results were found in this file.', false)
+      }
+      try {
+        ext = { ...(await buildReport(ctx.deps, doc.pages, opts, doc.second)), kind: doc.kind, pageCount: doc.pageCount }
+      } catch (err) {
+        // No results table on a scan or photo: import it with its number-holding lines to add or dismiss.
+        if (!(err instanceof ExtractError) || err.kind !== 'failed') throw err
+        const bare = await noTableReport(doc)
+        if (!bare) throw new ExtractError(noTableMessage(doc.kind), 'failed')
+        ext = bare
+      }
+    }
   } catch (err) {
     if (err instanceof ExtractError) {
-      if (err.kind === 'unsupported') return { kind: 'unsupported', fileName, message: `${err.message} ${STAGE2_MESSAGE}`.trim() }
-      return { kind: 'failed', fileName, message: err.message, retryable: false }
+      if (err.kind === 'unsupported') return unsupported(ctx, idx, fileName, err.message)
+      return failed(ctx, idx, fileName, err.message, false)
     }
-    return { kind: 'failed', fileName, message: 'HealthLine could not read this PDF. Try again, or check that the file opens.', retryable: true }
+    return failed(ctx, idx, fileName, 'HealthLine could not read this file. Try again, or check that the file opens.', true)
   }
 
-  const current = ext.rows.filter((r) => r.current)
-  if (current.length === 0) return { kind: 'failed', fileName, message: 'No results were found in this file.', retryable: false }
+  const failedPages = doc ? retryablePages(doc) : []
+  if (!ext.noTable && !ext.rows.some((r) => r.current)) {
+    if (failedPages.length > 0) return failed(ctx, idx, fileName, `${pagesText(failedPages)} The other pages had no results. Retry reads the missing pages again.`, true)
+    return failed(ctx, idx, fileName, 'No results were found in this file.', false)
+  }
+  // A different file of a report already here (e.g. a scan or photo of an imported PDF): same accession, date and rows.
+  const same = identicalReport(store, profileId, ext)
+  if (same) {
+    dropOriginal(ctx, idx, row.storedPath)
+    return duplicate(ctx, idx, fileName, same.id)
+  }
 
-  const storedPath = writeOriginal(store, bytes, mime, fileName)
+  const savePages = doc ? (ctx.deps.savePages ?? (await import('./pages')).savePages) : null
+  const storedPath = row.storedPath!
+  const reportId = store.transaction(() => {
+    const o = saveReport(store, profileId, fileName, bytes.byteLength, hash, storedPath, ext, mime)
+    if (o.kind !== 'imported') throw new Error('not saved')
+    if (doc && savePages) savePages(store, o.reportId, doc)
+    return o.reportId
+  })
+  if (doc) refreshUnread(store, reportId, ext) // N-014: printed lines with a number that no row covers
+  return finishImported(ctx, idx, fileName, reportId, failedPages, doc?.pages.some((p) => p.source === 'ocr') ?? false)
+}
+
+/** Re-reads only the failed pages of a saved report and adds their rows to the same pending report. */
+async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Uint8Array): Promise<ImportOutcome> {
+  const { store } = ctx
+  const want = [...f.failedPages]
+  set(ctx, f.idx, { state: 'reading', pagesDone: 0, pageCount: want.length, message: null })
+  const readDocument = await loadReadDocument(ctx.deps)
+  const doc = await readDocument(bytes.slice(), (f.mime ?? 'application/pdf') as DocMime, {
+    pages: want,
+    onPage: (done, total) => set(ctx, f.idx, { pagesDone: done, pageCount: total })
+  })
+  const still = retryablePages(doc)
+  if (doc.pages.length === 0) return finishImported(ctx, f.idx, f.fileName, reportId, doc.failedPages.length ? still : want, false)
+
+  const opts: ReadOpts = { catalogue: store.listTests(), labAliases: store.listLabAliases() }
+  const fresh = new Set(doc.pages.map((p) => p.page))
+  const pageReadings = ctx.deps.pageReadings ?? (await import('./pages')).pageReadings
+  // The whole report is read again so headers and columns found on other pages still apply; only the new pages' rows are added.
+  const all = [...pageReadings(store, reportId).filter((p) => !fresh.has(p.page)), ...doc.pages].sort((a, b) => a.page - b.page)
+  const savePages = ctx.deps.savePages ?? (await import('./pages')).savePages
+  const report = store.getReport(reportId)!
+  let ext: ExtractedReport
   try {
-    return store.transaction(() => saveReport(store, profileId, fileName, bytes.byteLength, hash, storedPath, ext))
+    ext = await buildReport(ctx.deps, all, opts)
   } catch (err) {
-    removeOriginal(store, storedPath)
-    throw err
+    // Still no results table (as readAndSave): keep the pages read now, and offer their lines holding a number to
+    // add or dismiss, so Retry does not fail the same way again.
+    if (!(err instanceof ExtractError) || err.kind !== 'failed') throw err
+    savePages(store, reportId, { ...doc, pageCount: report.pages })
+    refreshUnread(store, reportId, null)
+    return finishImported(ctx, f.idx, f.fileName, reportId, still, doc.pages.some((p) => p.source === 'ocr'))
+  }
+  const current = ext.rows.filter((r) => r.current)
+  store.transaction(() => {
+    // Saved rows take the positions of the whole-report reading, so new rows sit in page order and the AI check
+    // (which matches rows by position) lines up. Rows the reading no longer has (e.g. added by the AI) go last.
+    const used = new Set<ExtractedRow>()
+    let tail = current.reduce((m, r) => Math.max(m, r.position + 1), 0)
+    for (const r of store.listReportResults(reportId)) {
+      const m = current.find(
+        (x) => !used.has(x) && x.box !== null && !fresh.has(x.box.page) && x.box.page === r.page && x.reportedName === r.reportedName && x.reportedText === r.reportedText
+      )
+      if (m) used.add(m)
+      const position = m ? m.position : tail++
+      if (position !== r.position) store.setResultPosition(r.id, position)
+    }
+    addRows(store, reportId, current.filter((r) => r.box !== null && fresh.has(r.box.page)), report.fasting ?? ext.fasting)
+    savePages(store, reportId, { ...doc, pageCount: report.pages })
+    mergeHeader(store, ctx.profileId, reportId, ext)
+    const open = store.listDateQuestions(reportId).filter((q) => !q.answer).length
+    const toCheck = store.listReportResults(reportId).filter((r) => (r.review?.issues.length ?? 0) > 0).length
+    store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
+  })
+  refreshUnread(store, reportId, ext) // N-014
+  return finishImported(ctx, f.idx, f.fileName, reportId, still, doc.pages.some((p) => p.source === 'ocr'))
+}
+
+/**
+ * A header page recovered by Retry: report facts the first reading lacked (patient, lab, accession, dates) are
+ * filled in, so the patient check, the amendment link and the date questions use them. Known facts are kept.
+ */
+function mergeHeader(store: Store, profileId: string, reportId: string, ext: ExtractedReport): void {
+  const report = store.getReport(reportId)
+  if (!report || report.status !== 'pending_review') return
+  const patch: Parameters<Store['updateReportHeader']>[1] = {}
+  const known = report.extract
+  if (known) {
+    const p = known.printedPatient
+    const dob = ext.patient.dateOfBirth
+    const printedPatient = {
+      name: p.name ?? ext.patient.name,
+      dateOfBirth: p.dateOfBirth ?? dob?.printed ?? null,
+      dobIso: p.dateOfBirth ? p.dobIso : (dob?.iso ?? null),
+      dobCandidates: p.dateOfBirth ? p.dobCandidates : (dob?.candidates ?? []),
+      sex: p.sex ?? ext.patient.sex
+    }
+    if (JSON.stringify(printedPatient) !== JSON.stringify(p) || (known.amended !== true && ext.amended)) {
+      patch.extract = { ...known, printedPatient, amended: known.amended || ext.amended }
+    }
+  }
+  const labUnknown = !report.labName || report.labName === 'Unknown lab'
+  if (labUnknown && ext.labName?.trim()) patch.labName = ext.labName.trim()
+  if (!report.labLocation && ext.labLocation) patch.labLocation = ext.labLocation
+  if (!report.accession && ext.accession) patch.accession = ext.accession
+  if (!report.layoutKey && ext.layoutKey) patch.layoutKey = ext.layoutKey
+  const layout = (report.layoutKey ?? ext.layoutKey) ? store.getLabLayout((report.layoutKey ?? ext.layoutKey)!) : null
+  // Open date questions read again: settled when the recovered page prints the date clearly.
+  const questions = store.listDateQuestions(reportId)
+  for (const field of ['collectedAt', 'reportDate'] as const) {
+    const q = questions.find((x) => x.field === field)
+    const pd = field === 'collectedAt' ? ext.collected : ext.reported
+    if (!pd) continue
+    if (field === 'reportDate' && !q && report.reportDate) continue
+    if (q?.answer) continue
+    if (field === 'collectedAt' && !q) continue // already read from the first reading
+    const r = resolveDate(pd, field, layout)
+    if (r.iso) {
+      if (q) store.deleteDateQuestion(reportId, field)
+      if (field === 'collectedAt') patch.collectedAt = r.iso
+      else patch.reportDate = r.iso
+    } else if (r.question && (!q || q.options.length === 0)) {
+      store.saveDateQuestion(reportId, r.question)
+      if (field === 'collectedAt' && r.question.options[0]) patch.collectedAt = r.question.options[0].iso
+    }
+  }
+  if (Object.keys(patch).length === 0) return
+  // An accession read only now: link an amendment (either way round) as the import would have. Planned before
+  // the accession is stored, so the report never finds itself.
+  const plan =
+    patch.accession && !report.supersedesReportId
+      ? planAmendment(store, profileId, { ...ext, labName: patch.labName ?? report.labName, amended: patch.extract?.amended ?? known?.amended ?? ext.amended })
+      : null
+  store.updateReportHeader(reportId, patch)
+  if (plan) {
+    if (plan.supersedesReportId) store.setSupersedes(reportId, plan.supersedesReportId)
+    applyAmendLink(store, plan, reportId)
   }
 }
+
+async function finishImported(ctx: Ctx, idx: number, fileName: string, reportId: string, failedPages: number[], ocr: boolean): Promise<ImportOutcome> {
+  if (ocr && ctx.deps.aiCheck) {
+    set(ctx, idx, { state: 'checking', reportId, failedPages })
+    try {
+      await ctx.deps.aiCheck(ctx.store, reportId)
+    } catch {
+      // The AI check records its own state; Review offers "Check with AI" when it did not run.
+    }
+  }
+  const message = failedPages.length ? `${pagesText(failedPages)} Retry reads ${failedPages.length === 1 ? 'it' : 'them'} again.` : null
+  set(ctx, idx, { state: 'done', reportId, failedPages, message, retryable: failedPages.length > 0 })
+  return importedOutcome(ctx, fileName, reportId, failedPages)
+}
+
+function importedOutcome(ctx: Ctx, fileName: string, reportId: string, failedPages: number[]): ImportOutcome {
+  const results = ctx.store.listReportResults(reportId)
+  const needsReview = results.filter((r) => (r.review?.issues.length ?? 0) > 0).length
+  return { kind: 'imported', fileName, reportId, rows: results.length, needsReview, ...(failedPages.length ? { failedPages } : {}) }
+}
+
+const SOURCE_KIND: Record<ExtractedReport['kind'], SourceKind> = { 'text-pdf': 'pdf', 'scan-pdf': 'scan', 'mixed-pdf': 'scan', photo: 'photo' }
 
 function saveReport(
   store: Store,
@@ -202,9 +595,10 @@ function saveReport(
   size: number,
   hash: string,
   storedPath: string,
-  ext: ExtractedReport
+  ext: ExtractedReport,
+  mime: string
 ): ImportOutcome {
-  const sourceFileId = store.addSourceFile({ profileId, sha256: hash, storedPath, mime: 'application/pdf', originalName: fileName, sizeBytes: size })
+  const sourceFileId = store.addSourceFile({ profileId, sha256: hash, storedPath, mime, originalName: fileName, sizeBytes: size })
   const layout = ext.layoutKey ? store.getLabLayout(ext.layoutKey) : null
 
   const collected = resolveDate(ext.collected, 'collectedAt', layout)
@@ -232,12 +626,14 @@ function saveReport(
     comments: ext.comments,
     amended: ext.amended,
     decimalComma: ext.decimalComma ?? null,
+    ...(ext.noTable ? { noTable: true } : {}),
     previousRows: ext.rows
       .filter((r) => !r.current)
       .map((r) => ({ reportedName: r.reportedName, reportedText: r.reportedText, unit: r.unit, testId: r.testId }))
   }
 
-  const supersedes = ext.amended && ext.accession ? store.findReportByAccession(profileId, ext.accession, '') : null
+  // An amended report replaces the earlier one when confirmed; an original whose amendment is already here is stored replaced.
+  const amend = planAmendment(store, profileId, ext)
 
   const reportId = store.createReport({
     profileId,
@@ -248,25 +644,33 @@ function saveReport(
     reportDate: reported.iso,
     fasting: ext.fasting,
     pages: Math.max(1, ext.pageCount || 1),
-    status: 'pending_review',
-    supersedesReportId: supersedes?.id ?? null,
+    status: amend.storeSuperseded ? 'superseded' : 'pending_review',
+    supersedesReportId: amend.supersedesReportId,
     accession: ext.accession,
-    sourceKind: 'pdf',
+    sourceKind: SOURCE_KIND[ext.kind] ?? 'pdf',
     layoutKey: ext.layoutKey,
     extract: extractInfo
   })
+  applyAmendLink(store, amend, reportId)
   for (const q of questions) store.saveDateQuestion(reportId, q)
 
+  const { rows, needsReview } = addRows(store, reportId, ext.rows, ext.fasting)
+
+  if (!amend.storeSuperseded) store.setPendingNote(reportId, pendingNote(store, profileId, reportId, questions.length, needsReview, amend.supersedesReportId !== null))
+  return { kind: 'imported', fileName, reportId, rows, needsReview }
+}
+
+/** Adds a reading's current rows to a report as pending results, at the positions the reader gave them. */
+function addRows(store: Store, reportId: string, rows: ExtractedRow[], fasting: boolean | null): { rows: number; needsReview: number } {
   let needsReview = 0
-  let rows = 0
-  for (const row of ext.rows) {
+  let count = 0
+  for (const row of rows) {
     if (!row.current) continue // a Previous-column value never becomes a result
-    const normalised = row.unit ? normaliseUnit(row.unit) : null
-    const unit = row.unit ? (normalised ?? row.unit.trim()) : null
-    const issues = rowIssues(row, normalised !== null)
+    const unit = storedUnit(row.unit)
+    const issues = rowIssues(row)
     if (issues.length > 0) needsReview++
-    rows++
-    store.addResult({
+    count++
+    const resultId = store.addResult({
       reportId,
       testId: row.testId,
       position: row.position,
@@ -280,7 +684,7 @@ function saveReport(
       refHigh: row.refHigh,
       labFlag: row.labFlag,
       qualitative: row.qualitative,
-      fasting: ext.fasting,
+      fasting,
       status: 'pending',
       page: row.box?.page ?? null,
       bbox: row.box ? { x: row.box.x, y: row.box.y, w: row.box.w, h: row.box.h } : null,
@@ -297,10 +701,17 @@ function saveReport(
         box: row.box
       }
     })
+    // Rows read from a picture are marked read once from the moment they are saved, until the AI check settles them.
+    if (row.readBy && row.readBy.length > 0 && !row.readBy.includes('text')) {
+      store.setResultReading(resultId, {
+        readBy: row.readBy,
+        readOnce: row.readBy.length === 1 && row.readBy[0] === 'ocr',
+        otherReading: row.otherReading ?? null,
+        confidence: row.confidence ?? null
+      })
+    }
   }
-
-  store.setPendingNote(reportId, pendingNote(store, profileId, reportId, questions.length, needsReview, supersedes !== null))
-  return { kind: 'imported', fileName, reportId, rows, needsReview }
+  return { rows: count, needsReview }
 }
 
 /** Short status for the pending list, e.g. "Date to check, 3 rows to check, possible duplicate". */
@@ -315,14 +726,7 @@ export function pendingNote(store: Store, profileId: string, reportId: string, o
   return s[0].toUpperCase() + s.slice(1)
 }
 
-/** Same test, same collection day and same value as a confirmed result. Never merged; only noted for review. */
+/** Same test, same collection day and same value as a confirmed result (services/duplicates.ts). Never merged; only noted for review. */
 function possibleDuplicate(store: Store, profileId: string, reportId: string): boolean {
-  const report = store.getReport(reportId)
-  if (!report) return false
-  const day = report.collectedAt.slice(0, 10)
-  const confirmed = store.confirmedResults(profileId).filter((r) => r.collectedAt.slice(0, 10) === day)
-  if (confirmed.length === 0) return false
-  return store
-    .listReportResults(reportId)
-    .some((r) => r.testId !== null && r.value !== null && confirmed.some((c) => c.testId === r.testId && c.value === r.value && c.comparator === r.comparator))
+  return findDuplicates(store, profileId, reportId).length > 0
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ArrowLeft, RefreshCw, Upload } from 'lucide-react'
+import { ArrowLeft, PenLine, RefreshCw, Upload } from 'lucide-react'
 import type { Profile, ReportSummary } from '../../../shared/types'
 import { PendingList } from '../components/SideColumn'
 
@@ -43,6 +43,7 @@ export function EmptyFirstRun({
   pending,
   onReview,
   onImport,
+  onAddByHand,
   onOpenDemo,
   busy
 }: {
@@ -50,6 +51,7 @@ export function EmptyFirstRun({
   pending: ReportSummary[]
   onReview: (reportId: string) => void
   onImport: () => void
+  onAddByHand: () => void
   onOpenDemo: () => void
   busy: boolean
 }) {
@@ -67,12 +69,16 @@ export function EmptyFirstRun({
               <PendingList pending={pending} onReview={onReview} />
             </section>
           ) : (
-            <p className="empty-lead">Import a PDF lab report, or drop one anywhere on this window. Its results wait for you to check them against the page, then appear here.</p>
+            <p className="empty-lead">Import a PDF lab report, or drop one anywhere on this window. Its results wait for you to check them against the page, then appear here. For a paper report, add the results by hand.</p>
           )}
           <div className="empty-actions">
             <button type="button" className="btn btn-primary btn-large" onClick={onImport}>
               <Upload aria-hidden="true" size={18} />
               Import reports
+            </button>
+            <button type="button" className="btn btn-secondary btn-large" onClick={onAddByHand}>
+              <PenLine aria-hidden="true" size={18} />
+              Add results by hand
             </button>
             <button type="button" className="link-button" onClick={onOpenDemo} disabled={busy}>
               {busy ? 'Opening the demo profile…' : 'Open the demo profile'}

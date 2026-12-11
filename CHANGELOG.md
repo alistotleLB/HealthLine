@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+
+- Scans and photos: import scanned PDFs and phone photos (JPG, PNG, HEIC), several at once, with progress for each file. Photos are straightened and read on your computer, offline.
+- Nothing left out quietly: printed lines HealthLine could not read are outlined on the page, and you add or dismiss each one before confirming.
+- Duplicates and corrected reports: a possible repeat of a result is asked about, never merged; an amended report replaces the earlier one and shows what changed.
+- Add results by hand: copy an old paper report line by line, with the same checks as an import.
+- Check with AI: when an AI key is set, every scanned page is read a second time and any difference goes to review.
+
 ## 0.2.0 (unreleased)
 
 - Import reports: drag PDF lab reports onto the window or use Import reports. Files you already imported are refused.

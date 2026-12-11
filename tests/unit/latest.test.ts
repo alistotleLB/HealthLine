@@ -5,6 +5,7 @@ import { CATALOGUE } from '../../src/main/db/catalogue'
 import { ensureDemoProfile } from '../../src/main/db/demo'
 import { Store } from '../../src/main/db/store'
 import { buildLatest } from '../../src/main/services/latest'
+import { addManualReport } from '../../src/main/services/manual'
 import type { LatestView, ResultRow } from '../../src/shared/types'
 
 const root = join(process.cwd(), '.test-data')
@@ -277,5 +278,58 @@ describe('empty Latest with imports waiting', () => {
     const res = buildLatest(store, p.id)
     if (res.kind !== 'empty') throw new Error('expected empty')
     expect(res.pending.map((r) => r.id)).toEqual([id])
+  })
+})
+
+describe('hand-entered results never become the latest report (N-013)', () => {
+  function labReport(profileId: string, collectedAt: string, value: string): string {
+    const id = store.createReport({ profileId, labName: 'Invented Lab', collectedAt, status: 'pending_review', sourceKind: 'pdf', pages: 1 })
+    store.addResult({ reportId: id, testId: 'hdl', reportedName: 'HDL', reportedText: value, value: Number(value), unit: 'mg/dL', refText: '> 40', refLow: 40, refHigh: null, status: 'pending', accepted: true })
+    store.confirmReport(id)
+    return id
+  }
+  function byHand(profileId: string, collectedAt: string, lines: [string, string, string][]): string {
+    const input = { profileId, collectedAt, labName: null, fasting: null, lines: lines.map(([testId, valueText, unit]) => ({ testId, valueText, unit, refText: null, markedRight: true })) }
+    const checked = addManualReport(store, input, false)
+    const approved = checked.kind === 'checked' ? { ...input, lines: input.lines.map((l, i) => ({ ...l, approvedMessages: checked.lines[i].messages })) } : input
+    const out = addManualReport(store, approved, true)
+    if (out.kind !== 'saved') throw new Error(`expected saved, got ${JSON.stringify(out)}`)
+    return out.reportId
+  }
+
+  it('Latest keeps the last lab report; newer hand-entered results are listed below it', () => {
+    const p = store.createProfile({ name: 'Test F.', dateOfBirth: '1980-01-01', sex: 'male' })
+    byHand(p.id, '2024-01-10', [['hdl', '41', 'mg/dL']]) // older than the lab report: not listed
+    const lab = labReport(p.id, '2025-03-01T08:00', '44')
+    byHand(p.id, '2025-06-01', [
+      ['hdl', '47', 'mg/dL'],
+      ['ldl', '120', 'mg/dL']
+    ])
+    const res = buildLatest(store, p.id)
+    if (res.kind !== 'report') throw new Error('expected report')
+    const v = res.view
+    expect(v.report.id).toBe(lab)
+    expect(v.report.sourceKind).toBe('pdf')
+    expect(v.rows.map((r) => r.test.id)).toEqual(['hdl'])
+    expect(v.addedByHand.map((h) => [h.testId, h.text, h.unit, h.collectedAt])).toEqual([
+      ['hdl', '47', 'mg/dL', '2025-06-01'],
+      ['ldl', '120', 'mg/dL', '2025-06-01']
+    ])
+    // History still holds every confirmed result, hand-entered ones included.
+    expect(v.rows[0].history.map((h) => h.measure.value)).toEqual([41, 44, 47])
+  })
+
+  it('with no lab report, the newest hand-entered report is shown', () => {
+    const p = store.createProfile({ name: 'Test G.', dateOfBirth: '1980-01-01', sex: 'female' })
+    byHand(p.id, '2025-01-10', [['hdl', '50', 'mg/dL']])
+    const newest = byHand(p.id, '2025-02-10', [['hdl', '52', 'mg/dL']])
+    const res = buildLatest(store, p.id)
+    if (res.kind !== 'report') throw new Error('expected report')
+    expect(res.view.report.id).toBe(newest)
+    expect(res.view.addedByHand).toEqual([])
+  })
+
+  it('the demo profile has nothing added by hand', () => {
+    expect(demoView().addedByHand).toEqual([])
   })
 })

@@ -1,6 +1,6 @@
 {
     "name": "healthline",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "description": "Personal medical records, with blood work at the centre.",
     "main": "./out/main/index.js",
     "scripts": {
@@ -18,15 +18,24 @@
     "type": "commonjs",
     "dependencies": {
         "@fontsource/inter": "^5.3.1",
+        "@tesseract.js-data/ara": "^1.0.0",
+        "@tesseract.js-data/eng": "^1.0.0",
+        "@tesseract.js-data/fra": "^1.0.0",
+        "jpeg-js": "^0.4.4",
+        "libheif-js": "^1.23.7",
         "lucide-react": "^1.90.0",
+        "onnxruntime-web": "^1.31.1",
         "pdfjs-dist": "^6.5.438",
+        "pngjs": "^7.0.0",
         "react": "^19.3.1",
-        "react-dom": "^19.3.1"
+        "react-dom": "^19.3.1",
+        "tesseract.js": "^7.0.0"
     },
     "devDependencies": {
         "@electron/rebuild": "^4.2.1",
         "@playwright/test": "^1.66.0",
         "@types/node": "^26.6.12",
+        "@types/pngjs": "^6.0.5",
         "@types/react": "^19.3.3",
         "@types/react-dom": "^19.3.0",
         "@vitejs/plugin-react": "^6.3.1",

@@ -1469,6 +1469,22 @@ kbd {
   margin-top: 1px;
 }
 
+.import-batch + .import-batch {
+  margin-top: var(--s3);
+}
+
+.import-batch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3);
+  margin-bottom: var(--s3);
+}
+
+.import-note {
+  flex-basis: 100%;
+}
+
 .import-failed {
   color: var(--alarm);
   font-weight: 600;
@@ -2055,4 +2071,77 @@ kbd {
 .rv-ref .field-value,
 .rv-labFlag .field-value {
   white-space: nowrap;
+}
+
+/* ---------- Latest: added by hand since this report ---------- */
+
+.by-hand {
+  margin-top: var(--s4);
+  padding: var(--s3) 0 var(--s2);
+}
+
+.by-hand > h2 {
+  padding: 0 var(--s4) var(--s2);
+}
+
+.by-hand-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.by-hand-list li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.by-hand-row {
+  display: grid;
+  grid-template-columns: auto minmax(8em, 1fr) 6em 6.5em 7em 7em 16px;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--s1) var(--s4);
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+button.by-hand-row {
+  cursor: pointer;
+}
+
+button.by-hand-row:hover {
+  background: var(--hover);
+}
+
+.by-hand-value {
+  justify-self: end;
+  font-weight: 700;
+}
+
+.by-hand-unit,
+.by-hand-date {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: var(--fs-caption);
+}
+
+.by-hand-go {
+  color: var(--muted);
+}
+
+@media (max-width: 700px) {
+  .by-hand-row {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .by-hand-date,
+  .by-hand-status {
+    grid-column: 2 / -1;
+  }
+  .by-hand-go {
+    display: none;
+  }
 }

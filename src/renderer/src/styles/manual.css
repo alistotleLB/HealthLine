@@ -1,0 +1,415 @@
+/* Add results by hand (direction C, "Copy a paper report"). Tokens only (tokens.css). */
+
+.mn {
+  display: grid;
+  gap: var(--s4);
+  max-width: 1360px;
+  margin: 0 auto;
+}
+
+.mn-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+}
+
+.mn-title {
+  font-size: var(--fs-title);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.mn-sub {
+  flex-basis: 100%;
+}
+
+/* The paper's details, once: ink band like the header */
+.mn-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--s4) var(--s6);
+  padding: var(--s4) var(--s5);
+  background: var(--header);
+  color: var(--on-header);
+}
+
+.mn-when {
+  display: grid;
+  gap: 4px;
+}
+
+.mn-when-lab {
+  flex: 0 1 18em;
+}
+
+.mn-head-label {
+  font-size: var(--fs-caption);
+  color: var(--on-header-muted);
+}
+
+.mn-head .input {
+  color: var(--ink);
+}
+
+.mn-date {
+  width: 11em;
+}
+
+.mn-date-words {
+  font-size: var(--fs-caption);
+  color: var(--on-header);
+}
+
+.mn-head .input:focus-visible,
+.mn-head button:focus-visible {
+  outline: 2px solid var(--focus-on-header);
+  outline-offset: 2px;
+}
+
+.mn-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  border: 1px solid var(--on-header-muted);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.mn-seg button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-right: 1px solid var(--on-header-muted);
+  background: transparent;
+  color: var(--on-header);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mn-seg button:last-child {
+  border-right: 0;
+}
+
+.mn-seg button.is-current {
+  background: var(--signal);
+  color: var(--ink);
+}
+
+.mn-head-problem {
+  flex-basis: 100%;
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  padding: var(--s2) var(--s3);
+  border-radius: var(--radius-sm);
+  background: var(--alarm-pale);
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+/* Sheet and summary */
+.mn-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 280px;
+  gap: var(--s5);
+  align-items: start;
+}
+
+.mn-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+
+.mn-tools .btn-small {
+  min-height: var(--target);
+}
+
+.mn-search {
+  position: relative;
+  flex: 1 1 14em;
+  min-width: 12em;
+  margin-left: auto;
+  max-width: 22em;
+}
+
+.mn-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.mn-search .input {
+  padding-left: 32px;
+}
+
+.mn-options {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  max-height: 22em;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-float);
+}
+
+.mn-options li[role='option'] {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 0 var(--s2);
+  min-height: var(--target);
+  padding: 6px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.mn-options li .caption {
+  grid-column: 2;
+}
+
+.mn-option-name {
+  font-weight: 600;
+}
+
+.mn-options li.is-active {
+  background: var(--signal-pale);
+  box-shadow: inset 3px 0 0 var(--signal-edge);
+}
+
+.mn-options-none {
+  padding: 6px 8px;
+  color: var(--muted);
+}
+
+.mn-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--s3);
+  padding: var(--s8) var(--s5);
+  color: var(--muted);
+  text-align: center;
+}
+
+.mn-empty strong {
+  color: var(--ink);
+}
+
+.mn-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mn-line {
+  display: grid;
+  grid-template-columns: minmax(10em, 1.4fr) 7.5em 8.5em minmax(6.5em, 1fr) 120px var(--target);
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  padding: var(--s2) var(--s4);
+  border-bottom: 1px solid var(--rule);
+}
+
+.mn-line:last-child {
+  border-bottom: 0;
+}
+
+.mn-line-head {
+  padding-top: var(--s2);
+  padding-bottom: var(--s1);
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  border-bottom: 1px solid var(--rule);
+}
+
+.mn-num-head {
+  text-align: right;
+}
+
+.mn-line.is-current {
+  background: var(--signal-pale);
+  box-shadow: inset 4px 0 0 var(--signal-edge);
+}
+
+.mn-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.mn-name .test-name {
+  overflow-wrap: anywhere;
+}
+
+.mn-value {
+  text-align: right;
+  font-size: var(--fs-value);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.mn-value[aria-invalid='true'] {
+  border-color: var(--alarm);
+  box-shadow: inset 0 -2px 0 var(--alarm);
+}
+
+.mn-nounit {
+  padding-left: var(--s1);
+}
+
+.mn-ruler {
+  display: flex;
+  align-items: center;
+}
+
+.mn-flag {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--alarm);
+}
+
+.mn-flag svg {
+  flex: none;
+}
+
+.mn-flag-text {
+  flex: 1 1 16em;
+}
+
+.mn-flag.is-right {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.mn-flag.is-right svg,
+.mn-flag.is-right strong {
+  color: var(--ok);
+}
+
+.mn-summary {
+  display: grid;
+  gap: var(--s3);
+  padding: var(--s4) var(--s5);
+  position: sticky;
+  top: var(--s4);
+}
+
+.mn-count {
+  font-weight: 600;
+}
+
+.mn-big {
+  font-size: var(--fs-masthead);
+  font-weight: 700;
+  line-height: 1;
+}
+
+.mn-tocheck {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+  font-weight: 600;
+}
+
+.mn-tocheck svg,
+.mn-failed svg {
+  flex: none;
+  color: var(--alarm);
+}
+
+.mn-failed {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+  padding: var(--s3);
+  border: 1px solid var(--rule-strong);
+  border-left: 4px solid var(--alarm);
+  border-radius: var(--radius-sm);
+}
+
+/* Narrow window: the summary becomes a bar fixed to the bottom, so Save stays in reach. */
+@media (max-width: 1099px) {
+  .mn-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mn-summary {
+    position: sticky;
+    top: auto;
+    bottom: 0;
+    z-index: 3;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--s1) var(--s4);
+    box-shadow: var(--shadow-float);
+  }
+
+  .mn-summary > * {
+    grid-column: 1;
+  }
+
+  .mn-summary > .btn-primary {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+  }
+
+  .mn-big {
+    font-size: var(--fs-title);
+  }
+}
+
+/* Very narrow or large text: the test name takes its own row above the inputs. */
+@media (max-width: 760px) {
+  .mn-line {
+    grid-template-columns: minmax(5em, 1fr) minmax(6em, 1fr) minmax(5em, 1fr) var(--target);
+  }
+
+  .mn-line-head {
+    display: none;
+  }
+
+  .mn-name {
+    grid-column: 1 / -1;
+  }
+
+  .mn-ruler {
+    grid-column: 1 / -2;
+    grid-row: 3;
+  }
+
+  .mn-flag {
+    grid-column: 1 / -1;
+  }
+
+  .mn-summary {
+    position: static;
+    grid-template-columns: minmax(0, 1fr);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .mn-summary > .btn-primary {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}

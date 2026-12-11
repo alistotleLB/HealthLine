@@ -1,5 +1,5 @@
 // What the PDF reader hands to the import service. Pinned before the Stage 1 build; change on purpose.
-import type { Comparator, IssueKind, Lang, ReviewField, ReviewIssue, Sex, SourceBox } from '../../shared/types'
+import type { Comparator, IssueKind, Lang, OtherReading, ReaderName, ReviewField, ReviewIssue, Sex, SourceBox } from '../../shared/types'
 
 /** A printed date. iso is null when ambiguous (both day/month readings valid) or unreadable. */
 export interface PrintedDate {
@@ -30,10 +30,18 @@ export interface ExtractedRow {
   box: SourceBox | null
   fieldBoxes: Partial<Record<ReviewField, SourceBox>>
   issues: ReviewIssue[]
+  // Stage 2 (absent = printed PDF text, read once with certainty)
+  /** Which readers found the row. */
+  readBy?: ReaderName[]
+  /** Lowest OCR/vision confidence over the row's value, unit and range (0-1). */
+  confidence?: number | null
+  /** The other reader's differing fields (set by the cross-check). */
+  otherReading?: OtherReading | null
 }
 
 export interface ExtractedReport {
-  kind: 'text-pdf' // Stage 1 reads text PDFs only
+  /** text-pdf: every page has text; scan-pdf: every page is an image; mixed-pdf: both; photo: JPG/PNG/HEIC. */
+  kind: 'text-pdf' | 'scan-pdf' | 'mixed-pdf' | 'photo'
   language: Lang | 'mixed'
   pageCount: number
   /** Stable key for the lab's layout, used to remember date format, column positions and aliases. */
@@ -50,6 +58,8 @@ export interface ExtractedReport {
   decimalComma?: boolean | null
   comments: string[] // lab comments, urgent ones included, exactly as printed
   rows: ExtractedRow[]
+  /** A scan or photo with no results table found: imported with no rows, every number-holding line offered as an unread line. */
+  noTable?: boolean
 }
 
 /** Thrown for files Stage 1 cannot read (image-only pages, encrypted, corrupt). message is one plain sentence. */

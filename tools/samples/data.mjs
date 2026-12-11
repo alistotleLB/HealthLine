@@ -43,6 +43,37 @@ export const LABS = {
     nameAr: 'مختبرات تلة الورد السريرية',
     address: 'حي مختلق، بعلبك (عنوان وهمي)',
     phone: '+961 8 000 007'
+  },
+  arz: {
+    name: 'Arz Crest Laboratory',
+    address: 'Made-up Square, Byblos',
+    phone: '+961 9 000 008'
+  },
+  mimosa: {
+    name: 'Laboratoire Mimosa (fictif)',
+    address: 'Allée Inventée, Broummana',
+    phone: '+961 4 000 009'
+  },
+  nakhla: {
+    name: 'Bayt al-Nakhla Medical Lab',
+    nameAr: 'مختبر بيت النخلة الطبي',
+    address: 'شارع مختلق رقم 7، صور (عنوان وهمي)',
+    phone: '+961 7 000 010'
+  },
+  cedarvale: {
+    name: 'Cedarvale Pathology Services',
+    address: 'Imaginary Avenue, Zgharta (invented address)',
+    phone: '+961 6 000 011'
+  },
+  glycines: {
+    name: 'Laboratoire Les Glycines (fictif)',
+    address: 'Impasse Imaginaire, Jbeil',
+    phone: '+961 9 000 012'
+  },
+  northgate: {
+    name: 'Northgate Example Clinical Laboratory',
+    address: '4 Fictitious Lane, Aley (invented address)',
+    phone: '+961 5 000 013'
   }
 };
 
@@ -331,6 +362,104 @@ export const REPORTS = [
       ] }
     ]
   },
+  // Stage 2 tune additions (generate alone with: npm run samples -- --only t12,t13,t14,t15)
+  {
+    id: 't12-hillside-en-photo-heic', split: 'tune', template: 'T2', lang: 'en', kind: 'photo-heic', units: 'conventional',
+    lab: 'hillside', patient: 'rami', doctor: DOC, accession: 'HS-2026-031577',
+    collected: { date: '2026-03-10', time: '08:05' }, reported: { date: '2026-03-10', time: '14:30' },
+    previousDate: '2025-06-20',
+    cases: ['iPhone-style HEIC phone photo (encoded by the Windows HEIF extension)', 'Current / Previous columns', 'Thousands separators (5,900)'],
+    photo: { angle: 3.4, persp: 0.05, skew: 14, light: [0.3, 0.8], blur: 0.8, seed: 121 },
+    sections: [
+      { title: 'Complete blood count', rows: [
+        { label: 'WBC', value: '5,900', unit: '/µL', ref: '4,000 - 11,000', prev: { value: '6,800' } },
+        { label: 'Hemoglobin', value: '14.2', unit: 'g/dL', ref: '13.5 - 17.5', prev: { value: '14.6' } },
+        { label: 'Platelets', value: '262,000', unit: '/µL', ref: '150,000 - 400,000', prev: { value: '248,000' } }
+      ] },
+      { title: 'Clinical chemistry', rows: [
+        { label: 'Glucose (fasting)', value: '99', unit: 'mg/dL', ref: '70 - 100', prev: { value: '104', fk: 'H' } },
+        { label: 'Creatinine', value: '1.08', unit: 'mg/dL', ref: '0.70 - 1.30', prev: { value: '1.05' } },
+        { label: 'Total cholesterol', value: '187', unit: 'mg/dL', ref: '< 200', prev: { value: '198' } },
+        { label: 'LDL cholesterol', value: '117', unit: 'mg/dL', ref: '< 130', prev: { value: '128' } },
+        { label: '25-OH Vitamin D', value: '33', unit: 'ng/mL', ref: '30 - 100', prev: { value: '21', fk: 'L' } }
+      ] }
+    ]
+  },
+  {
+    id: 't13-zeitoun-fr-photo-tilted', split: 'tune', template: 'T3', lang: 'fr', kind: 'photo-jpg', units: 'SI',
+    lab: 'zeitoun', patient: 'rami', doctor: 'Dr Karim Nassar (fictif)', accession: 'BZ/26/01164',
+    collected: { date: '2026-04-21', time: '07:50' }, reported: { date: '2026-04-21', time: '12:10' },
+    cases: ['Heavily tilted phone photo (about 16° plus strong perspective)', 'Decimal commas', 'Thousands separated by spaces (6 400)'],
+    photo: { angle: -16.5, persp: 0.15, skew: 40, light: [0.75, 0.25], blur: 0.9, seed: 133, frame: [1.45, 1.26] },
+    sections: [
+      { title: 'Hématologie', rows: [
+        { label: 'Leucocytes', value: '6 400', unit: '/mm³', ref: '4 000 - 10 000' },
+        { label: 'Hémoglobine', value: '14,5', unit: 'g/dL', ref: '13,0 - 17,0' }
+      ] },
+      { title: 'Biochimie', rows: [
+        { label: 'Glycémie à jeun', value: '6,2', unit: 'mmol/L', ref: '3,9 - 5,8', fk: 'H' },
+        { label: 'Créatinine', value: '94', unit: 'µmol/L', ref: '62 - 106' },
+        { label: 'Cholestérol total', value: '5,41', unit: 'mmol/L', ref: '< 5,20', fk: 'H' },
+        { label: 'Triglycérides', value: '1,33', unit: 'mmol/L', ref: '< 1,70' },
+        { label: 'CRP', value: '3,4', unit: 'mg/L', ref: '< 5,0' }
+      ] }
+    ]
+  },
+  {
+    id: 't14-sindyan-ar-scan-arabic', split: 'tune', template: 'T8', lang: 'ar', kind: 'scan-pdf', units: 'conventional',
+    lab: 'sindyan', patient: 'rami', doctor: 'د. كريم نصار (اسم مختلق)', accession: 'WS-90215',
+    collected: { date: '2026-05-16', time: '08:20' }, reported: { date: '2026-05-16', time: '13:45' },
+    cases: ['Mostly-Arabic report: Arabic test names, headers and labels, Western digits', 'Arabic flag words (مرتفع, منخفض)', 'Qualitative Arabic result (سلبي)', 'Image-only scan PDF'],
+    scan: { angle: -0.7, seed: 141 },
+    sections: [
+      { title: 'الكيمياء الحيوية', rows: [
+        { label: 'السكر الصيامي', value: '108', unit: 'mg/dL', ref: '70 - 100', fk: 'H' },
+        { label: 'الكرياتينين', value: '1.04', unit: 'mg/dL', ref: '0.70 - 1.30' },
+        { label: 'اليوريا', value: '29', unit: 'mg/dL', ref: '15 - 45' },
+        { label: 'حمض البول', value: '6.4', unit: 'mg/dL', ref: '3.4 - 7.0' }
+      ] },
+      { title: 'الدهون', rows: [
+        { label: 'الكولسترول الكلي', value: '221', unit: 'mg/dL', ref: '< 200', fk: 'H' },
+        { label: 'الكولسترول الجيد HDL', value: '38', unit: 'mg/dL', ref: '> 40', fk: 'L' },
+        { label: 'الكولسترول الضار LDL', value: '148', unit: 'mg/dL', ref: '< 130', fk: 'H' },
+        { label: 'الدهون الثلاثية', value: '176', unit: 'mg/dL', ref: '< 150', fk: 'H' }
+      ] },
+      { title: 'فحوصات أخرى', rows: [
+        { label: 'الهيموغلوبين السكري HbA1c', value: '5.9', unit: '%', ref: '4.0 - 5.6', fk: 'H' },
+        { label: 'هرمون الغدة الدرقية TSH', value: '1.76', unit: 'µIU/mL', ref: '0.27 - 4.20' },
+        { label: 'السكر في البول', value: 'سلبي', unit: '', ref: 'سلبي' }
+      ] }
+    ]
+  },
+  {
+    id: 't15-qadisha-en-photo-amended', split: 'tune', template: 'T1', lang: 'en', kind: 'photo-jpg', units: 'conventional',
+    lab: 'qadisha', patient: 'rami', doctor: DOC, accession: 'QR-25-00731',
+    collected: { date: '2025-02-14', time: '08:10' }, reported: { date: '2025-02-17', time: '10:20' },
+    amended: { supersedes: 't01-qadisha-en-text', note: 'AMENDED REPORT. This report supersedes the report issued 14/02/2025 13:40 for the same accession. Triglycerides corrected after instrument recalibration.' },
+    cases: ['Phone photo of an amended report superseding t01 (same lab and accession QR-25-00731, "AMENDED")', 'Exactly one value changed: Triglycerides 135 -> 162 (now flagged H)'],
+    photo: { angle: 4.6, persp: 0.06, skew: -16, light: [0.2, 0.3], blur: 0.9, seed: 151 },
+    sections: [
+      { title: 'Biochemistry', rows: [
+        { label: 'Glucose (fasting)', value: '98', unit: 'mg/dL', ref: '70 - 100' },
+        { label: 'Urea', value: '31', unit: 'mg/dL', ref: '15 - 45' },
+        { label: 'Creatinine', value: '1.02', unit: 'mg/dL', ref: '0.70 - 1.30' },
+        { label: 'Sodium', value: '140', unit: 'mmol/L', ref: '135 - 145' },
+        { label: 'Potassium', value: '4.3', unit: 'mmol/L', ref: '3.5 - 5.0' },
+        { label: 'Chloride', value: '102', unit: 'mmol/L', ref: '98 - 107' }
+      ] },
+      { title: 'Lipid profile', rows: [
+        { label: 'Total cholesterol', value: '212', unit: 'mg/dL', ref: '< 200', fk: 'H' },
+        { label: 'HDL cholesterol', value: '44', unit: 'mg/dL', ref: '> 40' },
+        { label: 'LDL cholesterol', value: '141', unit: 'mg/dL', ref: '< 130', fk: 'H' },
+        { label: 'Triglycerides', value: '162', unit: 'mg/dL', ref: '< 150', fk: 'H' }
+      ] },
+      { title: 'Endocrinology', rows: [
+        { label: 'TSH', value: '2.14', unit: 'µIU/mL', ref: '0.27 - 4.20' },
+        { label: 'Hemoglobin A1c', value: '5.6', unit: '%', ref: '4.0 - 5.6' },
+        { label: 'Ferritin', value: '42', unit: 'ng/mL', ref: '30 - 400' }
+      ] }
+    ]
+  },
 
   // ------------------------------------------------------------- HOLDOUT
   {
@@ -460,6 +589,170 @@ export const REPORTS = [
         { label: 'Hématocrite', value: '44,0', unit: '%', ref: '40,0 - 52,0', prev: null },
         { label: 'VGM', value: '88,9', unit: 'fL', ref: '80,0 - 100,0', prev: null },
         { label: 'Plaquettes', value: '254 000', unit: '/mm³', ref: '150 000 - 400 000', prev: null }
+      ] }
+    ]
+  },
+  // Stage 2 holdout additions, new layouts T9 and T10 (generate alone with: npm run samples -- --only h07,h08)
+  {
+    id: 'h07-arz-en-photo-prevfirst', split: 'holdout', template: 'T9', lang: 'en', kind: 'photo-jpg', units: 'conventional',
+    lab: 'arz', patient: 'rami', doctor: DOC, accession: 'AC-26-58204',
+    collected: { date: '2026-08-12', time: '09:35' }, reported: { date: '2026-08-13', time: '11:00' },
+    previousDate: '2026-03-10',
+    cases: ['Previous column printed BEFORE the current result (unseen layout)', 'Flags in brackets after the value, e.g. "(H)"', 'Phone photo JPG', 'Comma thousands separators'],
+    photo: { angle: -7.5, persp: 0.08, skew: 24, light: [0.85, 0.7], blur: 1.0, seed: 171, frame: [1.28, 1.18] },
+    sections: [
+      { title: 'Full blood count', rows: [
+        { label: 'White cell count', value: '10,900', unit: '/µL', ref: '4,000 - 11,000', prev: { value: '5,900' } },
+        { label: 'Haemoglobin', value: '13.1', unit: 'g/dL', ref: '13.5 - 17.5', fk: 'L', prev: { value: '14.2' } },
+        { label: 'Platelet count', value: '418,000', unit: '/µL', ref: '150,000 - 400,000', fk: 'H', prev: { value: '262,000' } }
+      ] },
+      { title: 'Chemistry', rows: [
+        { label: 'Fasting glucose', value: '96', unit: 'mg/dL', ref: '70 - 100', prev: { value: '99' } },
+        { label: 'Creatinine', value: '1.21', unit: 'mg/dL', ref: '0.70 - 1.30', prev: { value: '1.08' } },
+        { label: 'Potassium', value: '5.3', unit: 'mmol/L', ref: '3.5 - 5.1', fk: 'H', prev: null },
+        { label: 'Cholesterol', value: '179', unit: 'mg/dL', ref: '< 200', prev: { value: '187' } },
+        { label: 'Vitamin D (25-OH)', value: '29', unit: 'ng/mL', ref: '30 - 100', fk: 'L', prev: { value: '33' } }
+      ] }
+    ]
+  },
+  {
+    id: 'h08-mimosa-fr-scan-twocol', split: 'holdout', template: 'T10', lang: 'fr', kind: 'scan-pdf', units: 'conventional',
+    lab: 'mimosa', patient: 'rami', doctor: 'Dr Karim Nassar (fictif)', accession: 'MIM-26-0917',
+    collected: { date: '2026-09-07', time: '08:45' }, reported: { date: '2026-09-07', time: '17:20' },
+    ambiguousDate: { printed: '07/09/2026', meaning: 'DD/MM/YYYY: 7 September 2026 (could be misread as 9 July)' },
+    cases: ['Results in two side-by-side panels on one page (unseen layout)', 'Text ranges "inf. à 5,0" and "sup. à 0,40"', 'Scan PDF, French mass units (g/L, mg/L)', 'Ambiguous date 07/09/2026'],
+    scan: { angle: 1.1, seed: 181 },
+    sections: [
+      { title: 'Hématologie', rows: [
+        { label: 'Leucocytes', value: '7 200', unit: '/mm³', ref: '4 000 - 10 000' },
+        { label: 'Hémoglobine', value: '15,1', unit: 'g/dL', ref: '13,0 - 17,0' },
+        { label: 'Plaquettes', value: '231 000', unit: '/mm³', ref: '150 000 - 400 000' },
+        { label: 'VS 1re heure', value: '18', unit: 'mm', ref: 'inf. à 15', fk: 'H' }
+      ] },
+      { title: 'Biochimie', rows: [
+        { label: 'Glycémie à jeun', value: '1,12', unit: 'g/L', ref: '0,70 - 1,10', fk: 'H' },
+        { label: 'Créatinine', value: '11,4', unit: 'mg/L', ref: '7,0 - 12,0' },
+        { label: 'Cholestérol HDL', value: '0,38', unit: 'g/L', ref: 'sup. à 0,40', fk: 'L' },
+        { label: 'Cholestérol LDL', value: '1,42', unit: 'g/L', ref: 'inf. à 1,60' }
+      ] },
+      { title: 'Inflammation - Hormones', rows: [
+        { label: 'CRP', value: '7,8', unit: 'mg/L', ref: 'inf. à 5,0', fk: 'H' },
+        { label: 'TSH', value: '2,47', unit: 'mUI/L', ref: '0,27 - 4,20' },
+        { label: 'PSA total', value: '0,91', unit: 'ng/mL', ref: 'inf. à 4,00' }
+      ] }
+    ]
+  },
+  // Stage 2 blind holdout, new layouts T11 and T12 (generate alone with: npm run samples -- --only h09,h10)
+  {
+    id: 'h09-nakhla-ar-photo-cumulative', split: 'holdout', template: 'T11', lang: 'ar', kind: 'photo-jpg', units: 'conventional',
+    lab: 'nakhla', patient: 'rami', doctor: 'د. كريم نصار (اسم مختلق)', accession: 'NK/26/3391',
+    collected: { date: '2026-10-14', time: '08:20' }, reported: { date: '2026-10-14', time: '15:05' },
+    previousDate: '2026-04-02',
+    cases: ['Arabic name in its own column beside the English name column (unseen layout)', 'Reference range printed before the result; Previous then Current at the far side', 'Bounded value "< 0.5" (current) next to a flagged previous value', 'Dotted dates 14.10.2026', 'Phone photo JPG tilted about 8.5° with perspective and uneven light'],
+    photo: { angle: 8.5, persp: 0.10, skew: -28, light: [0.12, 0.2], blur: 1.0, seed: 191, frame: [1.34, 1.22] },
+    sections: [
+      { title: 'الغدة الدرقية', titleEn: 'Thyroid', rows: [
+        { label: 'TSH', alt: 'الهرمون المنبه للدرقية', value: '3.12', unit: 'µIU/mL', ref: '0.40 - 4.00', prev: { value: '2.85' } },
+        { label: 'Free T4', alt: 'الثيروكسين الحر', value: '1.21', unit: 'ng/dL', ref: '0.89 - 1.76', prev: { value: '1.18' } }
+      ] },
+      { title: 'الحديد والفيتامينات', titleEn: 'Iron and vitamins', rows: [
+        { label: 'Serum iron', alt: 'الحديد في المصل', value: '58', unit: 'µg/dL', ref: '65 - 175', fk: 'L', prev: { value: '71' } },
+        { label: 'Ferritin', alt: 'الفيريتين', value: '34', unit: 'ng/mL', ref: '30 - 400', prev: { value: '52' } },
+        { label: 'Vitamin B12', alt: 'فيتامين ب12', value: '412', unit: 'pg/mL', ref: '200 - 900', prev: null }
+      ] },
+      { title: 'مؤشرات الالتهاب', titleEn: 'Inflammation', rows: [
+        { label: 'C-reactive protein', alt: 'البروتين التفاعلي سي', value: '< 0.5', unit: 'mg/dL', ref: '0.0 - 0.5', prev: { value: '1.8', fk: 'H' } },
+        { label: 'ESR', alt: 'سرعة ترسب الدم', value: '12', unit: 'mm/hr', ref: '0 - 15', prev: { value: '22', fk: 'H' } }
+      ] },
+      { title: 'الدهون', titleEn: 'Lipid profile', rows: [
+        { label: 'Total cholesterol', alt: 'الكولسترول الكلي', value: '211', unit: 'mg/dL', ref: '< 200', fk: 'H', prev: { value: '198' } },
+        { label: 'HDL cholesterol', alt: 'الكولسترول الجيد', value: '44', unit: 'mg/dL', ref: '> 40', prev: { value: '41' } },
+        { label: 'LDL cholesterol', alt: 'الكولسترول الضار', value: '139', unit: 'mg/dL', ref: '< 130', fk: 'H', prev: { value: '128' } },
+        { label: 'Triglycerides', alt: 'الدهون الثلاثية', value: '142', unit: 'mg/dL', ref: '< 150', prev: { value: '160', fk: 'H' } }
+      ] }
+    ]
+  },
+  {
+    id: 'h10-cedarvale-en-scan-unitcell', split: 'holdout', template: 'T12', lang: 'en', kind: 'scan-pdf', units: 'mixed',
+    lab: 'cedarvale', patient: 'rami', doctor: DOC, accession: 'CV 26 / 11842',
+    collected: { date: '2026-10-06', time: '07:55' }, reported: { date: '2026-10-06', time: '16:30' },
+    cases: ['Units printed inside the result cell, e.g. "5.4 mmol/L" (unseen layout)', 'Flags as words in a separate Comment column ("Above range", "Below range")', 'Ranges written "Up to 200" and "Above 40"', 'Comma thousands separators inside the result cell (11,450 /µL; 1,105 pg/mL)', 'Mixed SI and conventional units on one report', 'Scan PDF (image only)'],
+    comments: [{ urgent: false, text: 'Lipid reference values follow the laboratory\'s updated targets from 01 Sep 2026.' }],
+    scan: { angle: -0.8, seed: 201 },
+    sections: [
+      { title: 'Haematology', rows: [
+        { label: 'Haemoglobin', value: '14.6', unit: 'g/dL', ref: '13.0 - 17.0' },
+        { label: 'White blood cells', value: '11,450', unit: '/µL', ref: '4,000 - 11,000', fk: 'H' },
+        { label: 'Platelets', value: '286,000', unit: '/µL', ref: '150,000 - 410,000' },
+        { label: 'Neutrophils', value: '72', unit: '%', ref: '40 - 75' }
+      ] },
+      { title: 'Biochemistry', rows: [
+        { label: 'Glucose, fasting', value: '5.4', unit: 'mmol/L', ref: '3.9 - 5.5' },
+        { label: 'Creatinine', value: '92', unit: 'µmol/L', ref: '62 - 106' },
+        { label: 'Sodium', value: '139', unit: 'mmol/L', ref: '135 - 145' },
+        { label: 'Total cholesterol', value: '226', unit: 'mg/dL', ref: 'Up to 200', fk: 'H' },
+        { label: 'HDL cholesterol', value: '38', unit: 'mg/dL', ref: 'Above 40', fk: 'L' },
+        { label: 'Triglycerides', value: '148', unit: 'mg/dL', ref: 'Up to 150' },
+        { label: 'ALT (SGPT)', value: '52', unit: 'U/L', ref: 'Up to 41', fk: 'H' },
+        { label: 'Vitamin B12', value: '1,105', unit: 'pg/mL', ref: '197 - 771', fk: 'H' }
+      ] },
+      { title: 'Endocrinology', rows: [
+        { label: 'TSH', value: '0.32', unit: 'mIU/L', ref: '0.40 - 4.00', fk: 'L' }
+      ] }
+    ]
+  },
+  {
+    id: 'h11-glycines-fr-photo-cumul', split: 'holdout', template: 'T13', lang: 'fr', kind: 'photo-png', units: 'SI',
+    lab: 'glycines', patient: 'rami', doctor: 'Dr Lina Fakhoury (fictive)', accession: 'GLY-261114-0458',
+    collected: { date: '2026-11-14', time: '08:10' }, reported: { date: '2026-11-14', time: '17:45' },
+    previousDate: '2026-06-03',
+    cases: ['Two-sheet cumulative report squeezed onto one page, sheet header repeated mid-page (unseen layout)', 'Arrows ↑/↓ beside the value instead of H/L', 'Ranges in brackets, e.g. "[3,5 - 5,0]"', 'Bounded value "<1,0"; qualitative result (Non détecté)', 'Previous column with its date (03/06/2026)', 'Long French dates "14 novembre 2026, 08:10"', 'Phone photo PNG tilted about 6° with a shadow across one corner'],
+    photo: { angle: -6, persp: 0.07, skew: 22, light: [0.8, 0.15], blur: 0.9, seed: 211, frame: [1.30, 1.20], cornerShadow: { corner: 'bl', size: 0.5, alpha: 0.7 } },
+    sections: [
+      { title: 'Hématologie', rows: [
+        { label: 'Hémoglobine', value: '13,1', unit: 'g/dL', ref: '[13,0 - 17,0]', prev: { value: '13,8' } },
+        { label: 'Leucocytes', value: '3,6', unit: 'G/L', ref: '[4,0 - 10,0]', fk: 'L', prev: { value: '5,2' } },
+        { label: 'Plaquettes', value: '241', unit: 'G/L', ref: '[150 - 400]', prev: { value: '228' } }
+      ] },
+      { title: 'Biochimie', rows: [
+        { label: 'Sodium', value: '140', unit: 'mmol/L', ref: '[136 - 145]', prev: { value: '138' } },
+        { label: 'Potassium', value: '5,4', unit: 'mmol/L', ref: '[3,5 - 5,0]', fk: 'H', prev: { value: '4,6' } },
+        { label: 'Créatinine', value: '96', unit: 'µmol/L', ref: '[62 - 106]', prev: { value: '88' } },
+        { label: 'Glucose à jeun', value: '6,4', unit: 'mmol/L', ref: '[3,9 - 5,8]', fk: 'H', prev: { value: '6,1', fk: 'H' } },
+        { label: 'Hémoglobine glyquée (HbA1c)', value: '6,1', unit: '%', ref: '[4,0 - 6,0]', fk: 'H', prev: { value: '5,9' } }
+      ] },
+      { title: 'Inflammation et fer', rows: [
+        { label: 'Protéine C réactive (CRP)', value: '<1,0', unit: 'mg/L', ref: '[0 - 5]', prev: { value: '7,2', fk: 'H' } },
+        { label: 'Ferritine', value: '22', unit: 'µg/L', ref: '[30 - 400]', fk: 'L', prev: { value: '41' } }
+      ] },
+      { title: 'Sérologie', rows: [
+        { label: 'Antigène HBs', value: 'Non détecté', unit: '', ref: 'Non détecté', prev: { value: 'Non détecté' } }
+      ] }
+    ]
+  },
+  {
+    id: 'h12-northgate-en-scan-panels', split: 'holdout', template: 'T14', lang: 'en', kind: 'scan-pdf', units: 'conventional',
+    lab: 'northgate', patient: 'rami', doctor: 'Dr. Ziad Example (fictional)', accession: 'NG-77-20931',
+    collected: { date: '2026-11-20', time: '09:12' }, reported: { date: '2026-11-20', time: '18:40' },
+    cases: ['Results grouped in a bordered box per test panel (unseen layout)', 'Reference range printed under the value on a second line', 'Status words HI / LO in a right-hand column', 'Bounded value "> 90" (eGFR)', 'Month-first dates "Nov 20, 2026"', 'Scan PDF (image only)'],
+    scan: { angle: 0.6, seed: 221 },
+    sections: [
+      { title: 'Complete blood count panel', rows: [
+        { label: 'Hemoglobin', value: '15.2', unit: 'g/dL', ref: '13.5 - 17.5' },
+        { label: 'White cell count', value: '7.1', unit: 'x10³/µL', ref: '4.0 - 11.0' },
+        { label: 'Platelet count', value: '168', unit: 'x10³/µL', ref: '150 - 450' },
+        { label: 'MCV', value: '79', unit: 'fL', ref: '80 - 100', fk: 'L' }
+      ] },
+      { title: 'Metabolic panel', rows: [
+        { label: 'Glucose (fasting)', value: '118', unit: 'mg/dL', ref: '70 - 100', fk: 'H' },
+        { label: 'Hemoglobin A1c', value: '6.3', unit: '%', ref: '4.0 - 5.6', fk: 'H' },
+        { label: 'Cholesterol, total', value: '187', unit: 'mg/dL', ref: '< 200' },
+        { label: 'Uric acid', value: '7.9', unit: 'mg/dL', ref: '3.4 - 7.0', fk: 'H' }
+      ] },
+      { title: 'Renal panel', rows: [
+        { label: 'Creatinine', value: '0.92', unit: 'mg/dL', ref: '0.70 - 1.30' },
+        { label: 'eGFR (CKD-EPI 2021)', value: '> 90', unit: 'mL/min/1.73m²', ref: '> 60' },
+        { label: 'Urea nitrogen (BUN)', value: '14', unit: 'mg/dL', ref: '7 - 20' }
       ] }
     ]
   }

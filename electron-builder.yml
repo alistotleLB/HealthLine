@@ -1,0 +1,52 @@
+# Packaging (electron-builder). Stage 2 adds only what local OCR needs; the release settings (installer, icons,
+# updates) come with the first release.
+appId: app.healthline.desktop
+productName: HealthLine
+
+# OCR language data, read from process.resourcesPath/tessdata in the packaged app (src/main/extract/ocr.ts).
+extraResources:
+  - from: resources/tessdata
+    to: tessdata
+    filter:
+      - '*.traineddata.gz'
+  # PaddleOCR ONNX models (the default OCR engine), read from process.resourcesPath/ocr-models (src/main/extract/paddle.ts).
+  # Only the shipped set (resources/ocr-models/README.md); measured-only models are never copied there.
+  - from: resources/ocr-models
+    to: ocr-models
+    filter:
+      - 'ch_PP-OCRv5_det_mobile.onnx'
+      - 'latin_PP-OCRv5_rec_mobile.onnx'
+      - 'ppocrv5_latin_dict.txt'
+
+# The app is the built code (out/) and package.json; production node_modules are added by electron-builder.
+# onnxruntime-web is 145 MB on disk, nearly all of it browser builds, source maps and other WASM flavours. In Node
+# the app needs only its Node entry (ort.node.min.*, which requires onnxruntime-common), the threaded SIMD WASM
+# and that WASM's loader script.
+files:
+  - 'out/**'
+  - 'package.json'
+  - '!node_modules/onnxruntime-web/dist/*.map'
+  - '!node_modules/onnxruntime-web/dist/ort.{all,webgl,webgpu,jspi,wasm,bundle,min}*'
+  - '!node_modules/onnxruntime-web/dist/ort.{js,mjs}'
+  - '!node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.{jspi,asyncify,jsep}.*'
+  - '!node_modules/onnxruntime-web/{lib,docs}/**'
+  - '!node_modules/onnxruntime-common/{lib,docs}/**'
+
+# tesseract.js runs in a Node worker thread, which cannot load its script or the WASM core from inside app.asar:
+# the worker script, the core and the modules the worker requires are unpacked next to it.
+asarUnpack:
+  - node_modules/tesseract.js/**
+  - node_modules/tesseract.js-core/**
+  - node_modules/wasm-feature-detect/**
+  - node_modules/regenerator-runtime/**
+  - node_modules/is-url/**
+  - node_modules/bmp-js/**
+  - node_modules/zlibjs/**
+  - node_modules/node-fetch/**
+  - node_modules/whatwg-url/**
+  - node_modules/tr46/**
+  - node_modules/webidl-conversions/**
+  # onnxruntime-web loads its WASM loader script with import() (it starts the WASM worker threads from it) and
+  # reads the .wasm file: both come from the unpacked copy (paddle.ts points the runtime at it).
+  - node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs
+  - node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm

@@ -3,18 +3,24 @@
 // data layer is always used. All people, labs, values and files here are invented, and the one
 // conversion factor below exists only so the preview can show a unit switch.
 //
-// Query switches for previews: ?fixture=empty | noprofile | error | slow | pending | ai-down | ai-on
+// Query switches for previews: ?fixture=empty | noprofile | error | slow | pending | scan | ai-down | ai-on
+//   scan     = the two sample reports as OCR-read scans (page image, a failed page, one reading the AI disagrees with)
 //   pending  = both Stage 1 sample reports already imported and waiting for review
 //   ai-on    = an (invented) API key is already saved, so AI summaries can be written
 //   ai-down  = a key is saved but the provider cannot be reached
 import type { HealthlineApi } from '../../../shared/api'
 import type {
+  HandResult,
+  ManualLineCheck,
   AiSettings,
   AiStatus,
   AiSummary,
   AppInfo,
   Comparator,
+  BatchProgress,
   DateQuestion,
+  DuplicateQuestion,
+  FileProgress,
   HistoryPoint,
   HistoryPointDetail,
   ImportFile,
@@ -33,6 +39,21 @@ import type {
 import { changeBetween, parseRefRange, rangeStatus, robustTrend } from '../../../core'
 import { SAMPLE_DATES, SAMPLE_PROFILE as PROFILE, SAMPLE_SEEDS as SEEDS, buildSampleRow, buildSampleView as buildView } from '../samples/syntheticResults'
 import { layoutReport, pdfBytes, type FixtureReport } from './fixturePdf'
+import { loadSourcePdf } from '../lib/pdf'
+
+/** Draws a page of a preview PDF to PNG bytes (the preview's stand-in for a straightened page photo). */
+async function renderPagePng(sourceFileId: string, page: number): Promise<ArrayBuffer> {
+  const doc = await loadSourcePdf(sourceFileId)
+  const p = await doc.getPage(Math.min(page, doc.numPages))
+  const viewport = p.getViewport({ scale: 2 })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.ceil(viewport.width)
+  canvas.height = Math.ceil(viewport.height)
+  await p.render({ canvas, viewport }).promise
+  const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'))
+  if (!blob) throw new Error('The page picture could not be drawn.')
+  return blob.arrayBuffer()
+}
 
 const SAMPLE_LAB = 'Laboratoire Al-Manara'
 // Preview only: glucose mg/dL per mmol/L. The app's real conversion rules live in the main process.
@@ -181,6 +202,12 @@ interface FxReport {
   dateQuestion: DateQuestion | null
   rows: ReviewRow[]
   flagEdits: Record<string, string>
+  /** ?fixture=scan: shown as a scanned report read by OCR alone (Stage 2 review preview). */
+  aiCheck: ReviewView['aiCheck']
+  pages: ReviewView['pages']
+  duplicates: DuplicateQuestion[]
+  /** ?fixture=scan: printed lines the preview pretends OCR did not read (N-014). */
+  unreadLines: ReviewView['unreadLines']
 }
 
 function parseMeasure(text: string, unit: string): Measure | null {
@@ -220,6 +247,10 @@ export function createDevFixtureApi(): HealthlineApi {
   const files = new Map<string, { name: string; bytes: ArrayBuffer }>()
   const displayUnits = new Map<string, string>()
   const failedOnce = new Set<string>()
+  const progressListeners = new Set<(batch: BatchProgress) => void>()
+  let batchCount = 0
+  let manualCount = 0
+  const handResults: HandResult[] = []
   let reportSeq = 0
   let ai: AiSettings = { provider: 'anthropic', model: 'claude-opus-5-5', hasKey: mode === 'ai-on' || mode === 'ai-down' }
   let summary: AiSummary | null = null
@@ -241,7 +272,7 @@ export function createDevFixtureApi(): HealthlineApi {
     return { fileId, boxes: layout.rows }
   }
 
-  function createReport(t: Template): FxReport {
+  function createReport(t: Template, asScan = false): FxReport {
     const id = `dev-rep-${++reportSeq}`
     const layout = layoutReport({ ...t.report, rows: t.rows.map((r) => ({ name: r.name, value: r.value, unit: r.unit, ref: r.ref, flag: r.flag })) })
     const pdf = pdfBytes(layout.pages)
@@ -270,7 +301,11 @@ export function createDevFixtureApi(): HealthlineApi {
         fieldBoxes: layout.rows[position].fields,
         issues: spec.issues ?? [],
         corrected: [],
-        accepted: false
+        accepted: false,
+        readBy: ['text'],
+        readOnce: false,
+        otherReading: null,
+        confidence: null
       }
     })
     const rep: FxReport = {
@@ -282,13 +317,50 @@ export function createDevFixtureApi(): HealthlineApi {
       confirmedAt: null,
       dateQuestion: t.dateQuestion ? { ...t.dateQuestion, options: [...t.dateQuestion.options] } : null,
       rows,
-      flagEdits: {}
+      flagEdits: {},
+      aiCheck: { state: 'not_needed', message: null },
+      pages: [],
+      duplicates: [],
+      unreadLines: []
+    }
+    if (mode === 'scan' || asScan) {
+      // N-014 preview: the last two printed rows were "not read"; they are offered as unread lines instead.
+      for (const lost of rep.rows.splice(-2)) {
+        if (!lost.box) continue
+        rep.unreadLines.push({
+          id: `dev-unread-${id}-${lost.position}`,
+          page: lost.box.page,
+          box: lost.box,
+          text: [lost.reportedName, lost.reportedText, lost.printedUnit, lost.printedRef].filter(Boolean).join(' '),
+          answer: null,
+          resultId: null
+        })
+      }
+      // Stage 2 preview: the report as a two-page scan read by OCR alone; one value read differently by the AI.
+      rep.aiCheck = { state: 'not_run', message: null }
+      // Page 1 shows as a page image (rendered from the preview PDF, so the outline boxes still fit).
+      rep.pages = [
+        { page: 1, view: 'image', imageId: `dev-page-${id}-1`, reader: 'ocr', failed: null },
+        { page: 2, view: 'pdf', imageId: null, reader: 'ocr', failed: 'The photo of this page was too blurred to read.' }
+      ]
+      const pick = Math.max(0, rep.rows.findIndex((x) => /[.,]/.test(x.reportedText)))
+      rep.rows = rep.rows.map((x, i) => {
+        if (i !== pick) return { ...x, readBy: ['ocr'], readOnce: true, confidence: 0.86 }
+        const other = x.reportedText.includes(',') ? x.reportedText.replace(',', '') : x.reportedText.replace('.', ',')
+        return {
+          ...x,
+          readBy: ['ocr', 'vision'],
+          otherReading: { reader: 'vision', fields: { value: other } },
+          issues: [{ field: 'value', kind: 'readers_disagree', severity: 'meaning', message: `OCR read ${x.reportedText}, the AI read ${other}. Check the page.` }, ...x.issues],
+          confidence: 0.41
+        }
+      })
     }
     reports.set(id, rep)
     return rep
   }
 
-  if (mode === 'pending') {
+  if (mode === 'pending' || mode === 'scan') {
     createReport(QADISHA)
     createReport(ZEITOUN)
   }
@@ -323,6 +395,8 @@ export function createDevFixtureApi(): HealthlineApi {
     if (noTest) out.push(`${noTest} ${noTest === 1 ? 'row has' : 'rows have'} no test chosen.`)
     const open = r.rows.filter((x) => !x.accepted).length
     if (open) out.push(`${open} ${open === 1 ? 'row is' : 'rows are'} not accepted yet.`)
+    const unread = r.unreadLines.filter((l) => l.answer === null).length
+    if (unread) out.push(unread === 1 ? '1 printed line was not read. Add or dismiss it.' : `${unread} printed lines were not read. Add or dismiss each one.`)
     return out
   }
 
@@ -336,7 +410,12 @@ export function createDevFixtureApi(): HealthlineApi {
       patientWarning: t.patientWarning,
       dateQuestions: r.dateQuestion ? [{ ...r.dateQuestion }] : [],
       rows: rows.map((x) => ({ ...x, issues: [...x.issues], corrected: [...x.corrected] })),
-      blockers: blockers(r)
+      blockers: blockers(r),
+      pages: r.pages,
+      aiCheck: r.aiCheck,
+      duplicates: r.duplicates.map((d) => ({ ...d })),
+      supersedes: null,
+      unreadLines: r.unreadLines.map((l) => ({ ...l }))
     }
   }
 
@@ -515,6 +594,7 @@ export function createDevFixtureApi(): HealthlineApi {
     })
     view.pending = [...reports.values()].filter((r) => r.status === 'pending_review').map(summaryOf)
     view.aiSummary = summary
+    view.addedByHand = [...handResults]
     return { kind: 'report', view }
   }
 
@@ -546,17 +626,18 @@ export function createDevFixtureApi(): HealthlineApi {
 
   function importOne(file: ImportFile): ImportOutcome {
     const name = file.name
-    if (/\.(jpe?g|png|heic)$/i.test(name) || /scan|photo/i.test(name))
-      return { kind: 'unsupported', fileName: name, message: 'Scans and phone photos can be imported from the next version. This file has no text to read.' }
+    if (!/\.(pdf|jpe?g|png|heic)$/i.test(name))
+      return { kind: 'unsupported', fileName: name, message: 'HealthLine reads lab reports saved as PDF, JPG, PNG or HEIC files, and this file is none of these.' }
     const existing = [...reports.values()].find((r) => r.template.fileName === name)
     if (existing) return { kind: 'duplicate_file', fileName: name, existingReportId: existing.id }
     if (/fail|broken/i.test(name) && !failedOnce.has(name)) {
       failedOnce.add(name)
       return { kind: 'failed', fileName: name, message: "Couldn't finish reading page 1. Your other files are safe.", retryable: true }
     }
-    const t = /zeitoun/i.test(name) ? ZEITOUN : /qadisha|fail|broken/i.test(name) ? { ...QADISHA, fileName: name } : null
+    const photo = /\.(jpe?g|png|heic)$/i.test(name) || /scan|photo/i.test(name)
+    const t = /zeitoun/i.test(name) ? ZEITOUN : /qadisha|fail|broken/i.test(name) || photo ? { ...QADISHA, fileName: name } : null
     if (!t) return { kind: 'failed', fileName: name, message: 'This PDF has no lab results HealthLine can read.', retryable: false }
-    const rep = createReport(t)
+    const rep = createReport(t, photo)
     return { kind: 'imported', fileName: name, reportId: rep.id, rows: rep.rows.length, needsReview: rep.rows.filter((r) => r.issues.length).length }
   }
 
@@ -600,12 +681,47 @@ export function createDevFixtureApi(): HealthlineApi {
         { name: 'phone-photo-2023.jpg', bytes: new ArrayBuffer(8) },
         { name: 'broken-report.pdf', bytes: new ArrayBuffer(8) }
       ],
+      onProgress: (listener) => {
+        progressListeners.add(listener)
+        return () => progressListeners.delete(listener)
+      },
+      unfinished: async () => [],
+      retry: async () => [],
+      dismiss: async () => {},
       files: async (_profileId, list) => {
-        const out: ImportOutcome[] = []
-        for (const f of list) {
-          await wait(mode === 'slow' ? 1500 : 500)
-          out.push(importOne(f))
+        // Emits per-file progress like the real import: waiting -> reading page n of m -> outcome.
+        const batch: BatchProgress = {
+          batchId: `dev-batch-${++batchCount}`,
+          profileId: PROFILE.id,
+          startedAt: new Date().toISOString().slice(0, 19),
+          done: false,
+          files: list.map((f, index): FileProgress => ({ index, fileName: f.name, state: 'waiting', pagesDone: 0, pageCount: null, failedPages: [], reportId: null, message: null }))
         }
+        const emit = (): void => {
+          const copy: BatchProgress = { ...batch, files: batch.files.map((f) => ({ ...f, failedPages: [...f.failedPages] })) }
+          for (const l of progressListeners) l(copy)
+        }
+        emit()
+        const out: ImportOutcome[] = []
+        for (const [i, f] of list.entries()) {
+          const row = batch.files[i]
+          row.state = 'reading'
+          row.pageCount = 2
+          emit()
+          for (let pg = 1; pg <= 2; pg++) {
+            await wait(mode === 'slow' ? 750 : 250)
+            row.pagesDone = pg
+            emit()
+          }
+          const o = importOne(f)
+          out.push(o)
+          row.state = o.kind === 'imported' ? 'done' : o.kind === 'duplicate_file' ? 'duplicate' : o.kind
+          row.reportId = o.kind === 'imported' ? o.reportId : null
+          row.message = o.kind === 'imported' ? null : o.kind === 'duplicate_file' ? (o.message ?? null) : o.message
+          emit()
+        }
+        batch.done = true
+        emit()
         return out
       }
     },
@@ -669,6 +785,65 @@ export function createDevFixtureApi(): HealthlineApi {
         const r = getReport(reportId)
         reports.delete(reportId)
         files.delete(r.fileId)
+      },
+      checkWithAi: async (reportId) => {
+        const r = getReport(reportId)
+        await wait(1500)
+        r.aiCheck = { state: 'done', message: null }
+        r.rows = r.rows.map((x) => ({ ...x, readOnce: false, readBy: x.readBy.includes('vision') ? x.readBy : ['ocr', 'vision'] }))
+        return reviewView(r)
+      },
+      answerDuplicate: async (reportId, resultId, answer) => {
+        const r = getReport(reportId)
+        const d = r.duplicates.find((q) => q.resultId === resultId)
+        if (!d) throw new Error('That question is no longer open.')
+        d.answer = answer
+        return reviewView(r)
+      },
+      answerUnread: async (reportId, lineId, answer) => {
+        const r = getReport(reportId)
+        const l = r.unreadLines.find((x) => x.id === lineId)
+        if (!l) throw new Error('That printed line is no longer on this report.')
+        if (l.answer === 'added') return reviewView(r)
+        if (answer === 'dismissed') {
+          l.answer = 'dismissed'
+          return reviewView(r)
+        }
+        const m = /(^|\s)[<>]?\d/.exec(l.text)
+        const name = m && m.index > 0 ? l.text.slice(0, m.index).trim() : ''
+        const resultId = `dev-added-${lineId}`
+        r.rows.push({
+          resultId,
+          position: r.rows.reduce((n, x) => Math.max(n, x.position + 1), 0),
+          section: null,
+          reportedName: name,
+          reportedText: name ? l.text.slice(name.length).trim() : l.text,
+          printedUnit: null,
+          printedRef: null,
+          printedFlag: null,
+          testId: null,
+          testName: null,
+          candidates: [],
+          measure: null,
+          qualitative: null,
+          ref: null,
+          status: 'unknown',
+          box: l.box,
+          fieldBoxes: {},
+          issues: [
+            { field: 'value', kind: 'unparsed', severity: 'meaning', message: 'Added from a printed line HealthLine did not read. Type the value as printed.' },
+            { field: 'test', kind: 'unknown_test', severity: 'check', message: 'Choose which test this line is.' }
+          ],
+          corrected: [],
+          accepted: false,
+          readBy: ['ocr'],
+          readOnce: true,
+          otherReading: null,
+          confidence: null
+        })
+        l.answer = 'added'
+        l.resultId = resultId
+        return reviewView(r)
       }
     },
     files: {
@@ -678,6 +853,13 @@ export function createDevFixtureApi(): HealthlineApi {
         const f = files.get(fileId)
         if (!f) throw new Error('The original file is missing from the data folder.')
         return { mime: 'application/pdf', name: f.name, bytes: f.bytes.slice(0) }
+      },
+      pageImage: async (imageId) => {
+        // dev-page-<reportId>-<page>: the preview PDF's page drawn to a PNG, standing in for a straightened photo.
+        const m = /^dev-page-(.+)-(\d+)$/.exec(imageId)
+        const r = m ? reports.get(m[1]) : undefined
+        if (!m || !r) throw new Error('That page picture is not in HealthLine.')
+        return { mime: 'image/png', bytes: await renderPagePng(r.fileId, Number(m[2])) }
       }
     },
     history: {
@@ -688,6 +870,43 @@ export function createDevFixtureApi(): HealthlineApi {
       setDisplayUnit: async (_profileId, testId, unit) => {
         if (unit === null) displayUnits.delete(testId)
         else displayUnits.set(testId, unit)
+      }
+    },
+    manual: {
+      add: async (input, confirmed) => {
+        await delay()
+        const m = parseMeasure(input.valueText, input.unit ?? '')
+        if (!m) return { kind: 'invalid', message: 'Type the result as a number, for example 5.6 or <0.01.' }
+        if (!input.unit?.trim()) return { kind: 'invalid', message: 'Type the unit, for example mg/dL.' }
+        if (!/^\d{4}-\d{2}-\d{2}/.test(input.collectedAt)) return { kind: 'invalid', message: 'Choose the date the sample was taken.' }
+        if (!confirmed && m.value >= 1000) return { kind: 'check', messages: [`${input.valueText} is far outside what this test usually shows; check for a missing decimal point.`], duplicate: null }
+        const n = ++manualCount
+        return { kind: 'saved', reportId: `dev-manual-rep-${n}`, resultId: `dev-manual-res-${n}` }
+      },
+      // Preview only: simple checks (a missing unit, a value of 1000 or more), no duplicate search.
+      addReport: async (input, confirmed) => {
+        await delay()
+        if (!/^\d{4}-\d{2}-\d{2}/.test(input.collectedAt)) return { kind: 'invalid', message: 'Enter the date the blood was taken, such as 2025-05-04.' }
+        const lines: ManualLineCheck[] = input.lines.map((l, index) => {
+          if (!l.valueText.trim()) return { index, state: 'empty', messages: [], duplicate: null }
+          const m = parseMeasure(l.valueText, l.unit ?? '')
+          if (!m) return { index, state: 'invalid', messages: ['Type a number such as 5.6, or <0.01 when the lab printed a sign.'], duplicate: null }
+          if (m.value >= 1000) return { index, state: 'check', messages: [`The value "${l.valueText.trim()}" is too high to be real for this test; a decimal point may be missing.`], duplicate: null }
+          return { index, state: 'ok', messages: [], duplicate: null }
+        })
+        const typed = lines.filter((c) => c.state !== 'empty')
+        const ready = typed.length > 0 && typed.every((c) => c.state === 'ok' || (c.state === 'check' && input.lines[c.index].markedRight && c.messages.every((m) => (input.lines[c.index].approvedMessages ?? []).includes(m))))
+        if (!confirmed || !ready) return { kind: 'checked', lines, ready }
+        const n = ++manualCount
+        const reportId = `dev-manual-rep-${n}`
+        const resultIds = typed.map((c, k) => {
+          const l = input.lines[c.index]
+          const id = `dev-manual-res-${n}-${k}`
+          const t = catalogue.find((x) => x.id === l.testId)
+          handResults.unshift({ resultId: id, reportId, testId: l.testId, testName: t?.name ?? l.testId, icon: t?.icon ?? 'flask', collectedAt: input.collectedAt, text: l.valueText.trim(), unit: l.unit, status: 'unknown' })
+          return id
+        })
+        return { kind: 'saved', reportId, resultIds }
       }
     },
     ai: {

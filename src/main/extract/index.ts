@@ -8,18 +8,21 @@ import {
   isFlagText,
   isQualitativeWord,
   parseDate,
+  parseNumber,
   parseRange,
   splitLeadingNumber,
   stripRangeBrackets,
   type NumberOptions
 } from '../../core/parse'
-import { checkPlausibility, checkUnit } from '../../core/plausibility'
-import { readPdf, type PdfPage, type TextItem } from './pdf'
-import { columnOf, detectHeader, joinItems, toLines, toPhrases, type ColumnKind, type Line, type TableHeader } from './layout'
+import { checkPlausibility, checkUnit, isKnownUnit, plausibleBounds } from '../../core/plausibility'
+import { readPdf } from './pdf'
+import type { PageReading as PdfPage, TextItem } from './page'
+import { columnOf, detectHeader, headerKind, inPanel, joinItems, splitPanels, toLines, toPhrases, type ColumnKind, type Line, type TableHeader } from './layout'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from './types'
 
 export { ExtractError } from './types'
 export type { ExtractedReport, ExtractedRow, PrintedDate } from './types'
+export type { PageReading, TextItem, ReaderKind, PageImageInfo } from './page'
 
 export interface ExtractOptions {
   catalogue: TestDef[]
@@ -29,7 +32,10 @@ export interface ExtractOptions {
 type Cells = Partial<Record<ColumnKind, TextItem[]>>
 
 interface TableLine {
+  /** The line's items in this table (all of them unless tables are printed side by side). */
   line: Line
+  /** The whole printed line. */
+  src: Line
   header: TableHeader
   cells: Cells
   anchor: boolean
@@ -41,6 +47,8 @@ interface Anchor {
   labelItems: TextItem[] // on the anchor line
   labelFragments: { items: TextItem[]; dy: number; ambiguous: boolean }[]
   fragments: Partial<Record<ColumnKind, TextItem[][]>> // continuation text from nearby lines
+  /** A line inside the table that holds a number but could not be read as a result (OCR and vision pages). */
+  unread?: boolean
 }
 
 const ARABIC_LETTER = /[؀-ۿݐ-ݿ]/g
@@ -66,6 +74,13 @@ function boxOf(items: TextItem[], page: PdfPage): SourceBox | null {
   }
 }
 
+/** Part of a line (the items in one of several side-by-side tables), or null when it has none there. */
+function subLine(line: Line, items: TextItem[]): Line | null {
+  if (!items.length) return null
+  if (items.length === line.items.length) return line
+  return { ...line, items, top: Math.min(...items.map((i) => i.top)), bottom: Math.max(...items.map((i) => i.bottom)) }
+}
+
 function lineText(line: Line): string {
   return joinItems(line.items)
 }
@@ -80,6 +95,121 @@ const CONTINUED = /\s*[-–(]*\s*(?:\(?\s*(?:cont(?:inued|\.|'d)?|suite|تابع
 
 function cleanSection(text: string): string {
   return text.replace(CONTINUED, '').trim()
+}
+
+/**
+ * A label printed in two languages on one line ("السكر الصيامي  Glucose (fasting)"): the Latin name and the
+ * Arabic one, or null when the label is one name. A Latin abbreviation inside an Arabic name ("الكولسترول
+ * الجيد HDL", "HbA1c") is part of that name: only a real Latin word (four lowercase letters in a row) makes a
+ * second name. Each script sits on its own side; marks without letters go with the Latin side, and a
+ * low-confidence Latin misreading at the boundary (Arabic script OCR read as Latin) with the Arabic side.
+ */
+function splitBilingual(items: TextItem[]): { latin: TextItem[]; arabic: TextItem[] } | null {
+  if (items.length < 2 || !items.some((i) => i.arabic)) return null
+  const sorted = [...items].sort((a, b) => a.x0 - b.x0)
+  const kind = (i: TextItem) => (i.arabic ? 'ar' : /[A-Za-zÀ-ÿ]/.test(i.str) && (i.conf === undefined || i.conf >= 0.5) ? 'la' : 'other')
+  for (let k = 1; k < sorted.length; k++) {
+    const left = sorted.slice(0, k)
+    const right = sorted.slice(k)
+    for (const [ar, la] of [
+      [left, right],
+      [right, left]
+    ]) {
+      if (ar.some((i) => kind(i) === 'la') || la.some((i) => i.arabic)) continue
+      // The Latin side starts (at the boundary) with a Latin word, not a stray mark.
+      const edge = la === right ? la[0] : la[la.length - 1]
+      if (kind(edge) !== 'la') continue
+      if (!/[a-zà-ÿ]{4}/.test(la.map((i) => i.str).join(' '))) continue
+      if ((ar.map((i) => i.str).join('').match(ARABIC_LETTER) ?? []).length < 2) continue
+      return { latin: la, arabic: ar }
+    }
+  }
+  return null
+}
+
+/**
+ * Safety net for OCR and vision pages: a line inside a table (between its first and last result, or just
+ * after) that holds a number but became no row, no wrapped part of a row, no heading and no comment. It is
+ * kept as a row to check, so nothing printed in a table silently disappears. Above the first result only a
+ * line shaped like a row (a label and a number beside it) counts: the rest there is the header band.
+ */
+function unreadLine(tl: TableLine, pageAnchors: TableLine[]): boolean {
+  const text = lineText(tl.line)
+  if (!/\d/.test(text) || COMMENT_START.test(text) || FOOTERISH.test(text)) return false
+  const own = pageAnchors.filter((a) => a.header === tl.header)
+  if (!own.length) return false
+  // Specks and rule remnants: a line far thinner than the table's rows, or read with no confidence at all.
+  const rowH = [...own.map((a) => a.line.h)].sort((x, y) => x - y)[Math.floor(own.length / 2)]
+  if (tl.line.h < 0.6 * rowH) return false
+  const confs = tl.line.items.map((i) => i.conf).filter((c): c is number => c !== undefined)
+  if (confs.length && confs.reduce((x, y) => x + y, 0) / confs.length < 0.35) return false
+  const first = own[0].line
+  const last = own[own.length - 1].line
+  if (tl.line.yc > last.yc + 2.5 * Math.max(last.h, tl.line.h)) return false
+  if (tl.line.yc < first.yc) {
+    const label = joinItems(tl.cells.test ?? [])
+    const numberBeside = (Object.entries(tl.cells) as [ColumnKind, TextItem[]][]).some(([k, items]) => k !== 'test' && /\d/.test(joinItems(items)))
+    return /\p{L}{2}/u.test(label) && numberBeside
+  }
+  return true
+}
+
+/** The row kept for an unread table line: its label and printed text, nothing parsed, always checked. */
+function unreadRow(a: Anchor, page: PdfPage, position: number, opts: ExtractOptions, labName: string | null): ExtractedRow {
+  const cells = a.tl.cells
+  const labelItems = cells.test ?? []
+  const pair = splitBilingual(labelItems)
+  const nameItems = pair ? pair.latin : labelItems
+  const reportedName = joinItems(nameItems)
+  const rest = a.tl.line.items.filter((i) => !labelItems.includes(i))
+  const match = reportedName ? matchTest(reportedName, opts.catalogue, opts.labAliases ?? [], { labName, section: a.section }) : { testId: null, candidates: [] }
+  const confs = a.tl.line.items.map((i) => i.conf).filter((c): c is number => c !== undefined)
+  const fieldBoxes: ExtractedRow['fieldBoxes'] = {}
+  const tb = boxOf(nameItems, page)
+  const vb = boxOf(rest, page)
+  if (tb) fieldBoxes.test = tb
+  if (vb) fieldBoxes.value = vb
+  return {
+    position,
+    section: a.section,
+    reportedName,
+    labelAlt: pair ? joinItems(pair.arabic) : null,
+    reportedText: joinItems(rest),
+    value: null,
+    comparator: null,
+    decimals: null,
+    qualitative: null,
+    unit: null,
+    refText: null,
+    refLow: null,
+    refHigh: null,
+    labFlag: null,
+    current: true,
+    testId: match.testId,
+    candidates: match.candidates,
+    box: boxOf(a.tl.line.items, page),
+    fieldBoxes,
+    issues: [issueFor('value', 'unparsed', 'meaning', 'HealthLine found this line in the table but could not read it as a result.')],
+    confidence: confs.length ? Math.round(Math.min(...confs) * 1000) / 1000 : null
+  }
+}
+
+/**
+ * A line printed just under a table's header that belongs to the header: it carries a date (the date over a
+ * Previous or Current column) and either names a column too ("Ref values") or holds no number besides dates,
+ * times and years. Any column order: only the line's own words decide.
+ */
+function headerBandLine(line: Line): boolean {
+  const text = lineText(line)
+  const dated = new RegExp(DATE_PATTERN.source, DATE_PATTERN.flags + 'g')
+  if (!dated.test(text)) return false
+  const misread = line.items.some((i) => i.conf !== undefined)
+  const namesColumn = toPhrases(line.items, 0.45).some((p) => headerKind(p.text, misread))
+  const rest = text
+    .replace(dated, ' ')
+    .replace(/\b\d{1,2}\s*[:h]\s*\d{2}\b/g, ' ')
+    .replace(/\b(?:19|20)\d{2}\b/g, ' ')
+  return namesColumn || !/\d/.test(rest)
 }
 
 /** Does a result-column text look like a value (and not prose, a date or a heading)? */
@@ -102,11 +232,11 @@ const DETECTION_FLAGS = /^(<=|>=|≤|≥|<|>)$/
 // Report metadata (lab, patient, dates, accession)
 
 const LABELS: { field: 'collected' | 'reported' | 'dob' | 'patient' | 'sex' | 'accession'; re: RegExp }[] = [
-  { field: 'collected', re: /^(?:sample\s+collected|specimen\s+collected|collected(?:\s+on)?|collection(?:\s+date)?|date\s+of\s+collection|drawn|prélevé\s+le|preleve\s+le|prélèvement(?:\s+du)?|prelevement(?:\s+du)?|date\s+de\s+prélèvement|تاريخ\s+سحب\s+العين[ةه]|تاريخ\s+السحب)(?![A-Za-z])\s*[:.]*\s*/i },
-  { field: 'reported', re: /^(?:report\s+date|reported(?:\s+on)?|released|date\s+of\s+report|édité\s+le|edite\s+le|compte\s+rendu\s+du|date\s+du\s+compte\s+rendu|date\s+d['’]édition|تاريخ\s+التقرير)\s*[:.]*\s*/i },
-  { field: 'dob', re: /^(?:date\s+of\s+birth|dob|d\.o\.b\.?|birth\s+date|né\(e\)\s+le|née?\s+le|date\s+de\s+naissance|تاريخ\s+الولادة|تاريخ\s+الميلاد)\s*[:.]*\s*/i },
+  { field: 'collected', re: /^(?:sample\s+collected|specimen\s+collected|collected(?:\s+on)?|collection(?:\s+date)?|date\s+of\s+collection|sample\s+date|sampling\s+date|specimen\s+date|date\s+sampled|date\s+of\s+sampling|drawn(?:\s+on)?|prélevé\s+le|preleve\s+le|prélèvement(?:\s+du)?|prelevement(?:\s+du)?|date\s+de\s+prélèvement|تاريخ\s+سحب\s+العين[ةه]|تاريخ\s+السحب)(?![A-Za-z])\s*[:.]*\s*/i },
+  { field: 'reported', re: /^(?:report\s+date|reported(?:\s+on)?|released(?:\s+on)?|issued(?:\s+on)?|issue\s+date|date\s+issued|date\s+of\s+report|édité\s+le|edite\s+le|compte\s+rendu\s+du|date\s+du\s+compte\s+rendu|date\s+d['’]édition|تاريخ\s+التقرير)\s*[:.]*\s*/i },
+  { field: 'dob', re: /^(?:date\s+of\s+birth|dob|d\.o\.b\.?|birth\s+date|born(?:\s+on)?|né\(e\)\s+le|née?\s+le|date\s+de\s+naissance|تاريخ\s+الولادة|تاريخ\s+الميلاد)\s*[:.]*\s*/i },
   { field: 'sex', re: /^(?:sex\s*\/\s*age|sex|gender|sexe|الجنس)(?![A-Za-z])\s*[:.]*\s*/i },
-  { field: 'accession', re: /^(?:accession(?:\s+no\.?|\s+number)?|lab\s+no\.?|lab\s+number|order(?:\s+no\.?)?|sample\s+id|specimen\s+id|request(?:\s+no\.?)?|dossier\s+n[°o]\.?|demande\s+n[°o]|n[°o]\s+de\s+dossier|رقم\s+الطلب|رقم\s+العينة)\s*[:.]*\s*/i },
+  { field: 'accession', re: /^(?:accession(?:\s+no\.?|\s+number)?|lab\s+no\.?|lab\s+number|(?:lab\s+)?ref(?:erence)?\.?(?:\s+no\.?)?(?![A-Za-z])|order(?:\s+no\.?)?|sample\s+id|specimen\s+id|request(?:\s+no\.?)?|dossier\s+n[°o]\.?|demande\s+n[°o]|n[°o]\s+de\s+dossier|رقم\s+الطلب|رقم\s+العينة)\s*[:.]*\s*/i },
   { field: 'patient', re: /^(?:patient(?:\s+name)?|patient\s*:|name|nom(?:\s+du\s+patient)?|اسم\s+المريض)(?![A-Za-z])\s*[:.]*\s*/i }
 ]
 
@@ -135,6 +265,14 @@ function matchLabel(text: string): { field: (typeof LABELS)[number]['field']; re
     }
   }
   return null
+}
+
+/** An accession number: a short code printed in capitals and digits ("CV 26 11842", "QR-25-00731"), else its first token with a digit. */
+function accessionFrom(v: string): string | null {
+  const tokens = v.trim().split(/\s+/)
+  if (DATE_PATTERN.test(v)) return tokens.find((t) => /\d/.test(t) && !DATE_PATTERN.test(t)) ?? null
+  if (tokens.length <= 5 && /\d/.test(v) && tokens.every((t) => /^[A-Z0-9][A-Z0-9/.-]*$|^\/$/.test(t))) return tokens.join(' ')
+  return tokens.find((t) => /\d/.test(t)) ?? null
 }
 
 function sexFrom(text: string): Sex | null {
@@ -212,7 +350,13 @@ function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean)
       if (hit && !matchLabel(hit.text)) out.push(hit.text)
     }
     const next = ps[pi + 1]
-    if (next && !matchLabel(next.text)) out.push(next.text)
+    if (next && !matchLabel(next.text)) {
+      out.push(next.text)
+      // A value printed in spaced-out words ("Tue  06 Oct  2026  07:55"): the phrases up to the next label.
+      let k = pi + 2
+      while (k < ps.length && !matchLabel(ps[k].text)) k++
+      if (k > pi + 2) out.push(ps.slice(pi + 1, k).map((q) => q.text).join(' '))
+    }
     return out
   }
   const firstOf = <T>(values: string[], read: (v: string) => T | null): T | null => {
@@ -244,7 +388,7 @@ function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean)
           meta.sex ??= firstOf(values, sexFrom)
           break
         case 'accession':
-          meta.accession ??= firstOf(values, (v) => v.split(/\s+/).find((t) => /\d/.test(t) && !DATE_PATTERN.test(t)) ?? null)
+          meta.accession ??= firstOf(values, accessionFrom)
           break
         case 'patient':
           if (!meta.patientName) {
@@ -335,13 +479,31 @@ function readValue(items: TextItem[], opts: NumberOptions): ValueRead {
   const text = joinItems(valueItems)
   const empty: ValueRead = { reportedText: text, value: null, comparator: null, decimals: null, qualitative: null, flag: null, extraUnit: null, valueItems, flagItems, unparsed: false }
 
-  const split = splitLeadingNumber(text, opts)
+  let split = splitLeadingNumber(text, opts)
   let flagText = flagItems.length ? joinItems(flagItems) : ''
+  if (!split) {
+    // A flag printed before the number in the value cell: "H 226", "▲ 11.2", "HH 7.1 mmol/L".
+    const words = text.split(' ')
+    for (let cut = 1; cut < words.length && cut <= 2; cut++) {
+      const head = words.slice(0, cut).join(' ')
+      const after = splitLeadingNumber(words.slice(cut).join(' '), opts)
+      if (isFlagText(head) && !DETECTION_FLAGS.test(head) && after) {
+        split = after
+        flagText = [head, flagText].filter(Boolean).join(' ')
+        break
+      }
+    }
+  }
   if (split) {
     let extraUnit: string | null = null
     if (split.rest) {
       if (isFlagText(split.rest)) flagText = [split.rest, flagText].filter(Boolean).join(' ')
-      else extraUnit = split.rest
+      else {
+        // A unit printed in the value cell, maybe followed by a flag: "226 mg/dL H", "5.4 mmol/L Above range".
+        const parts = splitUnitFlag(split.rest)
+        extraUnit = parts.unit
+        if (parts.flag) flagText = [parts.flag, flagText].filter(Boolean).join(' ')
+      }
     }
     // Keep the printed spelling: "< 0.01" stays as printed, without trailing marks.
     return {
@@ -365,6 +527,30 @@ function readValue(items: TextItem[], opts: NumberOptions): ValueRead {
   return { ...empty, flag: flagText || null, unparsed: true }
 }
 
+/**
+ * Text after a value's number: a unit, then possibly a flag ("mg/dL H", "mmol/L ▲ High", "g/L Above range").
+ * The longest tail of words that reads as a flag is the flag; the rest is the unit, kept as printed.
+ */
+function splitUnitFlag(rest: string): { unit: string | null; flag: string | null } {
+  const words = rest.split(' ')
+  for (let cut = 1; cut < words.length; cut++) {
+    const tail = words.slice(cut).join(' ')
+    if (isFlagText(tail)) return { unit: words.slice(0, cut).join(' '), flag: tail }
+  }
+  return { unit: rest, flag: null }
+}
+
+/** A range followed by a known unit ("13.0 - 17.0 g/dL") -> the range and the unit as printed; else null. */
+function splitRangeUnit(text: string, opts: NumberOptions): { range: string; unit: string } | null {
+  const words = text.split(' ')
+  for (let cut = words.length - 1; cut >= 1; cut--) {
+    const unit = words.slice(cut).join(' ')
+    const head = words.slice(0, cut).join(' ')
+    if (isKnownUnit(unit) && parseRange(stripRangeBrackets(head), opts)) return { range: stripRangeBrackets(head), unit }
+  }
+  return null
+}
+
 /** Read the Previous column: "212 H", "0,97 le 12/01/2025", "—". */
 function readPrevious(items: TextItem[], opts: NumberOptions): ValueRead | null {
   if (!items.length) return null
@@ -372,7 +558,13 @@ function readPrevious(items: TextItem[], opts: NumberOptions): ValueRead | null 
   if (!kept.length) return null
   // Strip dates and connecting words, then read like a value.
   const r = readValue(kept, opts)
-  if (r.value === null && !r.qualitative) return null
+  // Something was printed there but OCR could not read it as a value: keep it, to be checked. A reader's
+  // confident reading that holds a digit is kept too ("2,08-" with a stray mark): a previous value is never
+  // dropped because the reader was sure of characters that do not make a number.
+  if (r.value === null && !r.qualitative) {
+    const read = kept.filter((i) => i.conf !== undefined)
+    return read.some((i) => i.conf! < LOW_CONFIDENCE || /\d/.test(i.str)) ? { ...r, unparsed: true } : null
+  }
   return r
 }
 
@@ -384,7 +576,14 @@ function issueFor(field: ReviewField, kind: ReviewIssue['kind'], severity: Revie
 
 /** Read a text PDF lab report. Throws ExtractError('unsupported') for image-only pages, ('failed') for damaged files. */
 export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]; labAliases?: LabAlias[] }): Promise<ExtractedReport> {
-  const pages = await readPdf(bytes)
+  return readReport(await readPdf(bytes), opts)
+}
+
+/**
+ * The table reader: page readings from any reader (PDF text, OCR, AI vision; see ./page.ts) -> ExtractedReport.
+ * Pure: no I/O. Throws ExtractError('failed') when no results table is found.
+ */
+export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAliases?: LabAlias[] }): ExtractedReport {
   const allText = pages.map((p) => joinItems(p.items)).join('\n')
   const pageLines = pages.map((p) => toLines(p))
   const rtlPage = pages.map((p) => arabicShare(joinItems(p.items)) >= 0.3)
@@ -393,9 +592,21 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
   const headers: TableHeader[][] = pageLines.map((lines, pi) => {
     const found: TableHeader[] = []
     for (let i = 0; i < lines.length; i++) {
-      const h = detectHeader(lines, i, rtlPage[pi])
+      let h = detectHeader(lines, i, rtlPage[pi])
       if (h) {
-        found.push(h)
+        // A two-line header ("Previous" over "result", the column names under it): the line naming more
+        // columns is the header line; the other joins it as part of the band.
+        const next = lines[i + 1] && lines[i + 1].yc - lines[i].yc < 1.4 * Math.max(lines[i].h, lines[i + 1].h) ? detectHeader(lines, i + 1, rtlPage[pi]) : null
+        const named = (l: Line) => toPhrases(l.items, 0.45).filter((p) => headerKind(p.text, l.items.some((it) => it.conf !== undefined))).length
+        if (next && named(lines[i + 1]) > named(lines[i])) {
+          h = next
+          i++
+        }
+        for (const panel of splitPanels(h, lines[i].h)) {
+          // OCR can miss a small or light column name: name such columns from what is printed under them.
+          if (pages[pi].source !== 'text') completeHeader(panel, lines)
+          found.push(panel)
+        }
         i++ // the next line may be part of the header band
       }
     }
@@ -403,28 +614,49 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
   })
   const firstHeader = headers.flat()[0] ?? null
   if (!firstHeader) {
-    throw new ExtractError('No results table was found in this PDF.', 'failed')
+    throw new ExtractError(NO_TABLE, 'failed')
   }
 
   // 2. Classify table lines (below a header, or below the first header's height on continuation pages).
   const tableLines: TableLine[][] = pages.map(() => [])
   const sectionAbove = new Map<string, string>()
-  let carry: TableHeader | null = null
+  let carry: TableHeader[] = []
   pageLines.forEach((lines, pi) => {
     const hs = headers[pi]
+    // Lines per table, in reading order: tables printed side by side are read one after the other.
+    const byHeader = new Map<TableHeader, TableLine[]>()
+    const lastY = new Map<TableHeader, number>()
+    const ended = new Set<TableHeader>()
     lines.forEach((line, li) => {
       const active = [...hs].reverse().find((h) => li > h.lineIndex && line.top > h.bottom - 0.2 * line.h)
-      let header = active ?? null
-      if (!header && hs.length === 0 && carry && line.yc > carry.yc) header = carry
-      if (!header) return
+      let group = active ? hs.filter((h) => h.lineIndex === active.lineIndex) : []
+      if (!group.length && hs.length === 0 && carry.length && line.yc > carry[0].yc) group = carry
+      if (!group.length) return
       if (hs.some((h) => li === h.lineIndex)) return
-      const cells = splitCells(line, header)
-      const resultText = joinItems(cells.result ?? [])
-      const hasLabelOrUnit = !!(cells.test?.length || cells.unit?.length)
-      const anchor = looksLikeValue(resultText, lineText(line), hasLabelOrUnit)
-      tableLines[pi].push({ line, header, cells, anchor })
+      for (const header of group) {
+        const own = header.xMin === undefined ? line : subLine(line, line.items.filter((it) => inPanel(header, it)))
+        if (!own) continue
+        // A wide blank stretch ends the table: what follows far below (a page footer) is not part of it.
+        const prevY = lastY.get(header) ?? (hs.includes(header) ? header.yc : undefined)
+        if (prevY !== undefined && own.yc - prevY > 10 * own.h) ended.add(header)
+        if (ended.has(header)) continue
+        lastY.set(header, own.yc)
+        const cells = splitCells(own, header)
+        const resultText = joinItems(cells.result ?? [])
+        const hasLabelOrUnit = !!(cells.test?.length || cells.unit?.length)
+        let list = byHeader.get(header)
+        if (!list) byHeader.set(header, (list = []))
+        // The header band's second line (the dates over Previous and Current columns, sub-headings) is not a row.
+        if (!list.some((t) => t.anchor) && own.yc - header.yc < 3 * Math.max(own.h, lines[header.lineIndex].h) && headerBandLine(own)) continue
+        const anchor = looksLikeValue(resultText, lineText(own), hasLabelOrUnit)
+        list.push({ line: own, src: line, header, cells, anchor })
+      }
     })
-    if (hs.length) carry = hs[hs.length - 1]
+    for (const h of [...hs, ...carry]) tableLines[pi].push(...(byHeader.get(h) ?? []))
+    if (hs.length) {
+      const last = hs[hs.length - 1]
+      carry = hs.filter((h) => h.lineIndex === last.lineIndex)
+    }
     // A heading printed just above a header ("Metabolic panel") names the section.
     for (const h of hs) {
       const above = lines[h.lineIndex - 1]
@@ -446,18 +678,20 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
   let section: string | null = null
   tableLines.forEach((tls, pi) => {
     const pageAnchors = tls.filter((t) => t.anchor)
-    const nearest = (yc: number) => {
-      const ds = pageAnchors.map((a) => ({ a, d: Math.abs(a.line.yc - yc) })).sort((x, y) => x.d - y.d)
+    // Anchors of the same table column band (side-by-side tables never lend each other text).
+    const nearest = (tl: TableLine) => {
+      const ds = pageAnchors.filter((a) => a.header.xMin === tl.header.xMin).map((a) => ({ a, d: Math.abs(a.line.yc - tl.line.yc) })).sort((x, y) => x.d - y.d)
       return ds
     }
     const made = new Map<TableLine, Anchor>()
     // Fragments first, so headings can be told apart from wrapped labels.
     const pendingFragments: { tl: TableLine; kind: ColumnKind; items: TextItem[] }[] = []
     const headingLines = new Set<TableLine>()
+    const fragmentLines = new Set<TableLine>()
     for (const tl of tls) {
       if (tl.anchor) continue
       const onlyLabel = Object.keys(tl.cells).every((k) => k === 'test')
-      const ds = nearest(tl.line.yc)
+      const ds = nearest(tl)
       if (onlyLabel) {
         if (ds.length && ds[0].d <= 0.85 * tl.line.h) pendingFragments.push({ tl, kind: 'test', items: tl.cells.test! })
         else headingLines.add(tl)
@@ -468,15 +702,20 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
       // cell is empty are wrapped continuations of an anchor.
       if (joinItems(tl.cells.test ?? []).trim()) continue
       for (const [k, items] of Object.entries(tl.cells) as [ColumnKind, TextItem[]][]) {
-        const limit = k === 'test' ? 0.85 : 1.5
+        // A range broken over two lines ("(0,70 -" over "1,10)") is plainly unfinished: it may sit further off.
+        const text = joinItems(items)
+        const unfinished = k === 'reference' && (/[-–<>≤≥(]$/.test(text) || (text.match(/\(/g) ?? []).length > (text.match(/\)/g) ?? []).length)
+        const limit = k === 'test' ? 0.85 : unfinished ? 2.2 : 1.5
         if (ds.length && ds[0].d <= limit * tl.line.h) pendingFragments.push({ tl, kind: k, items })
       }
     }
+    for (const f of pendingFragments) fragmentLines.add(f.tl)
+    const unread = (tl: TableLine) => pages[pi].source !== 'text' && !fragmentLines.has(tl) && unreadLine(tl, pageAnchors)
     for (const tl of tls) {
       // Section headings come from header-adjacent lines too.
       for (const h of headers[pi]) {
         const s = sectionAbove.get(`${pi}:${h.lineIndex}`)
-        if (s && tl.line.yc > h.yc && (tls.find((x) => x.line.yc > h.yc) === tl)) section = s
+        if (s && tl.line.yc > h.yc && tls.find((x) => x.header === h) === tl) section = s
       }
       if (headingLines.has(tl)) {
         const t = joinItems(tl.cells.test ?? [])
@@ -484,14 +723,15 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
         if (t && t.split(' ').length <= 8 && !/[.:]$/.test(t) && !/validated|validé|signed|synthetic|synthétique|page\s*\d/i.test(t)) section = cleanSection(t)
         continue
       }
-      if (!tl.anchor) continue
-      const a: Anchor = { tl, section, labelItems: tl.cells.test ?? [], labelFragments: [], fragments: {} }
+      if (!tl.anchor && !unread(tl)) continue
+      const a: Anchor = { tl, section, labelItems: tl.cells.test ?? [], labelFragments: [], fragments: {}, ...(tl.anchor ? {} : { unread: true }) }
       made.set(tl, a)
       anchors.push(a)
     }
     for (const f of pendingFragments) {
-      const ds = nearest(f.tl.line.yc)
+      const ds = nearest(f.tl)
       const target = made.get(ds[0].a)
+      if (target?.unread) continue
       if (!target) continue
       const dy = f.tl.line.yc - ds[0].a.line.yc
       if (f.kind === 'test') {
@@ -520,16 +760,27 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
     const page = pages[a.tl.line.page - 1]
     const cells = a.tl.cells
     const issues: ReviewIssue[] = []
+    if (a.unread) {
+      rows.push(unreadRow(a, page, rows.length, opts, meta.labName))
+      continue
+    }
 
     // Label: the anchor's own label plus wrapped parts; Arabic lines become the alternative label.
     const latinParts: { items: TextItem[]; dy: number }[] = []
     const arabicParts: { items: TextItem[]; dy: number }[] = []
     if (a.labelItems.length) {
       const own = a.labelItems
-      if (own.every((i) => i.arabic)) arabicParts.push({ items: own, dy: 0 })
+      const pair = splitBilingual(own)
+      if (pair) {
+        latinParts.push({ items: pair.latin, dy: 0 })
+        arabicParts.push({ items: pair.arabic, dy: 0 })
+      } else if (own.every((i) => i.arabic)) arabicParts.push({ items: own, dy: 0 })
       else latinParts.push({ items: own, dy: 0 })
     }
     for (const f of a.labelFragments) {
+      // A wrapped label part OCR could not read (often small script it took for Latin) is left out of the name.
+      const fc = f.items.map((i) => i.conf).filter((c): c is number => c !== undefined)
+      if (fc.length && fc.reduce((x, y) => x + y, 0) / fc.length < 0.55 && arabicShare(joinItems(f.items)) <= 0.5) continue
       const t = joinItems(f.items)
       if (arabicShare(t) > 0.5) arabicParts.push({ items: f.items, dy: f.dy })
       else latinParts.push({ items: f.items, dy: f.dy })
@@ -571,7 +822,19 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
         .map((g) => joinItems(g))
       refText = stripRangeBrackets(pieces.join(' ')) || null
     }
-    const range = refText ? parseRange(refText, numOpts) : null
+    let range = refText ? parseRange(refText, numOpts) : null
+    if (refText && !range) {
+      // A unit printed in the range cell ("13.0 - 17.0 g/dL", "Up to 200 mg/dL"): the range and the unit apart.
+      const split = splitRangeUnit(refText, numOpts)
+      if (split && (!unit || normalizeLabel(unit) === normalizeLabel(split.unit))) {
+        refText = split.range
+        range = parseRange(refText, numOpts)
+        unit ??= split.unit
+      }
+    }
+
+    // A lone one- or two-digit speck on a scanned page with no name, unit, range or flag is image noise, not a row.
+    if (page.source !== 'text' && !reportedName && !unit && !refText && !labFlag && (cells.result ?? []).length <= 1 && (reportedText ?? '').replace(/\D/g, '').length <= 2) continue
 
     // Test identity.
     const match = reportedName
@@ -600,6 +863,25 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
       issues.push(
         ...checkPlausibility({ testId: match.testId, value: v.value, comparator, text: reportedText, decimals: v.decimals, unit, refLow: range?.low ?? null, refHigh: range?.high ?? null })
       )
+    }
+
+    // Rows read by OCR or the vision model: checks for what those readers typically get wrong.
+    const fieldItems: [ReviewField, TextItem[]][] = [
+      ['value', v.valueItems],
+      ['unit', unitItems],
+      ['ref', refItems],
+      ['labFlag', [...flagCell, ...v.flagItems]],
+      ['test', labelItems]
+    ]
+    // Any page not printed as text (OCR, the AI vision reading, or a scan's own hidden text layer) gets the checks,
+    // whether or not its reader gives a confidence.
+    const read = page.source !== 'text' || fieldItems.some(([, items]) => items.some((i) => i.conf !== undefined))
+    let confidence: number | null | undefined
+    if (read) {
+      const confs = [...v.valueItems, ...unitItems, ...refItems].map((i) => i.conf).filter((c): c is number => c !== undefined)
+      confidence = confs.length ? Math.round(Math.min(...confs) * 1000) / 1000 : null
+      issues.push(...readerChecks({ fieldItems, v, unit, refText, range, labFlag, testId: match.testId, defaultUnit: def?.defaultUnit ?? null, numOpts }))
+      issues.push(...rereadChecks(page, [['value', v.valueItems], ['unit', unitItems]]))
     }
 
     const fieldBoxes: ExtractedRow['fieldBoxes'] = {}
@@ -634,7 +916,8 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
       candidates: match.candidates,
       box: boxOf(rowItems, page),
       fieldBoxes,
-      issues: sortIssues(dedupeIssues(issues))
+      issues: sortIssues(dedupeIssues(issues)),
+      ...(confidence !== undefined ? { confidence } : {})
     }
     rows.push(row)
 
@@ -644,6 +927,7 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
     if (prev) {
       const prevIssues: ReviewIssue[] = [issueFor('value', 'previous_column', 'check', 'This value is from the Previous column; it is not a new result.')]
       if (prev.unparsed) prevIssues.push(issueFor('value', 'unparsed', 'meaning', `The previous value "${prev.reportedText}" could not be read as a number.`))
+      if (read) prevIssues.push(...previousChecks(prev, prevItems, row), ...rereadChecks(page, [['value', prev.valueItems]]))
       rows.push({
         ...row,
         position: rows.length,
@@ -688,6 +972,285 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
   }
 }
 
+/**
+ * The report details (lab, patient, dates, accession, language) of pages where readReport found no results
+ * table, with no rows: a scan or photo is then imported with every number-holding line offered as an unread
+ * line (services/import.ts). Pure: no I/O.
+ */
+export function readReportDetails(pages: PdfPage[]): ExtractedReport {
+  const allText = pages.map((p) => joinItems(p.items)).join('\n')
+  const first = pages[0]
+  const lines = first ? toLines(first) : []
+  const meta: Meta = first
+    ? readMeta(first, lines, Infinity, arabicShare(joinItems(first.items)) >= 0.3)
+    : { labName: null, labLocation: null, accession: null, patientName: null, dob: null, sex: null, collected: null, reported: null }
+  return {
+    kind: 'text-pdf',
+    language: detectLanguage(allText),
+    pageCount: pages.length,
+    layoutKey: null,
+    labName: meta.labName,
+    labLocation: meta.labLocation,
+    accession: meta.accession,
+    amended: /amended|amendé|rectificatif|compterenducorrigé|correctedreport|تقريرمعدل|تقريرمصحح/i.test(compact(allText)),
+    patient: { name: meta.patientName, dateOfBirth: meta.dob, sex: meta.sex },
+    collected: meta.collected,
+    reported: meta.reported,
+    fasting: null,
+    decimalComma: null,
+    comments: [],
+    rows: []
+  }
+}
+
+/**
+ * Fill in columns whose header word OCR missed: cluster the text printed under the header into columns by
+ * position, and name a cluster that no header word covers from what it holds (ranges, numbers, units, flags).
+ * Only kinds the header lacks are added; the label column stays implied. A second column of numbers beside
+ * the result column, with a date printed over it in the header, is a Previous column.
+ */
+function completeHeader(header: TableHeader, allLines: Line[]): void {
+  const missing = (['result', 'reference', 'unit', 'flag', 'previous'] as ColumnKind[]).filter((k) => !header.columns.some((c) => c.kind === k && !c.implicit))
+  if (!missing.length) return
+  // Side-by-side tables: only this table's part of each line.
+  const lines = allLines.map((l) => (header.xMin === undefined ? l : { ...l, items: l.items.filter((it) => inPanel(header, it)) }))
+  const headLine = lines[header.lineIndex]
+  if (!headLine.items.length) return
+  const span = Math.max(...headLine.items.map((i) => i.x1)) - Math.min(...headLine.items.map((i) => i.x0))
+  const body: Line[] = []
+  for (let i = header.lineIndex + 1; i < lines.length && body.length < 40; i++) {
+    const l = lines[i]
+    if (!l.items.length) continue
+    if (l.top < header.bottom) continue
+    if (detectHeader(allLines, i, header.rtl)) break
+    // Header band: a line just under the column names with no label and nothing under a named value column
+    // (a Previous column's date) belongs to the header, not the table.
+    const named = header.columns.filter((c) => !c.implicit && c.kind !== 'test')
+    if (
+      !body.length &&
+      l.yc - headLine.yc < 2.5 * headLine.h &&
+      !l.items.some((it) => columnOf(header, it) === 'test' || named.some((c) => it.x0 < c.x1 && it.x1 > c.x0))
+    ) {
+      header.bottom = Math.max(header.bottom, l.bottom)
+      continue
+    }
+    const prev = body[body.length - 1]
+    if (prev && l.yc - prev.yc > 3.5 * Math.max(prev.h, l.h)) break // the table has ended
+    body.push(l)
+  }
+  if (body.length < 2) return
+  // Cells only: prose and long headings running across the columns are left out.
+  const items = body.flatMap((l) => toPhrases(l.items).filter((p) => p.x1 - p.x0 < 0.45 * span).flatMap((p) => p.items.map((it) => ({ it, line: l }))))
+  if (!items.length) return
+  const h = [...items.map((x) => x.it.h)].sort((a, b) => a - b)[Math.floor(items.length / 2)] || 10
+  // Clusters of overlapping x-extents (gaps under one character height join).
+  const sorted = [...items].sort((a, b) => a.it.x0 - b.it.x0)
+  const clusters: { x0: number; x1: number; members: typeof items }[] = []
+  for (const x of sorted) {
+    const c = clusters[clusters.length - 1]
+    if (c && x.it.x0 <= c.x1 + h) {
+      c.x1 = Math.max(c.x1, x.it.x1)
+      c.members.push(x)
+    } else clusters.push({ x0: x.it.x0, x1: x.it.x1, members: [x] })
+  }
+  const named = header.columns.filter((c) => !c.implicit)
+  const added: ColumnKind[] = []
+  // Value columns with a date printed over them are Previous columns, whatever their order.
+  if (header.rtl) clusters.reverse() // reading order: the first value column read is the current one
+  const dated = new Set(clusters.filter((c) => dateAbove(header, lines, c)))
+  clusters.sort((a, b) => (dated.has(a) ? 1 : 0) - (dated.has(b) ? 1 : 0))
+  for (const c of clusters) {
+    if (named.some((n) => c.x0 < n.x1 + h && c.x1 > n.x0 - h)) continue
+    const cells = [...new Set(c.members.map((m) => m.line))].map((l) => joinItems(c.members.filter((m) => m.line === l).map((m) => m.it)))
+    if (cells.length < 2) continue
+    const share = (f: (t: string) => boolean) => cells.filter(f).length / cells.length
+    const isRange = (t: string) => /\d/.test(t) && /[-–<>≤≥]/.test(t) && !!parseRange(t)
+    const isNumber = (t: string) => {
+      const sp = splitLeadingNumber(t)
+      return !!sp && (!sp.rest || isFlagText(sp.rest))
+    }
+    let kind: ColumnKind | null = null
+    if (share(isRange) >= 0.6) kind = 'reference'
+    else if (share(isNumber) >= 0.6) kind = 'result'
+    else if (share((t) => isKnownUnit(t)) >= 0.6) kind = 'unit'
+    else if (share(isFlagText) >= 0.6) kind = 'flag'
+    else if (share((t) => isQualitativeWord(t) || isNumber(t)) >= 0.6 && share(isQualitativeWord) > 0) kind = 'result'
+    // A second value column: a Previous column when a date is printed over it in the header band.
+    if (kind === 'result' && (added.includes('result') || !missing.includes('result')) && dated.has(c)) kind = 'previous'
+    if (!kind || !missing.includes(kind) || added.includes(kind)) continue
+    added.push(kind)
+    header.columns.push({ kind, x0: c.x0, x1: c.x1, label: '', implicit: false })
+  }
+  if (!added.length) return
+  // Re-place the implied label column beside the named ones.
+  const test = header.columns.find((c) => c.implicit && c.kind === 'test')
+  const others = header.columns.filter((c) => c !== test)
+  if (test) {
+    if (header.rtl) test.x0 = Math.max(...others.map((c) => c.x1)) + h
+    else test.x1 = Math.min(...others.map((c) => c.x0)) - h
+  }
+  header.columns.sort((a, b) => a.x0 - b.x0)
+}
+
+/**
+ * Is a date printed over a column, in the header band (the header line, the line above it, and lines under it
+ * before the first label)? Previous columns name their date there. A misread date still has its digits.
+ */
+function dateAbove(header: TableHeader, lines: Line[], col: { x0: number; x1: number }): boolean {
+  const head = lines[header.lineIndex]
+  const band: Line[] = []
+  const above = lines[header.lineIndex - 1]
+  if (above && head.yc - above.yc <= 1.6 * head.h) band.push(above)
+  band.push(head)
+  for (let i = header.lineIndex + 1; i < lines.length && i <= header.lineIndex + 2; i++) {
+    const l = lines[i]
+    if (l.yc - head.yc > 2.5 * head.h || l.items.some((it) => columnOf(header, it) === 'test')) break
+    band.push(l)
+  }
+  return band.some((l) => {
+    const over = l.items.filter((it) => it.x0 < col.x1 && it.x1 > col.x0)
+    const text = over.map((it) => it.str).join(' ')
+    return DATE_PATTERN.test(text) || (text.match(/\d/g) ?? []).length >= 4
+  })
+}
+
+/** Below this OCR confidence a field is sent to review ("check"). */
+export const LOW_CONFIDENCE = 0.6
+
+/** readReport's message when no page has a results table (the import words it for photos and scans itself). */
+export const NO_TABLE = 'No results table was found in this file.'
+
+/** Characters a number cell can hold (paddle.ts NUMBER_CHARS): what a value's two readings are compared on. */
+const NUMBER_TEXT = /[^0-9,.<>≤≥-]/g
+
+/**
+ * A cell read a second time on its own (PageReading.rereads) that differs from the first reading: a check on
+ * that field, naming the second reading. Value cells are compared on their digits and number signs only
+ * (the second reading has nothing else), units on their whole text. Nothing is replaced.
+ */
+function rereadChecks(page: PdfPage, cells: ['value' | 'unit', TextItem[]][]): ReviewIssue[] {
+  const out: ReviewIssue[] = []
+  if (!page.rereads?.length) return out
+  for (const [field, items] of cells) {
+    if (!items.length) continue
+    const x0 = Math.min(...items.map((i) => i.x0))
+    const x1 = Math.max(...items.map((i) => i.x1))
+    const top = Math.min(...items.map((i) => i.top))
+    const bottom = Math.max(...items.map((i) => i.bottom))
+    const hit = page.rereads.find((r) => {
+      if (r.field !== field) return false
+      const iw = Math.min(x1, r.x1) - Math.max(x0, r.x0)
+      const ih = Math.min(bottom, r.bottom) - Math.max(top, r.top)
+      if (iw <= 0 || ih <= 0) return false
+      const inter = iw * ih
+      return inter / ((x1 - x0) * (bottom - top) + (r.x1 - r.x0) * (r.bottom - r.top) - inter) >= 0.5
+    })
+    if (!hit) continue
+    const first = joinItems(items).normalize('NFKC')
+    // Units: spacing and a closing point aside (the recogniser sometimes adds one after the last letter).
+    const unitKey = (t: string) => t.normalize('NFKC').replace(/\s+/g, '').replace(/\.$/, '')
+    const a = field === 'value' ? first.replace(NUMBER_TEXT, '') : unitKey(first)
+    const b = field === 'value' ? hit.text.normalize('NFKC').replace(NUMBER_TEXT, '') : unitKey(hit.text)
+    if (a === b) continue
+    out.push(issueFor(field, 'low_confidence', 'check', `A second, closer reading of the ${FIELD_WORDS[field]} gave "${hit.text}"; check it against the page.`))
+  }
+  return out
+}
+
+const FIELD_WORDS: Record<ReviewField, string> = { test: 'name', value: 'value', unit: 'unit', ref: 'range', labFlag: 'flag' } as Record<ReviewField, string>
+
+/** Decimal places of each number printed in a range ("3.9 - 5.6" -> [1, 1]). */
+function rangeDecimals(refText: string, opts: NumberOptions): number[] {
+  const out: number[] = []
+  for (const m of refText.matchAll(/\d[\d.,]*(?:[\s\u00a0\u202f]\d{3}(?!\d))*/g)) {
+    const n = parseNumber(m[0], opts)
+    if (n) out.push(n.decimals)
+  }
+  return out
+}
+
+/**
+ * Checks for rows a reader (OCR, vision) produced, where a confident-looking reading can still be wrong:
+ * low character confidence, a lost decimal point (value and range printed with different decimals, or a value
+ * far outside its own range), a unit this test is never reported in (µmol/L read as pmol/L), an unreadable flag.
+ */
+function readerChecks(r: {
+  fieldItems: [ReviewField, TextItem[]][]
+  v: ValueRead
+  unit: string | null
+  refText: string | null
+  range: { low: number | null; high: number | null } | null
+  labFlag: string | null
+  testId: string | null
+  defaultUnit: string | null
+  numOpts: NumberOptions
+}): ReviewIssue[] {
+  const out: ReviewIssue[] = []
+  for (const [field, items] of r.fieldItems) {
+    const confs = items.map((i) => i.conf).filter((c): c is number => c !== undefined)
+    if (!confs.length) continue
+    const low = Math.min(...confs)
+    if (low < (field === 'test' ? 0.5 : LOW_CONFIDENCE)) {
+      out.push(issueFor(field, 'low_confidence', 'check', `The ${FIELD_WORDS[field]} is hard to read on this scan; check it against the page.`))
+    }
+  }
+  const { v } = r
+  if (v.value !== null && r.refText) {
+    const decs = rangeDecimals(r.refText, r.numOpts)
+    const rangeDec = decs.length ? Math.max(...decs) : null
+    const valueDec = v.decimals ?? 0
+    if (rangeDec !== null && rangeDec > 0 && valueDec === 0 && !v.comparator) {
+      out.push(issueFor('value', 'low_confidence', 'check', 'The range is printed with decimals but this value has none; check the decimal point.'))
+    } else if (rangeDec === 0 && valueDec > 0 && decs.length) {
+      out.push(issueFor('ref', 'low_confidence', 'check', 'The value has decimals but the range has none; check the decimal points in the range.'))
+    }
+    const lo = r.range?.low ?? null
+    const hi = r.range?.high ?? null
+    if ((hi !== null && hi > 0 && v.value > 8 * hi) || (lo !== null && lo > 0 && v.value < lo / 8 && !v.comparator)) {
+      out.push(issueFor('value', 'low_confidence', 'check', 'The value is far outside the lab\'s own range; check the number and its decimal point.'))
+    }
+  }
+  if (r.unit && r.testId && isKnownUnit(r.unit) && r.defaultUnit && plausibleBounds(r.testId, r.defaultUnit) && !plausibleBounds(r.testId, r.unit)) {
+    out.push(issueFor('unit', 'unknown_unit', 'check', `The unit "${r.unit}" is not one this test is reported in; check it against the page.`))
+  }
+  // Flags are often printed in colour, which OCR can miss: a value outside its range with no flag read is checked.
+  if (v.value !== null && !r.labFlag && !v.comparator && r.range && outsideRange(v.value, r.range.low, r.range.high)) {
+    out.push(issueFor('labFlag', 'low_confidence', 'check', 'The value is outside the range but no flag was read; check the flag on the page.'))
+  }
+  if (r.labFlag && !isFlagText(r.labFlag) && !DETECTION_FLAGS.test(r.labFlag)) {
+    out.push(issueFor('labFlag', 'low_confidence', 'check', `The flag "${r.labFlag}" could not be read clearly; check it against the page.`))
+  }
+  return out
+}
+
+/**
+ * Checks for a Previous-column value read by OCR or the vision model. It shares its row's name and unit, so
+ * their issues apply to it too; its own value is checked against the current value (same test, same lab:
+ * the same decimals and a similar size) and its flag against the row's range.
+ */
+function previousChecks(prev: ValueRead, items: TextItem[], row: ExtractedRow): ReviewIssue[] {
+  const out = row.issues.filter((i) => i.field === 'unit' || i.field === 'test')
+  const confs = items.map((i) => i.conf).filter((c): c is number => c !== undefined)
+  if (confs.length && Math.min(...confs) < LOW_CONFIDENCE) {
+    out.push(issueFor('value', 'low_confidence', 'check', 'The previous value is hard to read on this scan; check it against the page.'))
+  }
+  if (prev.value !== null && row.value !== null && !prev.comparator && !row.comparator) {
+    const ratio = row.value === 0 || prev.value === 0 ? (row.value === prev.value ? 1 : Infinity) : Math.max(prev.value / row.value, row.value / prev.value)
+    if ((prev.decimals ?? 0) !== (row.decimals ?? 0) || ratio > 5) {
+      out.push(issueFor('value', 'low_confidence', 'check', 'The previous value does not look like the current one (size or decimals); check its decimal point.'))
+    }
+  }
+  if (prev.value !== null && !prev.flag && !prev.comparator && outsideRange(prev.value, row.refLow, row.refHigh)) {
+    out.push(issueFor('labFlag', 'low_confidence', 'check', 'The previous value is outside the range but no flag was read; check the flag on the page.'))
+  }
+  return dedupeIssues(out)
+}
+
+/** Strictly outside the printed range (a value on a bound counts as inside). */
+function outsideRange(value: number, low: number | null, high: number | null): boolean {
+  return (low !== null && value < low) || (high !== null && value > high)
+}
+
 function headersHaveLine(hs: TableHeader[], li: number): boolean {
   return hs.some((h) => h.lineIndex === li)
 }
@@ -712,7 +1275,7 @@ const FOOTERISH = /synthetic|synthétique|page\s*\d|feuillet|validated by|valid�
 function readComments(pageLines: Line[][], tableLines: TableLine[][]): string[] {
   const out: string[] = []
   pageLines.forEach((lines, pi) => {
-    const anchors = new Set(tableLines[pi].filter((t) => t.anchor).map((t) => t.line))
+    const anchors = new Set(tableLines[pi].filter((t) => t.anchor).map((t) => t.src))
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i]
       if (anchors.has(l)) continue

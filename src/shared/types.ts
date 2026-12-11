@@ -124,6 +124,7 @@ export interface RetestDue {
 
 export interface LatestView {
   profile: Profile
+  /** The newest confirmed lab report; a hand-entered report only when no lab report exists. */
   report: ReportSummary
   previousReport: ReportSummary | null
   counts: { labResults: number; calculated: number; outsideRange: number }
@@ -131,6 +132,8 @@ export interface LatestView {
   pending: ReportSummary[]
   aiSummary: AiSummary | null
   nextRetest: RetestDue | null
+  /** Hand-entered results collected on or after the shown report's day (Stage 2), newest first. */
+  addedByHand: HandResult[]
 }
 
 /** 'empty' = no confirmed report yet; `pending` still lists imports waiting for review so they stay reachable. */
@@ -162,8 +165,10 @@ export interface ImportFile {
 }
 
 export type ImportOutcome =
-  | { kind: 'imported'; fileName: string; reportId: string; rows: number; needsReview: number }
-  | { kind: 'duplicate_file'; fileName: string; existingReportId: string | null } // identical file already in this profile
+  | { kind: 'imported'; fileName: string; reportId: string; rows: number; needsReview: number; failedPages?: number[] }
+  /** Identical file, or the same report again (same accession, date and rows), already in this profile.
+   *  message (Stage 2): plain sentence naming the existing report. */
+  | { kind: 'duplicate_file'; fileName: string; existingReportId: string | null; message?: string }
   | { kind: 'unsupported'; fileName: string; message: string } // e.g. scans and photos before Stage 2
   | { kind: 'failed'; fileName: string; message: string; retryable: boolean }
 
@@ -178,6 +183,10 @@ export type IssueKind =
   | 'unknown_unit' // unit spelling not recognised
   | 'unparsed' // value text could not be read as a number or a known qualitative word
   | 'previous_column' // value printed in a Previous column; never imported as a current result
+  // Stage 2
+  | 'readers_disagree' // OCR and the AI vision reading give different text for this field (meaning)
+  | 'read_by_one' // only one of OCR / AI vision found this row (meaning)
+  | 'low_confidence' // OCR is unsure of these characters (check)
 
 export interface ReviewIssue {
   field: ReviewField
@@ -214,6 +223,53 @@ export interface ReviewRow {
   issues: ReviewIssue[] // empty = clear row
   corrected: ReviewField[] // fields changed by a correction
   accepted: boolean
+  // Stage 2
+  /** Which readers found this row: ['text'] for text PDFs; ['ocr'], ['vision'] or ['ocr','vision'] for scans and photos. */
+  readBy: ReaderName[]
+  /** Scanned row read by OCR alone because the AI check did not run. Clear "read once" rows may still be accepted in bulk. */
+  readOnce: boolean
+  /** The other reader's text for each field where the two readings differ; null when they agree or only one reader ran. */
+  otherReading: OtherReading | null
+  /** Lowest OCR confidence over the row's value, unit and range (0-1); null for printed PDF text. */
+  confidence: number | null
+}
+
+/** 'ocr2': the second local OCR engine of a dual reading (HEALTHLINE_OCR_DUAL=1). */
+export type ReaderName = 'text' | 'ocr' | 'ocr2' | 'vision'
+
+/** What the second reader saw, field by field, where it differs from the shown reading. */
+export interface OtherReading {
+  reader: 'ocr' | 'ocr2' | 'vision'
+  fields: Partial<Record<ReviewField, string | null>>
+}
+
+/** How Review shows one page of the source: the PDF page itself, or the straightened page image the readers used. */
+export interface ReviewPage {
+  page: number // from 1
+  view: 'pdf' | 'image'
+  imageId: string | null // for view 'image': files.pageImage(imageId)
+  reader: 'text' | 'ocr'
+  /** Plain sentence when this page could not be read (the rest of the report is kept); Retry reads only failed pages. */
+  failed: string | null
+}
+
+export type AiCheckState = 'not_needed' | 'done' | 'not_run' | 'failed' | 'running'
+
+/** A new row that may repeat a confirmed result: profile, test, date and value match. Never merged automatically. */
+export interface DuplicateQuestion {
+  resultId: string // the new row
+  existing: { resultId: string; reportId: string; labName: string; collectedAt: string; text: string; unit: string | null }
+  /** Plain sentence with what matched and what differs (collection time, specimen, accession). */
+  reason: string
+  answer: 'keep_both' | 'skip_new' | null
+}
+
+/** One line of an amended report's "what changed" against the report it replaces. */
+export interface AmendChange {
+  testName: string
+  kind: 'changed' | 'added' | 'removed'
+  before: string | null // value and unit as printed in the earlier report
+  after: string | null // as printed in the amended report
 }
 
 export interface DateQuestion {
@@ -234,6 +290,126 @@ export interface ReviewView {
   rows: ReviewRow[] // meaning issues first, then check issues, then clear rows in printed order
   /** Plain sentences for whatever still blocks confirming (unanswered dates, unaccepted rows). Empty = can confirm. */
   blockers: string[]
+  // Stage 2
+  pages: ReviewPage[]
+  /** The AI vision cross-check of scanned pages: not_needed for text PDFs; not_run/failed offer "Check with AI". */
+  aiCheck: { state: AiCheckState; message: string | null }
+  duplicates: DuplicateQuestion[]
+  /** Set when this report is an amendment of an earlier one; confirming it supersedes that report. */
+  supersedes: { reportId: string; labName: string; collectedAt: string; changes: AmendChange[] } | null
+  /** Printed lines holding a number that HealthLine did not read into a row (N-014). Unanswered ones block confirming. */
+  unreadLines: UnreadLine[]
+}
+
+/** A printed line holding a number that no row covers: Ali adds it as a result or says it is not one. */
+export interface UnreadLine {
+  id: string
+  page: number
+  box: SourceBox
+  /** The line's text exactly as read. */
+  text: string
+  answer: null | 'dismissed' | 'added'
+  /** The pending row made from this line when it was added. */
+  resultId: string | null
+}
+
+// ---------------------------------------------------------------------------
+// Stage 2: batches and manual entry
+// ---------------------------------------------------------------------------
+
+export type FileState = 'waiting' | 'reading' | 'checking' | 'done' | 'failed' | 'duplicate' | 'unsupported' | 'interrupted'
+
+export interface FileProgress {
+  index: number
+  fileName: string
+  state: FileState
+  pagesDone: number
+  pageCount: number | null
+  failedPages: number[]
+  reportId: string | null
+  /** Plain sentence for failed, duplicate, unsupported and interrupted files. */
+  message: string | null
+  /** Retry would redo this file (decided by the main process: failed and retryable, interrupted, or pages to re-read). */
+  canRetry?: boolean
+}
+
+/** A batch of files imported together. Finished work is kept whatever happens to the rest; Retry redoes only failed items. */
+export interface BatchProgress {
+  batchId: string
+  profileId: string
+  startedAt: string
+  files: FileProgress[]
+  done: boolean
+}
+
+/** A result typed in by hand, with no document. valueText as typed ("5.6", "<0.01", "Negative"). */
+export interface ManualResultInput {
+  profileId: string
+  testId: string
+  collectedAt: string // yyyy-mm-dd or yyyy-mm-ddThh:mm
+  valueText: string
+  unit: string | null
+  refText: string | null
+  labName: string | null
+  note: string | null
+}
+
+export type ManualResultOutcome =
+  | { kind: 'saved'; reportId: string; resultId: string }
+  /** Plausibility or duplicate concerns: nothing saved; saving again with confirmed=true stores it. */
+  | { kind: 'check'; messages: string[]; duplicate: DuplicateQuestion['existing'] | null }
+  | { kind: 'invalid'; message: string }
+
+/** One line of a paper report copied by hand. An empty valueText means the line is left out. */
+export interface ManualReportLine {
+  testId: string
+  valueText: string // exactly as typed
+  unit: string | null
+  refText: string | null
+  /** The user said this value is right despite the check ("It's right"). */
+  markedRight: boolean
+  /**
+   * The exact concerns shown when the user said "It's right". A line is let through only when every concern found
+   * now is among them: a changed unit, range or date that raises a new concern asks again.
+   */
+  approvedMessages?: string[] | null
+}
+
+/** A paper report copied by hand: date, lab and fasting once, then one line per test. */
+export interface ManualReportInput {
+  profileId: string
+  collectedAt: string // yyyy-mm-dd or yyyy-mm-ddThh:mm
+  labName: string | null
+  fasting: boolean | null // null = not printed
+  lines: ManualReportLine[]
+}
+
+/** The check of one line, in the order sent. 'check' = plausibility, unit or duplicate concern (needs markedRight). */
+export interface ManualLineCheck {
+  index: number
+  state: 'empty' | 'ok' | 'check' | 'invalid'
+  messages: string[] // plain sentences; for 'invalid' the one problem
+  duplicate: DuplicateQuestion['existing'] | null
+}
+
+export type ManualReportOutcome =
+  | { kind: 'saved'; reportId: string; resultIds: string[] }
+  /** Nothing saved. ready = every typed line is clear or marked right, and at least one line is typed. */
+  | { kind: 'checked'; lines: ManualLineCheck[]; ready: boolean }
+  /** A problem with the whole report (profile, date, lab, too many lines). Nothing saved. */
+  | { kind: 'invalid'; message: string }
+
+/** A hand-entered result newer than the report shown on Latest. Shown in its own small list, never as the latest report. */
+export interface HandResult {
+  resultId: string
+  reportId: string
+  testId: string | null
+  testName: string
+  icon: string
+  collectedAt: string
+  text: string // exactly as typed
+  unit: string | null
+  status: RangeStatus
 }
 
 export interface CorrectionInput {

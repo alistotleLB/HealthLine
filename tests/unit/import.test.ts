@@ -8,7 +8,7 @@ import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store } from '../../src/main/db/store'
 import { ExtractError, type ExtractedReport, type ExtractedRow } from '../../src/main/extract/types'
 import { buildTestHistory } from '../../src/main/services/history'
-import { importFiles, resolveDate, STAGE2_MESSAGE } from '../../src/main/services/import'
+import { importFiles, resolveDate } from '../../src/main/services/import'
 import { acceptRows, answerDate, confirmReport, correctRow, getReview } from '../../src/main/services/review'
 import type { ImportFile, Profile } from '../../src/shared/types'
 
@@ -188,7 +188,8 @@ describe('import', () => {
     const extract = readerFor({ 't01-qadisha-en-text.pdf': reading('t01-qadisha-en-text') })
     const reportId = await importConfirmed(pdf('t01-qadisha-en-text.pdf'), extract)
     const [again] = await importFiles(store, rami.id, [pdf('t01-qadisha-en-text.pdf')], { extract })
-    expect(again).toEqual({ kind: 'duplicate_file', fileName: 't01-qadisha-en-text.pdf', existingReportId: reportId })
+    expect(again).toMatchObject({ kind: 'duplicate_file', fileName: 't01-qadisha-en-text.pdf', existingReportId: reportId })
+    expect('message' in again && again.message).toMatch(/already in HealthLine: Qadisha Ridge Laboratories/)
     expect(store.listReports(rami.id)).toHaveLength(1)
     expect(store.confirmedResults(rami.id)).toHaveLength(13)
 
@@ -197,7 +198,7 @@ describe('import', () => {
     expect(other.kind).toBe('imported')
   })
 
-  it('images are unsupported until Stage 2, other files are not reports, and one failure never undoes the others', async () => {
+  it('images go to the page reader, other files are not reports, and one failure never undoes the others', async () => {
     const png = { name: 'photo.png', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).buffer as ArrayBuffer }
     const txt = { name: 'notes.txt', bytes: new TextEncoder().encode('hello').buffer as ArrayBuffer }
     const extract = readerFor({
@@ -205,13 +206,18 @@ describe('import', () => {
       'scan.pdf': new ExtractError('This PDF has only images of pages.', 'unsupported'),
       'broken.pdf': new Error('boom')
     })
-    const out = await importFiles(store, rami.id, [png, fakePdf('scan.pdf'), txt, pdf('t01-qadisha-en-text.pdf'), fakePdf('broken.pdf'), { name: 'x', bytes: 5 as unknown as ArrayBuffer }], { extract })
-    expect(out.map((o) => o.kind)).toEqual(['unsupported', 'unsupported', 'unsupported', 'imported', 'failed', 'failed'])
-    expect(out[0]).toMatchObject({ message: STAGE2_MESSAGE })
-    expect((out[1] as { message: string }).message).toContain('Stage 2')
+    const readDocument = vi.fn(async () => {
+      throw new ExtractError('This image could not be opened.', 'failed')
+    })
+    const out = await importFiles(store, rami.id, [png, fakePdf('scan.pdf'), txt, pdf('t01-qadisha-en-text.pdf'), fakePdf('broken.pdf'), { name: 'x', bytes: 5 as unknown as ArrayBuffer }], { extract, readDocument })
+    expect(out.map((o) => o.kind)).toEqual(['failed', 'unsupported', 'unsupported', 'imported', 'failed', 'failed'])
+    expect(readDocument).toHaveBeenCalledTimes(1)
+    expect(out[0]).toMatchObject({ message: 'This image could not be opened.', retryable: false })
+    expect(out[2]).toMatchObject({ message: expect.stringContaining('PDF, JPG, PNG or HEIC') })
     expect(out[4]).toMatchObject({ retryable: true })
     expect(store.listReports(rami.id)).toHaveLength(1)
-    expect(readdirSync(join(dir, 'files'))).toHaveLength(1) // only the imported report's original
+    // The imported report's original, and broken.pdf's kept copy for Retry.
+    expect(readdirSync(join(dir, 'files'))).toHaveLength(2)
   })
 
   it('a Previous column value is context only, never a second result (t10)', async () => {
@@ -310,7 +316,7 @@ describe('import', () => {
 
 describe('dates', () => {
   it('an ambiguous date becomes a question, and the answer is remembered for that layout', async () => {
-    const extract = readerFor({ 't04-zeitoun-fr-text-si.pdf': reading('t04-zeitoun-fr-text-si'), 'z2.pdf': reading('t04-zeitoun-fr-text-si') })
+    const extract = readerFor({ 't04-zeitoun-fr-text-si.pdf': reading('t04-zeitoun-fr-text-si'), 'z2.pdf': { ...reading('t04-zeitoun-fr-text-si'), accession: 'Z2-OTHER' } })
     const [o] = await importFiles(store, rami.id, [pdf('t04-zeitoun-fr-text-si.pdf')], { extract })
     if (o.kind !== 'imported') throw new Error('expected imported')
     const v = getReview(store, o.reportId)

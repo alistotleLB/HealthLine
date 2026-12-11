@@ -1,0 +1,231 @@
+{
+  "id": "t15-qadisha-en-photo-amended",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T1",
+  "language": "en",
+  "kind": "photo-jpg",
+  "units": "conventional",
+  "files": [
+    "tune/t15-qadisha-en-photo-amended.jpg"
+  ],
+  "lab": {
+    "name": "Qadisha Ridge Laboratories",
+    "address": "12 Example Street, Jounieh (invented address)",
+    "phone": "+961 9 000 001"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "QR-25-00731",
+  "collection": {
+    "date": "2025-02-14",
+    "time": "08:10",
+    "printed": "14/02/2025 08:10"
+  },
+  "report": {
+    "date": "2025-02-17",
+    "time": "10:20",
+    "printed": "17/02/2025 10:20"
+  },
+  "previousResultsDate": null,
+  "amended": {
+    "supersedes": "t01-qadisha-en-text",
+    "note": "AMENDED REPORT. This report supersedes the report issued 14/02/2025 13:40 for the same accession. Triglycerides corrected after instrument recalibration."
+  },
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Phone photo of an amended report superseding t01 (same lab and accession QR-25-00731, \"AMENDED\")",
+    "Exactly one value changed: Triglycerides 135 -> 162 (now flagged H)"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Glucose (fasting)",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "98",
+      "comparator": null,
+      "number": 98,
+      "unit": "mg/dL",
+      "reference": "70 - 100",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Urea",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "31",
+      "comparator": null,
+      "number": 31,
+      "unit": "mg/dL",
+      "reference": "15 - 45",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Creatinine",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "1.02",
+      "comparator": null,
+      "number": 1.02,
+      "unit": "mg/dL",
+      "reference": "0.70 - 1.30",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Sodium",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "140",
+      "comparator": null,
+      "number": 140,
+      "unit": "mmol/L",
+      "reference": "135 - 145",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Potassium",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "4.3",
+      "comparator": null,
+      "number": 4.3,
+      "unit": "mmol/L",
+      "reference": "3.5 - 5.0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Chloride",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "102",
+      "comparator": null,
+      "number": 102,
+      "unit": "mmol/L",
+      "reference": "98 - 107",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "Total cholesterol",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "212",
+      "comparator": null,
+      "number": 212,
+      "unit": "mg/dL",
+      "reference": "< 200",
+      "flag": "H",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "HDL cholesterol",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "44",
+      "comparator": null,
+      "number": 44,
+      "unit": "mg/dL",
+      "reference": "> 40",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "LDL cholesterol",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "141",
+      "comparator": null,
+      "number": 141,
+      "unit": "mg/dL",
+      "reference": "< 130",
+      "flag": "H",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Lipid profile",
+      "label": "Triglycerides",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "162",
+      "comparator": null,
+      "number": 162,
+      "unit": "mg/dL",
+      "reference": "< 150",
+      "flag": "H",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Endocrinology",
+      "label": "TSH",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "2.14",
+      "comparator": null,
+      "number": 2.14,
+      "unit": "µIU/mL",
+      "reference": "0.27 - 4.20",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Endocrinology",
+      "label": "Hemoglobin A1c",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "5.6",
+      "comparator": null,
+      "number": 5.6,
+      "unit": "%",
+      "reference": "4.0 - 5.6",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Endocrinology",
+      "label": "Ferritin",
+      "current": true,
+      "date": "2025-02-14",
+      "value": "42",
+      "comparator": null,
+      "number": 42,
+      "unit": "ng/mL",
+      "reference": "30 - 400",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

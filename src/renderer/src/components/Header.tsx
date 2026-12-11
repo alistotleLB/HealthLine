@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, Folder, LayoutList, MessageSquareText, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
+import { Check, ChevronDown, Folder, LayoutList, MessageSquareText, PenLine, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
 import type { Profile } from '../../../shared/types'
 import { getApi } from '../api'
 
@@ -161,6 +161,7 @@ export function Header({
   current,
   profile,
   onImport,
+  onAddByHand,
   onSwitchProfile,
   onOpenDemo,
   onOpenSettings
@@ -168,6 +169,7 @@ export function Header({
   current: NavKey | null
   profile: Profile | null
   onImport: () => void
+  onAddByHand: () => void
   onSwitchProfile: (id: string) => void
   onOpenDemo: () => void
   onOpenSettings: () => void
@@ -193,6 +195,10 @@ export function Header({
       </nav>
       <div className="header-actions">
         <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onOpenDemo={onOpenDemo} onOpenSettings={onOpenSettings} />
+        <button type="button" className="btn btn-outline-light" onClick={onAddByHand}>
+          <PenLine aria-hidden="true" size={18} />
+          Add by hand
+        </button>
         <button type="button" className="btn btn-primary" onClick={onImport}>
           <Upload aria-hidden="true" size={18} />
           Import reports

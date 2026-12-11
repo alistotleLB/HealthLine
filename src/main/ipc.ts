@@ -11,8 +11,14 @@ import { ensureDemoProfile } from './db/demo'
 import { Store } from './db/store'
 import { readOriginal } from './files'
 import { buildTestHistory, setDisplayUnit } from './services/history'
-import { importFiles } from './services/import'
+import { answerDuplicate } from './services/duplicates'
+import { answerUnread } from './services/unread'
+import { dismissBatch, recoverBatches, unfinishedBatches } from './services/batch'
+import { recoverAiChecks } from './services/aicheck'
+import { importFiles, retryBatch, type ImportDeps } from './services/import'
 import { buildLatest } from './services/latest'
+import { readPageImage } from './services/pages'
+import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview } from './services/review'
 
 let store: Store | null = null
@@ -87,14 +93,49 @@ export function registerIpc(): void {
 
   // Import and review
   ipcMain.handle(IPC.importPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender)))
-  ipcMain.handle(IPC.importFiles, (_e, profileId: unknown, files: unknown) => importFiles(s, text(profileId, 'Profile id'), importFileList(files)))
+  // Batches left unfinished by a previous run (closed or crashed mid-import) show their files as interrupted.
+  recoverBatches(s)
+  // An AI check left 'running' by that run can never finish: it becomes 'failed', so Review offers it again.
+  recoverAiChecks(s)
+  const importDeps = (sender: Electron.WebContents): ImportDeps => ({
+    emit: (batch) => {
+      if (!sender.isDestroyed()) sender.send(IPC.importProgress, batch)
+    },
+    aiCheck: async (st, reportId) => (await import('./services/aicheck')).runAiCheck(st, ai, reportId)
+  })
+  ipcMain.handle(IPC.importFiles, (e, profileId: unknown, files: unknown) =>
+    importFiles(s, text(profileId, 'Profile id'), importFileList(files), importDeps(e.sender))
+  )
+  ipcMain.handle(IPC.importUnfinished, (_e, profileId: unknown) => unfinishedBatches(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.importRetry, (e, batchId: unknown) => retryBatch(s, text(batchId, 'Import id'), importDeps(e.sender)))
+  ipcMain.handle(IPC.importDismiss, (_e, batchId: unknown) => dismissBatch(s, text(batchId, 'Import id')))
+  ipcMain.handle(IPC.manualAdd, (_e, input: unknown, confirmed: unknown) => addManual(s, input, confirmed === true))
+  // Shape checks (profile, date, lab, line list and each field's type and length) are done by addManualReport.
+  ipcMain.handle(IPC.manualAddReport, (_e, input: unknown, confirmed: unknown) => {
+    if (typeof confirmed !== 'boolean') throw new Error('Confirmed must be true or false.')
+    if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('A hand-entered report needs a date and its lines.')
+    return addManualReport(s, input, confirmed)
+  })
   ipcMain.handle(IPC.reviewGet, (_e, reportId: unknown) => getReview(s, text(reportId, 'Report id')))
   ipcMain.handle(IPC.reviewAccept, (_e, reportId: unknown, resultIds: unknown) => acceptRows(s, text(reportId, 'Report id'), resultIds))
   ipcMain.handle(IPC.reviewCorrect, (_e, input: unknown) => correctRow(s, input))
   ipcMain.handle(IPC.reviewAnswerDate, (_e, reportId: unknown, field: unknown, iso: unknown) => answerDate(s, text(reportId, 'Report id'), field, iso))
   ipcMain.handle(IPC.reviewConfirm, (_e, reportId: unknown, opts: unknown) => confirmReport(s, text(reportId, 'Report id'), opts))
+  ipcMain.handle(IPC.reviewAnswerDuplicate, (_e, reportId: unknown, resultId: unknown, answer: unknown) =>
+    answerDuplicate(s, text(reportId, 'Report id'), text(resultId, 'Row id'), answer)
+  )
+  ipcMain.handle(IPC.reviewAnswerUnread, (_e, reportId: unknown, id: unknown, answer: unknown) => {
+    if (answer !== 'dismissed' && answer !== 'add') throw new Error('The answer must be dismissed or add.')
+    return answerUnread(s, text(reportId, 'Report id'), text(id, 'Line id'), answer)
+  })
+  ipcMain.handle(IPC.reviewCheckWithAi, async (_e, reportId: unknown) => {
+    const id = text(reportId, 'Report id')
+    await (await import('./services/aicheck')).runAiCheck(s, ai, id)
+    return getReview(s, id)
+  })
   ipcMain.handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, text(reportId, 'Report id')))
   ipcMain.handle(IPC.filesOriginal, (_e, sourceFileId: unknown) => readOriginal(s, text(sourceFileId, 'File id')))
+  ipcMain.handle(IPC.filesPageImage, (_e, imageId: unknown) => readPageImage(s, text(imageId, 'Image id')))
 
   // History and units
   ipcMain.handle(IPC.historyTest, (_e, profileId: unknown, testId: unknown) =>

@@ -1,10 +1,13 @@
 // Review: the original page on the left, the extracted rows on the right in the results-table language.
-// Selecting a row or field outlines where it came from. Uncertain fields carry a word and an alarm-red underline
-// (never a fill); the field in focus takes the yellow selection. Keyboard: up/down rows, Tab through uncertain
-// fields, Enter edits, A accepts the row. Confirming is the one main (yellow) action.
+// Selecting a row or field outlines where it came from (jumping to its page; scans show the straightened image).
+// Uncertain fields carry a word and an alarm-red underline (never a fill); the field in focus takes the yellow
+// selection. Where OCR and the AI read a field differently both readings sit side by side with a one-key choice.
+// Keyboard: up/down rows, left/right fields, Tab through uncertain fields, Enter edits, A accepts the row,
+// 1 / 2 keep one reading. Confirming is the one main (yellow) action. Printed lines HealthLine did not read
+// (N-014) are outlined on the page with a number and listed under the rows, each to add or dismiss.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowLeft, CalendarDays, Check, CircleAlert, RefreshCw, Trash2, UserRound } from 'lucide-react'
-import type { Profile, ReviewField, ReviewRow, ReviewView, SourceBox } from '../../../shared/types'
+import { ArrowLeft, CalendarDays, Check, CircleAlert, Copy, FileWarning, History, Loader2, Plus, RefreshCw, ScanEye, Trash2, UserRound, X } from 'lucide-react'
+import type { Profile, ReviewField, ReviewRow, ReviewView, SourceBox, UnreadLine } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
 import { SourcePage } from '../components/SourcePage'
@@ -12,7 +15,25 @@ import { StatusPill } from '../components/StatusPill'
 import { errorText } from '../lib/errors'
 import { fmtDate, fmtValue, isoParts, plural, rangeText, unitLabel } from '../lib/format'
 import { forgetSourcePdf } from '../lib/pdf'
-import { FIELD_LABEL, ISSUE_WORD, clearRowIds, fieldIssue, printedText, reviewCountLine, stepIndex, uncertainFields } from '../lib/review'
+import {
+  FIELD_LABEL,
+  ISSUE_WORD,
+  READER_NAME,
+  READ_ONCE_HELP,
+  aiCheckSentence,
+  clearRowIds,
+  fieldIssue,
+  isUncertain,
+  pageOfRow,
+  printedText,
+  readingChoiceOpen,
+  readingLine,
+  readingsOf,
+  reviewCountLine,
+  stepIndex,
+  uncertainFields
+} from '../lib/review'
+import '../styles/review-stage2.css'
 
 type Editing = { resultId: string; field: ReviewField; draft: string; error: string | null; busy: boolean }
 type Modal = 'date' | 'patient' | 'discard' | null
@@ -68,6 +89,10 @@ export function ReviewScreen({
   const [modal, setModal] = useState<Modal>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [aiBusy, setAiBusy] = useState(false)
+  /** The "Not read" line in focus: its box takes the page outline instead of the selected row's. */
+  const [selectedUnread, setSelectedUnread] = useState<string | null>(null)
+  const unreadRefs = useRef(new Map<string, HTMLButtonElement>())
   const heading = useRef<HTMLHeadingElement>(null)
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
   const focusAfter = useRef<{ resultId: string; field: ReviewField | null } | null>(null)
@@ -104,9 +129,30 @@ export function ReviewScreen({
     el?.scrollIntoView({ block: 'nearest' })
   })
 
+  // While the AI check runs (started at import or here), look again every 2 seconds until it settles.
+  const aiRunning = view?.aiCheck.state === 'running'
+  useEffect(() => {
+    if (!aiRunning) return
+    const t = window.setInterval(() => {
+      void getApi()
+        .then((api) => api.review.get(reportId))
+        .then(setView)
+        .catch(() => undefined)
+    }, 2000)
+    return () => window.clearInterval(t)
+  }, [aiRunning, reportId])
+
   const rows = useMemo(() => view?.rows ?? [], [view])
   const row = rows.find((r) => r.resultId === selectedId) ?? null
-  const highlight: SourceBox | null = row ? ((field && row.fieldBoxes[field]) || row.box) : null
+  const rowPage = row ? pageOfRow(row) : null
+  const unread = useMemo(() => view?.unreadLines ?? [], [view])
+  const unreadLine = unread.find((l) => l.id === selectedUnread) ?? null
+  const highlight: SourceBox | null = unreadLine
+    ? unreadLine.box
+    : row
+      ? (field && row.fieldBoxes[field]) || row.box || (rowPage ? { page: rowPage, x: 0, y: 0, w: 0, h: 0 } : null)
+      : null
+  const marks = useMemo(() => unread.map((l, i) => ({ id: l.id, n: i + 1, box: l.box, answer: l.answer })).filter((m) => m.answer === null), [unread])
   const uncertain = useMemo(() => uncertainFields(rows), [rows])
   const clearIds = useMemo(() => clearRowIds(rows), [rows])
 
@@ -125,6 +171,55 @@ export function ReviewScreen({
     if (!ids.length) return
     const api = await getApi()
     await run(() => api.review.accept(reportId, ids))
+  }
+
+  const checkWithAi = async (): Promise<void> => {
+    setAiBusy(true)
+    const api = await getApi()
+    await run(() => api.review.checkWithAi(reportId))
+    setAiBusy(false)
+  }
+
+  /** Keeps one of the two readings of a field: 'shown' (the reading in the list) or 'other'. */
+  const chooseReading = async (r: ReviewRow, f: ReviewField, which: 'shown' | 'other'): Promise<void> => {
+    const readings = readingsOf(r, f)
+    if (!readings || !readingChoiceOpen(r, f)) return
+    const api = await getApi()
+    focusAfter.current = { resultId: r.resultId, field: f }
+    const kept = readings[which].text
+    const ok = await run(() => api.review.correct({ resultId: r.resultId, field: f, value: kept, reason: `Kept the ${READER_NAME[readings[which].reader]} reading` }))
+    // The row has no corrected-flag field: show the flag just kept, as a typed flag correction does.
+    if (ok && f === 'labFlag') setFlagEcho((m) => ({ ...m, [r.resultId]: kept.trim() }))
+  }
+
+  /** Adds a printed line as a pending row (then selected, its value ready to type) or marks it as not a result. */
+  const answerUnread = async (line: UnreadLine, answer: 'dismissed' | 'add'): Promise<void> => {
+    const api = await getApi()
+    let added: string | null = null
+    const ok = await run(async () => {
+      const v = await api.review.answerUnread(reportId, line.id, answer)
+      added = v.unreadLines.find((l) => l.id === line.id)?.resultId ?? null
+      return v
+    })
+    if (!ok) return
+    if (answer === 'add' && added) {
+      setSelectedUnread(null)
+      setSelectedId(added)
+      setField('value')
+      focusAfter.current = { resultId: added, field: 'value' }
+    } else {
+      // Focus moves on to the next line still to answer, or stays on this one.
+      const at = unread.findIndex((l) => l.id === line.id)
+      const next = [...unread.slice(at + 1), ...unread.slice(0, at)].find((l) => l.answer === null)
+      const target = next ?? line
+      setSelectedUnread(target.id)
+      window.requestAnimationFrame(() => unreadRefs.current.get(target.id)?.focus())
+    }
+  }
+
+  const answerDuplicate = async (resultId: string, answer: 'keep_both' | 'skip_new'): Promise<void> => {
+    const api = await getApi()
+    await run(() => api.review.answerDuplicate(reportId, resultId, answer))
   }
 
   const startEdit = (r: ReviewRow, f: ReviewField): void => {
@@ -178,6 +273,13 @@ export function ReviewScreen({
       const el = rowRefs.current.get(row.resultId)?.querySelector<HTMLElement>(`[data-field="${COLUMNS[next]}"]`)
       el?.focus()
       el?.scrollIntoView({ block: 'nearest' })
+    } else if ((e.key === '1' || e.key === '2') && row && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      // One-key choice between the two readings of the focused field (or the row's first open one).
+      const focused = target.dataset.field as ReviewField | undefined
+      const f = focused && readingChoiceOpen(row, focused) ? focused : COLUMNS.find((c) => readingChoiceOpen(row, c))
+      if (!f) return
+      e.preventDefault()
+      void chooseReading(row, f, e.key === '1' ? 'shown' : 'other')
     } else if (e.key === 'Enter' && row && !target.closest('.btn')) {
       e.preventDefault()
       const f = (target.dataset.field as ReviewField | undefined) ?? uncertain.find((u) => u.resultId === row.resultId)?.field ?? 'value'
@@ -256,6 +358,11 @@ export function ReviewScreen({
     )
 
   const r = view.report
+  const aiSentence = aiCheckSentence(aiBusy ? 'running' : view.aiCheck.state, view.aiCheck.message)
+  const canCheckWithAi = !aiBusy && r.status === 'pending_review' && (view.aiCheck.state === 'not_run' || view.aiCheck.state === 'failed')
+  const failedPages = view.pages.filter((p) => p.failed)
+  const unreadOpen = unread.filter((l) => l.answer === null).length
+  const readOnceCount = rows.filter((x) => x.readOnce).length
   const q = view.dateQuestions.find((d) => !d.answer) ?? view.dateQuestions[0] ?? null
   const qOpen = q && !q.answer
   const canConfirm = view.blockers.length === 0
@@ -284,7 +391,17 @@ export function ReviewScreen({
 
       <div className="review-grid">
         <section className="panel review-source" aria-label="Original page">
-          <SourcePage sourceFileId={view.sourceFileId} highlight={highlight} label={`Original report from ${r.labName}`} />
+          <SourcePage
+            sourceFileId={view.sourceFileId}
+            pages={view.pages}
+            highlight={highlight}
+            label={`Original report from ${r.labName}`}
+            marks={marks}
+            onMark={(id) => {
+              setSelectedUnread(id)
+              unreadRefs.current.get(id)?.focus()
+            }}
+          />
         </section>
 
         <section className="review-work" aria-label="Extracted results">
@@ -316,11 +433,103 @@ export function ReviewScreen({
             </div>
           )}
 
+          {view.supersedes && (
+            <div className="notice notice-ask notice-stack">
+              <History aria-hidden="true" size={20} className="notice-icon" />
+              <div className="stack">
+                <p>
+                  This is an amended report. Confirming it replaces the report from {view.supersedes.labName}, {fmtDate(view.supersedes.collectedAt)}.
+                </p>
+                {view.supersedes.changes.length > 0 ? (
+                  <ul className="amend-changes">
+                    {view.supersedes.changes.map((c, k) => (
+                      <li key={k}>
+                        <strong>{c.testName}</strong>{' '}
+                        {c.kind === 'changed' ? (
+                          <>
+                            changed from {c.before} to {c.after}
+                          </>
+                        ) : c.kind === 'added' ? (
+                          <>added: {c.after}</>
+                        ) : (
+                          <>no longer listed (was {c.before})</>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="caption">No results changed.</p>
+                )}
+              </div>
+            </div>
+          )}
+          {view.duplicates.map((d) => {
+            const dupRow = rows.find((x) => x.resultId === d.resultId)
+            return (
+              <div key={d.resultId} className={d.answer ? 'notice' : 'notice notice-ask'}>
+                <Copy aria-hidden="true" size={20} className="notice-icon" />
+                <p>
+                  <strong>{dupRow?.testName ?? dupRow?.reportedName ?? 'A result'}</strong> may already be in your records: {d.existing.text}
+                  {d.existing.unit ? ` ${unitLabel(d.existing.unit)}` : ''} from {d.existing.labName}, {fmtDate(d.existing.collectedAt)}. {d.reason}
+                  {d.answer && <span className="caption"> {d.answer === 'keep_both' ? 'You kept both.' : 'The new one will be left out.'}</span>}
+                </p>
+                <div className="notice-actions">
+                  <button type="button" className="btn btn-secondary btn-small" aria-pressed={d.answer === 'keep_both'} onClick={() => void answerDuplicate(d.resultId, 'keep_both')}>
+                    Keep both
+                  </button>
+                  <button type="button" className="btn btn-secondary btn-small" aria-pressed={d.answer === 'skip_new'} onClick={() => void answerDuplicate(d.resultId, 'skip_new')}>
+                    Leave out the new one
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+          {failedPages.length > 0 && (
+            <div className="notice notice-ask">
+              <FileWarning aria-hidden="true" size={20} className="notice-icon" />
+              <p>
+                {failedPages.length === 1 ? `Page ${failedPages[0].page} couldn't be read` : `Pages ${failedPages.map((p) => p.page).join(', ')} couldn't be read`}, so{' '}
+                {failedPages.length === 1 ? 'its' : 'their'} results are missing below. You can retry from the import list, or add them by hand.
+              </p>
+            </div>
+          )}
+          {aiSentence && (
+            <div className={canCheckWithAi ? 'notice notice-ask' : 'notice'} role={aiBusy || view.aiCheck.state === 'running' ? 'status' : undefined}>
+              <ScanEye aria-hidden="true" size={20} className="notice-icon" />
+              <p>
+                {aiSentence}
+                {readOnceCount > 0 && !aiBusy && view.aiCheck.state !== 'running' && (
+                  <span className="caption"> {plural(readOnceCount, 'row is', 'rows are')} marked “Read once”.</span>
+                )}
+              </p>
+              {(canCheckWithAi || aiBusy || view.aiCheck.state === 'running') && (
+                <button type="button" className="btn btn-ink" onClick={() => void checkWithAi()} disabled={!canCheckWithAi}>
+                  {aiBusy || view.aiCheck.state === 'running' ? (
+                    <>
+                      <Loader2 aria-hidden="true" size={18} className="spin" />
+                      Checking…
+                    </>
+                  ) : (
+                    <>
+                      <ScanEye aria-hidden="true" size={18} />
+                      Check with AI
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="panel table-panel">
             <div className="review-tools">
               <p className="caption">
-                {reviewCountLine(rows)} · <kbd>↑</kbd> <kbd>↓</kbd> rows, <kbd>←</kbd> <kbd>→</kbd> fields, <kbd>Enter</kbd> edit,{' '}
+                {reviewCountLine(rows)} · <kbd>↑</kbd> <kbd>↓</kbd> rows, <kbd>←</kbd> <kbd>→</kbd> fields, <kbd>Tab</kbd> next to check, <kbd>Enter</kbd> edit,{' '}
                 <kbd>A</kbd> accept
+                {rows.some((x) => COLUMNS.some((c) => readingChoiceOpen(x, c))) && (
+                  <>
+                    , <kbd>1</kbd> <kbd>2</kbd> keep a reading
+                  </>
+                )}
               </p>
               <button type="button" className="btn btn-secondary" onClick={() => void accept(clearIds)} disabled={!clearIds.length}>
                 <Check aria-hidden="true" size={18} />
@@ -341,7 +550,7 @@ export function ReviewScreen({
                     <th scope="col">Check</th>
                   </tr>
                 </thead>
-                <tbody onKeyDown={onTableKey}>
+                <tbody onKeyDown={onTableKey} onFocusCapture={() => setSelectedUnread(null)} onClickCapture={() => setSelectedUnread(null)}>
                   {rows.map((x, idx) => {
                     const selected = x.resultId === selectedId
                     const out = x.status === 'high' || x.status === 'low'
@@ -363,6 +572,9 @@ export function ReviewScreen({
                       >
                         {COLUMNS.map((f) => {
                           const issue = fieldIssue(x, f)
+                          const unsure = isUncertain(x, f) && !x.accepted
+                          const both = readingLine(x, f)
+                          const choice = readingChoiceOpen(x, f) ? readingsOf(x, f) : null
                           const isEditing = editing?.resultId === x.resultId && editing.field === f
                           const current = selected && field === f
                           const corrected = x.corrected.includes(f)
@@ -376,9 +588,9 @@ export function ReviewScreen({
                                 <button
                                   type="button"
                                   data-field={f}
-                                  className={['field-btn', issue && !x.accepted && 'is-uncertain', current && 'is-current'].filter(Boolean).join(' ')}
-                                  tabIndex={issue && !x.accepted ? 0 : -1}
-                                  aria-label={`${FIELD_LABEL[f]}: ${shownText(x, f, flagEcho)}${issue && !x.accepted ? `. ${ISSUE_WORD[issue.kind]} ${issue.message}` : ''}${corrected ? `. Printed ${printed ?? 'nothing'}, corrected` : ''}. Press Enter to edit.`}
+                                  className={['field-btn', unsure && 'is-uncertain', current && 'is-current'].filter(Boolean).join(' ')}
+                                  tabIndex={unsure ? 0 : -1}
+                                  aria-label={`${FIELD_LABEL[f]}: ${shownText(x, f, flagEcho)}${issue && !x.accepted ? `. ${ISSUE_WORD[issue.kind]} ${issue.message}` : unsure ? '. Readings differ' : ''}${both ? `. ${both}` : ''}${corrected ? `. Printed ${printed ?? 'nothing'}, corrected` : ''}. ${choice ? 'Press 1 or 2 to keep a reading, ' : 'Press '}Enter to edit.`}
                                   onFocus={() => {
                                     setSelectedId(x.resultId)
                                     setField(f)
@@ -398,7 +610,12 @@ export function ReviewScreen({
                                   }}
                                 >
                                   <span className={f === 'test' ? 'field-value test-name' : f === 'value' ? 'field-value value' : 'field-value'}>{shownText(x, f, flagEcho)}</span>
-                                  {issue && !x.accepted && <span className="field-word">{ISSUE_WORD[issue.kind]}</span>}
+                                  {issue && !x.accepted ? (
+                                    <span className="field-word">{ISSUE_WORD[issue.kind]}</span>
+                                  ) : (
+                                    unsure && <span className="field-word">{ISSUE_WORD.readers_disagree}</span>
+                                  )}
+                                  {both && !choice && <span className="caption reading-line">{both}</span>}
                                   {corrected && (
                                     <span className="caption field-printed">
                                       printed {printed ? `“${printed}”` : 'nothing'} · corrected
@@ -406,6 +623,38 @@ export function ReviewScreen({
                                   )}
                                   {f === 'test' && !corrected && x.reportedName !== x.testName && <span className="caption">printed “{x.reportedName}”</span>}
                                 </button>
+                              )}
+                              {!isEditing && choice && (
+                                <span className="reading-choice" role="group" aria-label={`${FIELD_LABEL[f]}: the two readings`}>
+                                  <button
+                                    type="button"
+                                    className="reading-opt"
+                                    tabIndex={-1}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void chooseReading(x, f, 'shown')
+                                    }}
+                                    aria-label={`Keep the ${READER_NAME[choice.shown.reader]} reading, ${choice.shown.text || 'nothing'}`}
+                                  >
+                                    <kbd>1</kbd>
+                                    <span className="reading-who">{READER_NAME[choice.shown.reader]}</span>
+                                    <span className="reading-text">{choice.shown.text || '—'}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="reading-opt"
+                                    tabIndex={-1}
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      void chooseReading(x, f, 'other')
+                                    }}
+                                    aria-label={`Use the ${READER_NAME[choice.other.reader]} reading, ${choice.other.text || 'nothing'}`}
+                                  >
+                                    <kbd>2</kbd>
+                                    <span className="reading-who">{READER_NAME[choice.other.reader]}</span>
+                                    <span className="reading-text">{choice.other.text || '—'}</span>
+                                  </button>
+                                </span>
                               )}
                               {f === 'test' && x.issues.length > 0 && !x.accepted && (
                                 <ul className="issue-list">
@@ -423,6 +672,12 @@ export function ReviewScreen({
                         <td className="rv-check">
                           <div className="stack rv-check-inner">
                             {x.measure && <StatusPill status={x.status} />}
+                            {x.readOnce && (
+                              <span className="read-once" title={READ_ONCE_HELP}>
+                                Read once
+                                <span className="sr-only">. {READ_ONCE_HELP}</span>
+                              </span>
+                            )}
                             {x.accepted ? (
                               <span className="accepted">
                                 <Check aria-hidden="true" size={16} strokeWidth={2.5} />
@@ -439,7 +694,7 @@ export function ReviewScreen({
                                   focusAfter.current = { resultId: x.resultId, field: null }
                                   void accept([x.resultId])
                                 }}
-                                aria-label={`Accept ${x.testName ?? x.reportedName}`}
+                                aria-label={`Accept ${x.testName ?? (x.reportedName || 'this row')}`}
                               >
                                 Accept
                               </button>
@@ -453,6 +708,82 @@ export function ReviewScreen({
               </table>
             </div>
           </div>
+
+          {unread.length > 0 && (
+            <section className="panel unread-panel" aria-labelledby="unread-title">
+              <div className="unread-head">
+                <h2 id="unread-title" className="section-title section-title-sm">
+                  Not read{unreadOpen > 0 ? ` (${unreadOpen} to answer)` : ' (all answered)'}
+                </h2>
+                <p className="caption">
+                  These printed lines hold a number, but HealthLine didn't read them into a row. Check each one on the page, then add it as a result or mark it as not a result.
+                </p>
+              </div>
+              <ol className="unread-list">
+                {unread.map((l, i) => {
+                  const selected = l.id === selectedUnread
+                  return (
+                    <li key={l.id} className={['unread-item', selected && 'is-selected', l.answer && 'is-answered'].filter(Boolean).join(' ')}>
+                      <button
+                        type="button"
+                        className="unread-line"
+                        ref={(el) => {
+                          if (el) unreadRefs.current.set(l.id, el)
+                          else unreadRefs.current.delete(l.id)
+                        }}
+                        aria-pressed={selected}
+                        aria-label={`Line ${i + 1}, page ${l.page}: ${l.text}. ${l.answer === 'added' ? 'Added as a row.' : l.answer === 'dismissed' ? 'Marked not a result.' : 'Not answered yet.'} Show it on the page.`}
+                        onFocus={() => setSelectedUnread(l.id)}
+                        onClick={() => setSelectedUnread(l.id)}
+                      >
+                        <span className={l.answer === null ? 'unread-n' : 'unread-n is-answered'}>{i + 1}</span>
+                        <span className="unread-text">{l.text}</span>
+                        <span className="caption unread-page">Page {l.page}</span>
+                      </button>
+                      <div className="unread-actions">
+                        {l.answer === 'added' ? (
+                          <>
+                            <span className="unread-state">
+                              <Check aria-hidden="true" size={16} strokeWidth={2.5} />
+                              Added as a row
+                            </span>
+                            {l.resultId && rows.some((x) => x.resultId === l.resultId) && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-small"
+                                onClick={() => {
+                                  setSelectedUnread(null)
+                                  setSelectedId(l.resultId)
+                                  setField(null)
+                                  focusAfter.current = { resultId: l.resultId!, field: null }
+                                }}
+                              >
+                                Show the row
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {l.answer === 'dismissed' && <span className="unread-state">Not a result</span>}
+                            <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerUnread(l, 'add')} disabled={r.status !== 'pending_review'}>
+                              <Plus aria-hidden="true" size={16} />
+                              Add as a result
+                            </button>
+                            {l.answer === null && (
+                              <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerUnread(l, 'dismissed')} disabled={r.status !== 'pending_review'}>
+                                <X aria-hidden="true" size={16} />
+                                Not a result
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ol>
+            </section>
+          )}
 
           <div className="confirm-bar panel">
             <div className="confirm-state" aria-live="polite">

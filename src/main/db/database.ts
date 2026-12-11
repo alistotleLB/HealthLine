@@ -214,6 +214,123 @@ CREATE TABLE display_units (
   PRIMARY KEY (profile_id, test_id)
 );
 `
+  },
+  {
+    version: 3,
+    name: 'stage 2: page readings and page images',
+    sql: `
+-- One row per page of an imported report: how it was read, what Review shows, and the reading itself, so the
+-- report can be read again (Retry of failed pages, the AI check) without reading the original again.
+CREATE TABLE report_pages (
+  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL,
+  view TEXT NOT NULL CHECK (view IN ('pdf','image')),
+  reader TEXT NOT NULL CHECK (reader IN ('text','ocr')),
+  -- The straightened page picture (PNG) for OCR'd pages; image_path is relative to <dataDir>/files/.
+  image_id TEXT UNIQUE,
+  image_path TEXT,
+  -- Plain sentence when the page could not be read; null when it was.
+  failed TEXT,
+  -- The PageReading (src/main/extract/page.ts) as JSON; null for failed pages.
+  reading_json TEXT,
+  PRIMARY KEY (report_id, page)
+);
+`
+  },
+  {
+    version: 4,
+    name: 'stage 2: AI vision cross-check',
+    sql: `
+-- Per report: the AI vision cross-check of scanned pages (not_needed, done, not_run, failed, running) and its plain message.
+ALTER TABLE reports ADD COLUMN ai_check_state TEXT;
+ALTER TABLE reports ADD COLUMN ai_check_message TEXT;
+ALTER TABLE reports ADD COLUMN ai_check_at TEXT;
+
+-- Per result: which readers found the row, the other reader's differing fields, and the OCR confidence.
+CREATE TABLE result_readings (
+  result_id TEXT PRIMARY KEY REFERENCES results(id) ON DELETE CASCADE,
+  read_by TEXT NOT NULL,
+  read_once INTEGER NOT NULL DEFAULT 0,
+  other_json TEXT,
+  confidence REAL
+);
+`
+  },
+  {
+    version: 5,
+    name: 'stage 2: duplicates and amendments',
+    sql: `
+-- Ali's answer to a possible-duplicate question, per new row. Never merges or deletes anything:
+-- skip_new only keeps the new row out of confirmed results (it stays in its report for the record).
+CREATE TABLE duplicate_answers (
+  result_id TEXT PRIMARY KEY REFERENCES results(id) ON DELETE CASCADE,
+  existing_result_id TEXT NOT NULL REFERENCES results(id) ON DELETE CASCADE,
+  answer TEXT NOT NULL CHECK (answer IN ('keep_both','skip_new')),
+  answered_at TEXT NOT NULL
+);
+-- Amended-report and identical-report checks look reports up by accession number.
+CREATE INDEX idx_reports_accession ON reports(profile_id, accession);
+`
+  },
+  {
+    version: 6,
+    name: 'stage 2: import batches',
+    // Each file's original is stored when the batch starts, so Retry and interrupted batches can read it again.
+    sql: `
+CREATE TABLE import_batches (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  started_at TEXT NOT NULL,
+  finished_at TEXT
+);
+CREATE INDEX idx_import_batches_profile ON import_batches(profile_id, started_at);
+
+CREATE TABLE import_batch_files (
+  batch_id TEXT NOT NULL REFERENCES import_batches(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  file_name TEXT NOT NULL,
+  -- Relative to <dataDir>/files/; null when nothing was kept (unsupported, duplicate, empty).
+  stored_path TEXT,
+  mime TEXT,
+  sha256 TEXT,
+  size_bytes INTEGER,
+  state TEXT NOT NULL CHECK (state IN ('waiting','reading','checking','done','failed','duplicate','unsupported','interrupted')),
+  pages_done INTEGER NOT NULL DEFAULT 0,
+  page_count INTEGER,
+  failed_pages_json TEXT NOT NULL DEFAULT '[]',
+  report_id TEXT REFERENCES reports(id) ON DELETE SET NULL,
+  existing_report_id TEXT,
+  message TEXT,
+  retryable INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (batch_id, idx)
+);
+`
+  },
+  {
+    version: 7,
+    name: 'stage 2: manual entry',
+    // Manual entry needed no schema change (it saves a confirmed report with source_kind 'manual'); kept so the
+    // version numbers stay in order.
+    sql: `SELECT 1;`
+  },
+  {
+    version: 8,
+    name: 'stage 2: printed lines not read',
+    // N-014: printed lines holding a number that no row covers, shown on Review until Ali adds or dismisses each.
+    // answer: NULL (not answered), 'dismissed' (not a result) or 'added' (result_id is the row made from it).
+    sql: `
+CREATE TABLE report_unread_lines (
+  id TEXT PRIMARY KEY,
+  report_id TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  page INTEGER NOT NULL,
+  box_json TEXT NOT NULL,
+  text TEXT NOT NULL,
+  answer TEXT CHECK (answer IN ('dismissed','added')),
+  result_id TEXT REFERENCES results(id) ON DELETE SET NULL
+);
+CREATE INDEX report_unread_lines_report ON report_unread_lines(report_id, position);
+`
   }
 ]
 
@@ -224,12 +341,13 @@ export function currentSchemaVersion(db: DatabaseSync): number {
   return row?.v ?? 0
 }
 
-/** Applies every migration newer than the stored version, each in its own transaction. Safe to call repeatedly. */
-export function migrate(db: DatabaseSync): number {
+/** Applies every migration newer than the stored version (up to `upTo`, for tests that build an older database),
+ *  each in its own transaction. Safe to call repeatedly. */
+export function migrate(db: DatabaseSync, upTo = Number.POSITIVE_INFINITY): number {
   db.exec('CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)')
   const from = currentSchemaVersion(db)
   for (const m of MIGRATIONS) {
-    if (m.version <= from) continue
+    if (m.version <= from || m.version > upTo) continue
     db.exec('BEGIN')
     try {
       db.exec(m.sql)

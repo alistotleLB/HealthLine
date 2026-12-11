@@ -3,6 +3,7 @@
 import { ageOn, changeBetween, egfrCkdEpi2021, rangeStatus, robustTrend } from '../../core/calc'
 import type {
   AiSummary,
+  HandResult,
   HistoryPoint,
   LatestResponse,
   Measure,
@@ -192,9 +193,12 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
   if (!profile) return { kind: 'empty', profile: null, pending: [] }
 
   const confirmedReports = store.listReports(profileId, 'confirmed') // newest first
-  const latest = confirmedReports[0]
+  // Hand-entered results never become the latest report (Ali, N-013): Latest shows the newest lab report, and a
+  // hand-entered report only when no lab report exists. Newer hand-entered results get their own small list.
+  const labReports = confirmedReports.filter((r) => r.sourceKind !== 'manual')
+  const latest = labReports[0] ?? confirmedReports[0]
   if (!latest) return { kind: 'empty', profile, pending: store.listReports(profileId, 'pending_review').map(summary) }
-  const previousReport = confirmedReports.find((r) => r.collectedAt < latest.collectedAt) ?? null
+  const previousReport = (labReports.length ? labReports : confirmedReports).find((r) => r.collectedAt < latest.collectedAt) ?? null
 
   const tests = new Map(store.listTests().map((t) => [t.id, t]))
   const saved = store.listDisplayUnits(profileId)
@@ -224,6 +228,29 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
     : null
   const retest = store.nextRetest(profileId)
 
+  // Hand-entered results collected on or after the shown report's day, newest first.
+  const shownDay = latest.collectedAt.slice(0, 10)
+  const addedByHand: HandResult[] = []
+  for (const rep of confirmedReports) {
+    if (rep.sourceKind !== 'manual' || rep.id === latest.id || rep.collectedAt.slice(0, 10) < shownDay) continue
+    for (const r of store.listReportResults(rep.id)) {
+      if (r.status !== 'confirmed') continue
+      const t = testInfo(tests, r)
+      const m = measureOf(r)
+      addedByHand.push({
+        resultId: r.id,
+        reportId: rep.id,
+        testId: r.testId,
+        testName: t.name,
+        icon: t.icon,
+        collectedAt: rep.collectedAt,
+        text: r.reportedText,
+        unit: r.unit,
+        status: m ? rangeStatus(m.value, m.comparator, refOf(r)) : 'unknown'
+      })
+    }
+  }
+
   return {
     kind: 'report',
     view: {
@@ -238,7 +265,8 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
       rows,
       pending: store.listReports(profileId, 'pending_review').map(summary),
       aiSummary,
-      nextRetest: retest ? { testId: retest.testId, testName: retest.testName, dueDate: retest.dueDate } : null
+      nextRetest: retest ? { testId: retest.testId, testName: retest.testName, dueDate: retest.dueDate } : null,
+      addedByHand
     }
   }
 }

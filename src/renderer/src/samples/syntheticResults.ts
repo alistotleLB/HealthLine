@@ -136,7 +136,8 @@ export function buildSampleView(): LatestView {
         { label: 'Ferritin, 5 reports', resultIds: [byId('ferritin')] }
       ]
     },
-    nextRetest: { testId: 'ldl', testName: 'LDL cholesterol', dueDate: '2027-05-28' }
+    nextRetest: { testId: 'ldl', testName: 'LDL cholesterol', dueDate: '2027-05-28' },
+    addedByHand: []
   }
 }
 

@@ -16,7 +16,21 @@ const api: HealthlineApi = {
   demo: { open: () => call(IPC.demoOpen) },
   import: {
     pickFiles: () => call(IPC.importPickFiles),
-    files: (profileId, files) => call(IPC.importFiles, profileId, files)
+    files: (profileId, files) => call(IPC.importFiles, profileId, files),
+    onProgress: (listener) => {
+      const handler = (_e: unknown, batch: Parameters<typeof listener>[0]) => listener(batch)
+      ipcRenderer.on(IPC.importProgress, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.importProgress, handler)
+      }
+    },
+    unfinished: (profileId) => call(IPC.importUnfinished, profileId),
+    retry: (batchId) => call(IPC.importRetry, batchId),
+    dismiss: (batchId) => call(IPC.importDismiss, batchId)
+  },
+  manual: {
+    add: (input, confirmed) => call(IPC.manualAdd, input, confirmed),
+    addReport: (input, confirmed) => call(IPC.manualAddReport, input, confirmed)
   },
   review: {
     get: (reportId) => call(IPC.reviewGet, reportId),
@@ -24,9 +38,15 @@ const api: HealthlineApi = {
     correct: (input) => call(IPC.reviewCorrect, input),
     answerDate: (reportId, field, iso) => call(IPC.reviewAnswerDate, reportId, field, iso),
     confirm: (reportId, opts) => call(IPC.reviewConfirm, reportId, opts),
-    discard: (reportId) => call(IPC.reviewDiscard, reportId)
+    discard: (reportId) => call(IPC.reviewDiscard, reportId),
+    checkWithAi: (reportId) => call(IPC.reviewCheckWithAi, reportId),
+    answerDuplicate: (reportId, resultId, answer) => call(IPC.reviewAnswerDuplicate, reportId, resultId, answer),
+    answerUnread: (reportId, id, answer) => call(IPC.reviewAnswerUnread, reportId, id, answer)
   },
-  files: { original: (sourceFileId) => call(IPC.filesOriginal, sourceFileId) },
+  files: {
+    original: (sourceFileId) => call(IPC.filesOriginal, sourceFileId),
+    pageImage: (imageId) => call(IPC.filesPageImage, imageId)
+  },
   history: {
     test: (profileId, testId) => call(IPC.historyTest, profileId, testId),
     setDisplayUnit: (profileId, testId, unit) => call(IPC.historySetDisplayUnit, profileId, testId, unit)

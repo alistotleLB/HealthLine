@@ -6,8 +6,12 @@ import { parseNumber } from '../../core/parse'
 import { canLearnLabAlias } from '../../core/match'
 import { convertMeasure, normaliseUnit } from '../../core/units'
 import type {
+  AiCheckState,
   Comparator,
   CorrectionInput,
+  OtherReading,
+  ReaderName,
+  ReviewPage,
   DateQuestion,
   Measure,
   Profile,
@@ -21,8 +25,12 @@ import type {
 } from '../../shared/types'
 import { isRealPastDate, type CorrectableField, type ReportExtract, type StoredReport, type StoredResult, type Store } from '../db/store'
 import { removeOriginal } from '../files'
+import { supersedesView } from './amend'
+import { duplicateBlocker, findDuplicates } from './duplicates'
 import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
+import { deletePageImages, listPages } from './pages'
 import { printedDecimals } from './latest'
+import { unreadBlocker, unreadView } from './unread'
 
 const REVIEW_FIELDS: ReviewField[] = ['test', 'value', 'unit', 'ref', 'labFlag']
 
@@ -120,12 +128,19 @@ const PLAUSIBLE: Record<string, [number, number]> = {
   ast: [0, 20000]
 }
 
+/** A row with no unit for a test that has one (rows added from an unread line start this way). */
+export function missingUnitIssue(defaultUnit: string): ReviewIssue {
+  return { field: 'unit', kind: 'unknown_unit', severity: 'meaning', message: `Type the unit printed beside the result, such as ${defaultUnit}.` }
+}
+
 function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
   const out: ReviewIssue[] = []
   if (r.testId === null)
     out.push({ field: 'test', kind: 'unknown_test', severity: 'check', message: 'HealthLine could not tell which test this is. Choose one.' })
   if (r.unit && !normaliseUnit(r.unit))
     out.push({ field: 'unit', kind: 'unknown_unit', severity: 'check', message: `The unit "${r.unit}" is not one HealthLine knows.` })
+  // A number with no unit, for a test measured in one: it cannot be charted or compared until the unit is typed.
+  if (!r.unit && r.value !== null && test?.defaultUnit) out.push(missingUnitIssue(test.defaultUnit))
   if (r.value === null && r.qualitative === null)
     out.push({ field: 'value', kind: 'unparsed', severity: 'meaning', message: 'The value could not be read as a number.' })
   if (r.value !== null) {
@@ -142,9 +157,9 @@ function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
 
 /** Which issue kinds a correction to a field makes HealthLine check again. */
 const RECHECK: Record<ReviewField, ReviewIssue['kind'][]> = {
-  value: ['implausible', 'unparsed', 'missing_decimal', 'dropped_comparator', 'adjacent_row'],
+  value: ['implausible', 'unparsed', 'missing_decimal', 'dropped_comparator', 'adjacent_row', 'unknown_unit'],
   unit: ['unknown_unit', 'implausible'],
-  test: ['unknown_test', 'implausible'],
+  test: ['unknown_test', 'implausible', 'unknown_unit'],
   ref: [],
   labFlag: []
 }
@@ -199,6 +214,48 @@ function measureOf(r: StoredResult): Measure | null {
   return { value: r.value, comparator: r.comparator, unit: r.unit ?? '', decimals: r.valueDecimals ?? printedDecimals(r.reportedText, r.value) }
 }
 
+type StoredReading = { readBy: ReaderName[]; readOnce: boolean; otherReading: OtherReading | null; confidence: number | null }
+
+/**
+ * Which readers found a row and whether it was read once (stored by the AI check, migration 4). No stored reading
+ * = printed PDF text. A scanned row read by OCR alone while the AI check has not run (not_run, failed, running)
+ * is "read once": clear ones may still be bulk-accepted (N-012). Once the check is done, a row found by one
+ * reader only carries a read_by_one issue instead.
+ */
+export function readingOf(stored: StoredReading | undefined, aiState: AiCheckState): Pick<ReviewRow, 'readBy' | 'readOnce' | 'otherReading' | 'confidence'> {
+  const readBy: ReaderName[] = stored && stored.readBy.length > 0 ? [...stored.readBy] : ['text']
+  const single = readBy.length === 1 && readBy[0] !== 'text'
+  const readOnce = single && (stored?.readOnce === true || aiState === 'not_run' || aiState === 'failed' || aiState === 'running') && aiState !== 'done'
+  const c = stored?.confidence
+  return {
+    readBy,
+    readOnce,
+    otherReading: stored?.otherReading ?? null,
+    confidence: typeof c === 'number' && Number.isFinite(c) ? c : null
+  }
+}
+
+/** The AI check's stored state; nothing stored means printed text (not needed) or a scan whose check never ran. */
+function aiCheckOf(store: Store, reportId: string, readings: Map<string, StoredReading>): ReviewView['aiCheck'] {
+  const stored = store.getAiCheck(reportId)
+  if (stored) return stored
+  const scanned = [...readings.values()].some((r) => r.readBy.some((x) => x !== 'text'))
+  return scanned ? { state: 'not_run', message: null } : { state: 'not_needed', message: null }
+}
+
+/** The report's pages as stored at import; reports from before Stage 2 (no page rows) are text PDFs shown as PDF pages. */
+function pagesOf(store: Store, report: StoredReport): ReviewPage[] {
+  let pages: ReviewPage[] = []
+  try {
+    pages = listPages(store, report.id)
+  } catch {
+    pages = []
+  }
+  if (pages.length > 0) return [...pages].sort((a, b) => a.page - b.page)
+  if (!report.sourceFileId) return []
+  return Array.from({ length: Math.max(1, report.pages) }, (_, i) => ({ page: i + 1, view: 'pdf' as const, imageId: null, reader: 'text' as const, failed: null }))
+}
+
 function rank(row: ReviewRow): number {
   if (row.issues.some((i) => i.severity === 'meaning')) return 0
   if (row.issues.length > 0) return 1
@@ -228,8 +285,11 @@ export function getReview(store: Store, reportId: string): ReviewView {
   const file = report.sourceFileId ? store.getSourceFile(report.sourceFileId) : null
   const tests = new Map(store.listTests().map((t) => [t.id, t]))
   const corrections = store.correctedFields(report.id)
+  const stored = store.listReportResults(report.id)
+  const readings = store.listResultReadings(report.id)
+  const aiCheck = aiCheckOf(store, report.id, readings)
 
-  const rows: ReviewRow[] = store.listReportResults(report.id).map((r) => {
+  const rows: ReviewRow[] = stored.map((r) => {
     const measure = measureOf(r)
     const ref = refOf(r)
     const corrected = new Set<ReviewField>()
@@ -255,12 +315,15 @@ export function getReview(store: Store, reportId: string): ReviewView {
       fieldBoxes: r.review?.fieldBoxes ?? {},
       issues: [...(r.review?.issues ?? [])].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1)),
       corrected: REVIEW_FIELDS.filter((f) => corrected.has(f)),
-      accepted: r.accepted
+      accepted: r.accepted,
+      ...readingOf(readings.get(r.id), aiCheck.state)
     }
   })
   rows.sort((a, b) => rank(a) - rank(b) || a.position - b.position)
 
   const dateQuestions = store.listDateQuestions(report.id)
+  const duplicates = findDuplicates(store, report.profileId, report.id)
+  const unreadLines = unreadView(store, report.id)
   const blockers: string[] = []
   if (report.status === 'pending_review') {
     for (const q of dateQuestions) {
@@ -271,6 +334,13 @@ export function getReview(store: Store, reportId: string): ReviewView {
     }
     const open = rows.filter(needsChecking).length
     if (open > 0) blockers.push(`${open} ${open === 1 ? 'row still needs' : 'rows still need'} checking. Accept or correct each one.`)
+    const dup = duplicateBlocker(duplicates)
+    if (dup) blockers.push(dup)
+    const unread = unreadBlocker(unreadLines)
+    // No results table was found on the scan or photo: every line holding a number is listed to add or dismiss.
+    if (unread) blockers.push(report.extract?.noTable ? NO_TABLE_NOTE : unread)
+    // Rows of a scan are only final once the AI check has settled them (or settled that it could not run).
+    if (aiCheck.state === 'running') blockers.push('The AI check is still reading the page images. Wait for it to finish.')
   }
 
   const p = report.extract?.printedPatient
@@ -296,15 +366,24 @@ export function getReview(store: Store, reportId: string): ReviewView {
     patientWarning: report.status === 'pending_review' ? patientWarning(profile, report.extract) : null,
     dateQuestions,
     rows,
-    blockers
+    blockers,
+    pages: pagesOf(store, report),
+    aiCheck,
+    duplicates,
+    supersedes: supersedesView(store, report.id),
+    unreadLines
   }
 }
 
-function refreshNote(store: Store, report: StoredReport): void {
+/** Review's note for a scan or photo imported without a results table (ReportExtract.noTable). */
+export const NO_TABLE_NOTE = 'HealthLine could not find the results table on this page. Add each result line below, or dismiss it.'
+
+export function refreshNote(store: Store, report: StoredReport): void {
   if (report.status !== 'pending_review') return
   const view = getReview(store, report.id)
   const open = view.dateQuestions.filter((q) => !q.answer).length
-  const toCheck = view.rows.filter((r) => r.issues.length > 0 && needsChecking(r)).length
+  // Printed lines not read count as rows to check on Latest's pending note.
+  const toCheck = view.rows.filter((r) => r.issues.length > 0 && needsChecking(r)).length + view.unreadLines.filter((l) => l.answer === null).length
   store.setPendingNote(report.id, pendingNote(store, report.profileId, report.id, open, toCheck, report.supersedesReportId !== null))
 }
 
@@ -343,9 +422,11 @@ export function correctRow(store: Store, input: unknown): ReviewView {
     if (bad) throw new Error(`"${bad}" could mean ${bad.replace(',', '')} or ${bad.replace(',', '.')}. Type it without the comma, or with a point.`)
   }
 
+  let changed = false
   const set = (field: CorrectableField, value: string | number | null, old: string | number | null): void => {
     if (value === old) return
     store.correctResult(result.id, field, value, reason)
+    changed = true
   }
 
   store.transaction(() => {
@@ -394,6 +475,15 @@ export function correctRow(store: Store, input: unknown): ReviewView {
         set('labFlag', text || null, result.labFlag)
         break
       }
+    }
+
+    // Keeping the shown reading where the two readers differed is a decision too: it is recorded (same value, with
+    // the reason), so the field counts as checked and the reading choice does not open again.
+    if (!changed && (result.review?.issues ?? []).some((i) => i.field === c.field && i.kind === 'readers_disagree')) {
+      const keep: CorrectableField =
+        c.field === 'value' ? (result.value === null && result.qualitative !== null ? 'qualitative' : 'value') : c.field === 'ref' ? 'refText' : c.field === 'test' ? 'testId' : c.field
+      const current = { value: result.value, qualitative: result.qualitative, unit: result.unit, refText: result.refText, testId: result.testId, labFlag: result.labFlag }[keep as string] ?? null
+      store.correctResult(result.id, keep, current as string | number | null, reason ?? 'Kept the shown reading')
     }
 
     // Re-check the corrected row. Issues on the corrected field are resolved by Ali; the rest stay.
@@ -465,7 +555,16 @@ export function confirmReport(store: Store, reportId: string, opts: unknown): { 
 }
 
 export function discardReport(store: Store, reportId: string): void {
-  requireReport(store, reportId)
-  const { storedPath } = store.deletePendingReport(reportId)
+  const report = requireReport(store, reportId)
+  if (report.status === 'pending_review') deletePageImages(store, reportId)
+  const { storedPath } = store.transaction(() => {
+    const out = store.deletePendingReport(reportId)
+    // A pending amendment discarded: an original stored superseded because of it (never confirmed) waits for review again.
+    if (report.supersedesReportId && store.restoreUnconfirmedOriginal(report.supersedesReportId)) {
+      const original = store.getReport(report.supersedesReportId)
+      if (original) refreshNote(store, original)
+    }
+    return out
+  })
   if (storedPath) removeOriginal(store, storedPath)
 }

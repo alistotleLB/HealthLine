@@ -9,7 +9,10 @@ import { SUMMARY_OUTPUT_SCHEMA, SUMMARY_SYSTEM_PROMPT } from './prompt'
 import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, StandInProvider } from './providers'
 import type { AiModelProvider } from './types'
 
-export type AiService = HealthlineApi['ai']
+export type AiService = HealthlineApi['ai'] & {
+  /** The model provider chosen in Settings (main process only; used by the AI vision cross-check). */
+  provider(): AiModelProvider
+}
 
 export const SUMMARY_KIND = 'report_summary'
 const PROVIDER_KEY = 'ai.provider'
@@ -142,6 +145,7 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
   }
 
   return {
+    provider: resolveProvider,
     status,
     settings,
     async setSettings(input) {

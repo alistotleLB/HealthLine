@@ -1,0 +1,146 @@
+{
+  "id": "t13-zeitoun-fr-photo-tilted",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T3",
+  "language": "fr",
+  "kind": "photo-jpg",
+  "units": "SI",
+  "files": [
+    "tune/t13-zeitoun-fr-photo-tilted.jpg"
+  ],
+  "lab": {
+    "name": "Laboratoire d'Analyses Médicales Bayt Zeitoun",
+    "address": "Rue Imaginaire, Zahlé (adresse fictive)",
+    "phone": "+961 8 000 003"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "printedName": "M. Rami HADDAD",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "BZ/26/01164",
+  "collection": {
+    "date": "2026-04-21",
+    "time": "07:50",
+    "printed": "21/04/2026 à 07h50"
+  },
+  "report": {
+    "date": "2026-04-21",
+    "time": "12:10",
+    "printed": "21/04/2026 à 12h10"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [],
+  "pageCount": 1,
+  "specialCases": [
+    "Heavily tilted phone photo (about 16° plus strong perspective)",
+    "Decimal commas",
+    "Thousands separated by spaces (6 400)"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Hématologie",
+      "label": "Leucocytes",
+      "current": true,
+      "date": "2026-04-21",
+      "value": "6 400",
+      "comparator": null,
+      "number": 6400,
+      "unit": "/mm³",
+      "reference": "4 000 - 10 000",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Hématologie",
+      "label": "Hémoglobine",
+      "current": true,
+      "date": "2026-04-21",
+      "value": "14,5",
+      "comparator": null,
+      "number": 14.5,
+      "unit": "g/dL",
+      "reference": "13,0 - 17,0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Glycémie à jeun",
+      "current": true,
+      "date": "2026-04-21",
+      "value": "6,2",
+      "comparator": null,
+      "number": 6.2,
+      "unit": "mmol/L",
+      "reference": "3,9 - 5,8",
+      "flag": "↑",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Créatinine",
+      "current": true,
+      "date": "2026-04-21",
+      "value": "94",
+      "comparator": null,
+      "number": 94,
+      "unit": "µmol/L",
+      "reference": "62 - 106",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Cholestérol total",
+      "current": true,
+      "date": "2026-04-21",
+      "value": "5,41",
+      "comparator": null,
+      "number": 5.41,
+      "unit": "mmol/L",
+      "reference": "< 5,20",
+      "flag": "↑",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "Triglycérides",
+      "current": true,
+      "date": "2026-04-21",
+      "value": "1,33",
+      "comparator": null,
+      "number": 1.33,
+      "unit": "mmol/L",
+      "reference": "< 1,70",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochimie",
+      "label": "CRP",
+      "current": true,
+      "date": "2026-04-21",
+      "value": "3,4",
+      "comparator": null,
+      "number": 3.4,
+      "unit": "mg/L",
+      "reference": "< 5,0",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

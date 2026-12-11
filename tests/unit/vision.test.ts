@@ -1,0 +1,175 @@
+import { PNG } from 'pngjs'
+import { describe, expect, it } from 'vitest'
+import { parseVisionJson, redactionBoxes, redactPng, toPageReading, VisionError, visionRead } from '../../src/main/ai/vision'
+import type { AiModelProvider, ModelRequest, ModelResponse } from '../../src/main/ai/types'
+import type { PageReading, TextItem } from '../../src/main/extract/page'
+
+function item(str: string, x0: number, top: number, w = 60, hh = 20): TextItem {
+  return { str, x0, x1: x0 + w, top, bottom: top + hh, h: hh / 1.15, arabic: /[؀-ۿ]/.test(str), conf: 0.9 }
+}
+
+const W = 400
+const H = 300
+function page(items: TextItem[]): PageReading {
+  return { page: 1, source: 'ocr', width: W, height: H, items }
+}
+
+function greyPng(): Uint8Array {
+  const png = new PNG({ width: W, height: H })
+  png.data.fill(0) // black, so painted white is visible
+  for (let i = 3; i < png.data.length; i += 4) png.data[i] = 255
+  return new Uint8Array(PNG.sync.write(png))
+}
+
+const pixel = (png: Uint8Array, x: number, y: number) => {
+  const img = PNG.sync.read(Buffer.from(png))
+  const i = (y * img.width + x) * 4
+  return [img.data[i], img.data[i + 1], img.data[i + 2]]
+}
+
+class FakeProvider implements AiModelProvider {
+  readonly kind = 'anthropic' as const
+  readonly model = 'fake-model'
+  requests: ModelRequest[] = []
+  constructor(private readonly answer: () => ModelResponse) {}
+  async status() {
+    return { state: 'ready' as const, provider: 'anthropic' as const, model: this.model }
+  }
+  async generate(req: ModelRequest) {
+    this.requests.push(req)
+    return this.answer()
+  }
+}
+
+const personal = page([
+  item('Patient:', 10, 10),
+  item('Rami', 80, 10),
+  item('Haddad', 150, 10),
+  item('Collected:', 250, 10),
+  item('14/02/2025', 320, 10),
+  item('DOB', 10, 40),
+  item('12/03/1984', 80, 40),
+  item('Tél:', 10, 70),
+  item('03', 80, 70),
+  item('الاسم:', 10, 100),
+  item('سامي', 80, 100),
+  item('Test', 10, 150),
+  item('name', 75, 150),
+  item('Result', 150, 150),
+  item('Glucose', 10, 180),
+  item('98', 150, 180)
+])
+
+describe('redaction', () => {
+  it('finds name, birth date and phone lines in English, French and Arabic, but not the table header', () => {
+    const boxes = redactionBoxes(personal)
+    expect(boxes).toHaveLength(4)
+    const tops = boxes.map((b) => Math.round(b.y0 + 5))
+    expect(tops).toEqual([10, 40, 70, 100])
+    // The whole patient line is painted: a name can sit before or after its label.
+    expect(boxes[0].x1).toBeGreaterThan(380)
+  })
+
+  it('paints labels without a colon, a title line, the line under a lone label and Arabic labels in any word order', () => {
+    const boxes = redactionBoxes(
+      page([
+        item('PATIENT', 10, 10),
+        item('NAME', 80, 10),
+        item('Rami', 10, 40),
+        item('Haddad', 80, 40),
+        item('M.', 10, 70, 20),
+        item('Nour', 40, 70),
+        item('HADDAD', 110, 70),
+        item('المريض', 10, 100),
+        item('اسم', 80, 100),
+        item('سامي', 150, 100),
+        item('الولادة', 10, 130),
+        item('تاريخ', 80, 130),
+        item('01/02/1990', 150, 130),
+        item('Test', 10, 200),
+        item('Result', 150, 200),
+        item('Glucose', 10, 230),
+        item('98', 150, 230)
+      ])
+    )
+    expect(boxes.map((b) => Math.round(b.y0 + 5))).toEqual([10, 40, 70, 100, 130])
+  })
+
+  it('paints any line that repeats the known name or birth date', () => {
+    const boxes = redactionBoxes(page([item('Report', 10, 10), item('for', 80, 10), item('Rami', 150, 10), item('1984-03-12', 10, 40, 100), item('Glucose', 10, 230)]), {
+      names: ['Rami Haddad'],
+      birthDates: ['1984-03-12']
+    })
+    expect(boxes.map((b) => Math.round(b.y0 + 5))).toEqual([10, 40])
+  })
+
+  it('paints those lines white on a copy of the PNG and leaves the rest', () => {
+    const src = greyPng()
+    const out = redactPng(src, personal)
+    expect(pixel(out, 100, 20)).toEqual([255, 255, 255]) // patient name
+    expect(pixel(out, 100, 50)).toEqual([255, 255, 255]) // birth date
+    expect(pixel(out, 100, 110)).toEqual([255, 255, 255]) // Arabic name
+    expect(pixel(out, 160, 190)).toEqual([0, 0, 0]) // results stay
+    expect(pixel(src, 100, 20)).toEqual([0, 0, 0]) // the original is untouched
+  })
+})
+
+describe('parseVisionJson', () => {
+  it('accepts lines of cells with boxes', () => {
+    expect(parseVisionJson({ lines: [{ cells: [{ text: ' 5,9 ', box: [10, 20, 30, 40] }] }] })).toEqual([[{ text: '5,9', box: [10, 20, 30, 40] }]])
+  })
+  it.each([
+    ['not an object', 'lines'],
+    ['extra key', { lines: [], note: 'x' }],
+    ['box out of range', { lines: [{ cells: [{ text: 'a', box: [0, 0, 1200, 10] }] }] }],
+    ['box of three', { lines: [{ cells: [{ text: 'a', box: [0, 0, 10] }] }] }],
+    ['inverted box', { lines: [{ cells: [{ text: 'a', box: [50, 0, 10, 10] }] }] }],
+    ['text not a string', { lines: [{ cells: [{ text: 5.9, box: [0, 0, 10, 10] }] }] }],
+    ['cells missing', { lines: [{}] }]
+  ])('rejects %s', (_n, json) => {
+    expect(parseVisionJson(json)).toBeNull()
+  })
+})
+
+describe('toPageReading', () => {
+  it('converts 0-1000 boxes to image pixels with one line height for the line', () => {
+    const r = toPageReading([[{ text: 'Glucose', box: [100, 100, 300, 150] }, { text: '98', box: [500, 110, 550, 140] }]], page([]))
+    expect(r.source).toBe('vision')
+    expect(r.items[0]).toMatchObject({ str: 'Glucose', x0: 40, x1: 120, top: 30, bottom: 45 })
+    expect(r.items[0].h).toBeCloseTo(15 / 1.15)
+    expect(r.items[1].h).toBe(r.items[0].h)
+  })
+})
+
+describe('visionRead', () => {
+  it('sends the redacted PNG and returns a vision reading', async () => {
+    const p = new FakeProvider(() => ({ kind: 'ok', model: 'fake-model', json: { lines: [{ cells: [{ text: 'Glucose', box: [25, 600, 175, 666] }] }] } }))
+    const r = await visionRead(greyPng(), personal, { provider: p, standIn: false })
+    expect(r.items.map((i) => i.str)).toEqual(['Glucose'])
+    const sent = p.requests[0]
+    expect(sent.images).toHaveLength(1)
+    const png = new Uint8Array(Buffer.from(sent.images![0].data, 'base64'))
+    expect(pixel(png, 100, 20)).toEqual([255, 255, 255])
+    expect(sent.system).toMatch(/Never calculate/)
+  })
+
+  it('fails on malformed JSON instead of guessing', async () => {
+    const p = new FakeProvider(() => ({ kind: 'ok', model: 'fake-model', json: { lines: [{ cells: [{ text: 'Glucose', box: [1, 2] }] }] } }))
+    await expect(visionRead(greyPng(), personal, { provider: p, standIn: false })).rejects.toBeInstanceOf(VisionError)
+  })
+
+  it('passes on the plain offline message', async () => {
+    const p = new FakeProvider(() => ({ kind: 'failed', status: { state: 'unavailable', message: 'No internet connection.' } }))
+    await expect(visionRead(greyPng(), personal, { provider: p, standIn: false })).rejects.toMatchObject({ status: { state: 'unavailable', message: 'No internet connection.' } })
+  })
+
+  it('stand-in copies the OCR items without calling the model', async () => {
+    const p = new FakeProvider(() => {
+      throw new Error('no network in tests')
+    })
+    const r = await visionRead(greyPng(), personal, { provider: p, standIn: true })
+    expect(r.source).toBe('vision')
+    expect(r.items.map((i) => i.str)).toEqual(personal.items.map((i) => i.str))
+    expect(p.requests).toHaveLength(0)
+  })
+})

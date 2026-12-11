@@ -1,0 +1,206 @@
+{
+  "id": "h12-northgate-en-scan-panels",
+  "synthetic": true,
+  "split": "holdout",
+  "layout": "T14",
+  "language": "en",
+  "kind": "scan-pdf",
+  "units": "conventional",
+  "files": [
+    "holdout/h12-northgate-en-scan-panels.pdf"
+  ],
+  "lab": {
+    "name": "Northgate Example Clinical Laboratory",
+    "address": "4 Fictitious Lane, Aley (invented address)",
+    "phone": "+961 5 000 013"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "NG-77-20931",
+  "collection": {
+    "date": "2026-11-20",
+    "time": "09:12",
+    "printed": "Nov 20, 2026 09:12"
+  },
+  "report": {
+    "date": "2026-11-20",
+    "time": "18:40",
+    "printed": "Nov 20, 2026 18:40"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [
+    1
+  ],
+  "pageCount": 1,
+  "specialCases": [
+    "Results grouped in a bordered box per test panel (unseen layout)",
+    "Reference range printed under the value on a second line",
+    "Status words HI / LO in a right-hand column",
+    "Bounded value \"> 90\" (eGFR)",
+    "Month-first dates \"Nov 20, 2026\"",
+    "Scan PDF (image only)"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Complete blood count panel",
+      "label": "Hemoglobin",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "15.2",
+      "comparator": null,
+      "number": 15.2,
+      "unit": "g/dL",
+      "reference": "13.5 - 17.5",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Complete blood count panel",
+      "label": "White cell count",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "7.1",
+      "comparator": null,
+      "number": 7.1,
+      "unit": "x10³/µL",
+      "reference": "4.0 - 11.0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Complete blood count panel",
+      "label": "Platelet count",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "168",
+      "comparator": null,
+      "number": 168,
+      "unit": "x10³/µL",
+      "reference": "150 - 450",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Complete blood count panel",
+      "label": "MCV",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "79",
+      "comparator": null,
+      "number": 79,
+      "unit": "fL",
+      "reference": "80 - 100",
+      "flag": "LO",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Glucose (fasting)",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "118",
+      "comparator": null,
+      "number": 118,
+      "unit": "mg/dL",
+      "reference": "70 - 100",
+      "flag": "HI",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Hemoglobin A1c",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "6.3",
+      "comparator": null,
+      "number": 6.3,
+      "unit": "%",
+      "reference": "4.0 - 5.6",
+      "flag": "HI",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Cholesterol, total",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "187",
+      "comparator": null,
+      "number": 187,
+      "unit": "mg/dL",
+      "reference": "< 200",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Metabolic panel",
+      "label": "Uric acid",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "7.9",
+      "comparator": null,
+      "number": 7.9,
+      "unit": "mg/dL",
+      "reference": "3.4 - 7.0",
+      "flag": "HI",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Renal panel",
+      "label": "Creatinine",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "0.92",
+      "comparator": null,
+      "number": 0.92,
+      "unit": "mg/dL",
+      "reference": "0.70 - 1.30",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Renal panel",
+      "label": "eGFR (CKD-EPI 2021)",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "> 90",
+      "comparator": ">",
+      "number": 90,
+      "unit": "mL/min/1.73m²",
+      "reference": "> 60",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Renal panel",
+      "label": "Urea nitrogen (BUN)",
+      "current": true,
+      "date": "2026-11-20",
+      "value": "14",
+      "comparator": null,
+      "number": 14,
+      "unit": "mg/dL",
+      "reference": "7 - 20",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

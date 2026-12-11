@@ -68,6 +68,15 @@ describe('parseRange', () => {
     expect(parseRange('(< 2,00)')).toMatchObject({ low: null, high: 2, text: '< 2,00' })
     expect(parseRange('up to 40')).toMatchObject({ low: null, high: 40 })
   })
+  it('reads ranges written in words', () => {
+    expect(parseRange('Up to 200')).toMatchObject({ low: null, high: 200, text: 'Up to 200' })
+    expect(parseRange('Above 40')).toMatchObject({ low: 40, high: null })
+    expect(parseRange('Below 5.7')).toMatchObject({ low: null, high: 5.7 })
+    expect(parseRange('Greater than 60')).toMatchObject({ low: 60, high: null })
+    expect(parseRange("Jusqu'à 1,40", { decimalComma: true })).toMatchObject({ low: null, high: 1.4 })
+    expect(parseRange('حتى 150')).toMatchObject({ low: null, high: 150 })
+    expect(parseRange('Above range')).toBeNull()
+  })
   it('returns null for words and reversed ranges', () => {
     expect(parseRange('Negative')).toBeNull()
     expect(parseRange('5 - 3')).toBeNull()
@@ -105,6 +114,16 @@ describe('parseDate', () => {
     expect(parseDate('14/02/25')?.iso).toBe('2025-02-14')
     expect(parseDate('03/04/2025 2:15 pm', 'DMY')?.iso).toBe('2025-04-03T14:15')
   })
+  it('reads dates after a weekday, with dots, month first or with a two-digit year', () => {
+    expect(parseDate('Tue 06 Oct 2026 07:55')?.iso).toBe('2026-10-06T07:55')
+    expect(parseDate('Tuesday, 6th October 2026')?.iso).toBe('2026-10-06')
+    expect(parseDate('14.10.2026 - 08:20')?.iso).toBe('2026-10-14T08:20')
+    expect(parseDate('Oct 6, 2026 at 4:30 pm')?.iso).toBe('2026-10-06T16:30')
+    expect(parseDate('06-Oct-26')?.iso).toBe('2026-10-06')
+    expect(parseDate('12 févr. 2026')?.iso).toBe('2026-02-12')
+    // Words that are not months are not dates.
+    expect(parseDate('40 Above 75')).toBeNull()
+  })
   it('returns no date for impossible or missing dates', () => {
     expect(parseDate('31/02/2025')?.iso ?? null).toBeNull()
     expect(parseDate('no date here')).toBeNull()
@@ -119,6 +138,10 @@ describe('words', () => {
   it('recognises flag marks', () => {
     for (const f of ['H', 'L', 'HH', '↓', '▲ High', 'B', 'A', 'مرتفع']) expect(isFlagText(f)).toBe(true)
     expect(isFlagText('mg/dL')).toBe(false)
+  })
+  it('recognises flags written as words in a comment column', () => {
+    for (const f of ['Above range', 'Below range', 'Above normal', 'Out of range', '▲ Above range', 'Au-dessus', 'Elevated']) expect(isFlagText(f)).toBe(true)
+    for (const f of ['Repeat advised', 'range', 'Haemolysed sample']) expect(isFlagText(f)).toBe(false)
   })
 })
 

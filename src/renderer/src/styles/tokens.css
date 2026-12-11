@@ -34,6 +34,7 @@
   --ai: #4b3a8c; /* AI summary heading */
   --ai-pale: #f1eefb; /* AI summary box */
   --ai-edge: #ddd6f3;
+  --unread: #9c4f00; /* printed line HealthLine did not read (N-014): dashed outline and its number. >= 5.9:1 on white */
 
   /* Range ruler and trend chart */
   --track: #e3e6e8;

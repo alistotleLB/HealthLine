@@ -1,0 +1,239 @@
+{
+  "id": "h10-cedarvale-en-scan-unitcell",
+  "synthetic": true,
+  "split": "holdout",
+  "layout": "T12",
+  "language": "en",
+  "kind": "scan-pdf",
+  "units": "mixed",
+  "files": [
+    "holdout/h10-cedarvale-en-scan-unitcell.pdf"
+  ],
+  "lab": {
+    "name": "Cedarvale Pathology Services",
+    "address": "Imaginary Avenue, Zgharta (invented address)",
+    "phone": "+961 6 000 011"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "CV 26 / 11842",
+  "collection": {
+    "date": "2026-10-06",
+    "time": "07:55",
+    "printed": "Tue 06 Oct 2026 07:55"
+  },
+  "report": {
+    "date": "2026-10-06",
+    "time": "16:30",
+    "printed": "Tue 06 Oct 2026 16:30"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [
+    {
+      "urgent": false,
+      "text": "Lipid reference values follow the laboratory's updated targets from 01 Sep 2026."
+    }
+  ],
+  "imagePages": [
+    1
+  ],
+  "pageCount": 1,
+  "specialCases": [
+    "Units printed inside the result cell, e.g. \"5.4 mmol/L\" (unseen layout)",
+    "Flags as words in a separate Comment column (\"Above range\", \"Below range\")",
+    "Ranges written \"Up to 200\" and \"Above 40\"",
+    "Comma thousands separators inside the result cell (11,450 /µL; 1,105 pg/mL)",
+    "Mixed SI and conventional units on one report",
+    "Scan PDF (image only)"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "Haemoglobin",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "14.6",
+      "comparator": null,
+      "number": 14.6,
+      "unit": "g/dL",
+      "reference": "13.0 - 17.0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "White blood cells",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "11,450",
+      "comparator": null,
+      "number": 11450,
+      "unit": "/µL",
+      "reference": "4,000 - 11,000",
+      "flag": "Above range",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "Platelets",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "286,000",
+      "comparator": null,
+      "number": 286000,
+      "unit": "/µL",
+      "reference": "150,000 - 410,000",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Haematology",
+      "label": "Neutrophils",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "72",
+      "comparator": null,
+      "number": 72,
+      "unit": "%",
+      "reference": "40 - 75",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Glucose, fasting",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "5.4",
+      "comparator": null,
+      "number": 5.4,
+      "unit": "mmol/L",
+      "reference": "3.9 - 5.5",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Creatinine",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "92",
+      "comparator": null,
+      "number": 92,
+      "unit": "µmol/L",
+      "reference": "62 - 106",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Sodium",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "139",
+      "comparator": null,
+      "number": 139,
+      "unit": "mmol/L",
+      "reference": "135 - 145",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Total cholesterol",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "226",
+      "comparator": null,
+      "number": 226,
+      "unit": "mg/dL",
+      "reference": "Up to 200",
+      "flag": "Above range",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "HDL cholesterol",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "38",
+      "comparator": null,
+      "number": 38,
+      "unit": "mg/dL",
+      "reference": "Above 40",
+      "flag": "Below range",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Triglycerides",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "148",
+      "comparator": null,
+      "number": 148,
+      "unit": "mg/dL",
+      "reference": "Up to 150",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "ALT (SGPT)",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "52",
+      "comparator": null,
+      "number": 52,
+      "unit": "U/L",
+      "reference": "Up to 41",
+      "flag": "Above range",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Biochemistry",
+      "label": "Vitamin B12",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "1,105",
+      "comparator": null,
+      "number": 1105,
+      "unit": "pg/mL",
+      "reference": "197 - 771",
+      "flag": "Above range",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "Endocrinology",
+      "label": "TSH",
+      "current": true,
+      "date": "2026-10-06",
+      "value": "0.32",
+      "comparator": null,
+      "number": 0.32,
+      "unit": "mIU/L",
+      "reference": "0.40 - 4.00",
+      "flag": "Below range",
+      "flagKind": "low"
+    }
+  ]
+}

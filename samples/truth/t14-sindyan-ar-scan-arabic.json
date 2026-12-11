@@ -1,0 +1,206 @@
+{
+  "id": "t14-sindyan-ar-scan-arabic",
+  "synthetic": true,
+  "split": "tune",
+  "layout": "T8",
+  "language": "ar",
+  "kind": "scan-pdf",
+  "units": "conventional",
+  "files": [
+    "tune/t14-sindyan-ar-scan-arabic.pdf"
+  ],
+  "lab": {
+    "name": "Wadi al-Sindyan Medical Laboratory",
+    "nameAr": "مختبر وادي السنديان الطبي",
+    "address": "شارع وهمي، طرابلس (عنوان مختلق)",
+    "phone": "+961 6 000 004"
+  },
+  "patient": {
+    "name": "Rami Haddad",
+    "nameAr": "رامي حداد",
+    "dob": "1984-03-12",
+    "sex": "M",
+    "isMainProfile": true
+  },
+  "accession": "WS-90215",
+  "collection": {
+    "date": "2026-05-16",
+    "time": "08:20",
+    "printed": "16/05/2026 08:20"
+  },
+  "report": {
+    "date": "2026-05-16",
+    "time": "13:45",
+    "printed": "16/05/2026 13:45"
+  },
+  "previousResultsDate": null,
+  "amended": null,
+  "ambiguousDate": null,
+  "comments": [],
+  "imagePages": [
+    1
+  ],
+  "pageCount": 1,
+  "specialCases": [
+    "Mostly-Arabic report: Arabic test names, headers and labels, Western digits",
+    "Arabic flag words (مرتفع, منخفض)",
+    "Qualitative Arabic result (سلبي)",
+    "Image-only scan PDF"
+  ],
+  "rows": [
+    {
+      "page": 1,
+      "section": "الكيمياء الحيوية",
+      "label": "السكر الصيامي",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "108",
+      "comparator": null,
+      "number": 108,
+      "unit": "mg/dL",
+      "reference": "70 - 100",
+      "flag": "مرتفع",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "الكيمياء الحيوية",
+      "label": "الكرياتينين",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "1.04",
+      "comparator": null,
+      "number": 1.04,
+      "unit": "mg/dL",
+      "reference": "0.70 - 1.30",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "الكيمياء الحيوية",
+      "label": "اليوريا",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "29",
+      "comparator": null,
+      "number": 29,
+      "unit": "mg/dL",
+      "reference": "15 - 45",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "الكيمياء الحيوية",
+      "label": "حمض البول",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "6.4",
+      "comparator": null,
+      "number": 6.4,
+      "unit": "mg/dL",
+      "reference": "3.4 - 7.0",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "الدهون",
+      "label": "الكولسترول الكلي",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "221",
+      "comparator": null,
+      "number": 221,
+      "unit": "mg/dL",
+      "reference": "< 200",
+      "flag": "مرتفع",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "الدهون",
+      "label": "الكولسترول الجيد HDL",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "38",
+      "comparator": null,
+      "number": 38,
+      "unit": "mg/dL",
+      "reference": "> 40",
+      "flag": "منخفض",
+      "flagKind": "low"
+    },
+    {
+      "page": 1,
+      "section": "الدهون",
+      "label": "الكولسترول الضار LDL",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "148",
+      "comparator": null,
+      "number": 148,
+      "unit": "mg/dL",
+      "reference": "< 130",
+      "flag": "مرتفع",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "الدهون",
+      "label": "الدهون الثلاثية",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "176",
+      "comparator": null,
+      "number": 176,
+      "unit": "mg/dL",
+      "reference": "< 150",
+      "flag": "مرتفع",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "فحوصات أخرى",
+      "label": "الهيموغلوبين السكري HbA1c",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "5.9",
+      "comparator": null,
+      "number": 5.9,
+      "unit": "%",
+      "reference": "4.0 - 5.6",
+      "flag": "مرتفع",
+      "flagKind": "high"
+    },
+    {
+      "page": 1,
+      "section": "فحوصات أخرى",
+      "label": "هرمون الغدة الدرقية TSH",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "1.76",
+      "comparator": null,
+      "number": 1.76,
+      "unit": "µIU/mL",
+      "reference": "0.27 - 4.20",
+      "flag": null,
+      "flagKind": null
+    },
+    {
+      "page": 1,
+      "section": "فحوصات أخرى",
+      "label": "السكر في البول",
+      "current": true,
+      "date": "2026-05-16",
+      "value": "سلبي",
+      "comparator": null,
+      "number": null,
+      "unit": null,
+      "reference": "سلبي",
+      "flag": null,
+      "flagKind": null
+    }
+  ]
+}

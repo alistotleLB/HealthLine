@@ -82,11 +82,21 @@ export class AnthropicProvider implements AiModelProvider {
     }
     const body: Record<string, unknown> = {
       model: this.model,
-      max_tokens: 16000,
+      max_tokens: req.maxTokens ?? 16000,
       system: req.system,
       // Thinking is always on for Opus 5.5 (adaptive); effort is the depth control.
       output_config: { effort: 'high', format: { type: 'json_schema', schema: req.schema } },
-      messages: [{ role: 'user', content: req.user }]
+      messages: [
+        {
+          role: 'user',
+          content: req.images?.length
+            ? [
+                ...req.images.map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mediaType, data: im.data } })),
+                { type: 'text', text: req.user }
+              ]
+            : req.user
+        }
+      ]
     }
     if (supportsFallbacks(this.model)) {
       headers['anthropic-beta'] = FALLBACK_BETA

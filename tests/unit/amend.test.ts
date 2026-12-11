@@ -1,0 +1,193 @@
+// Amended reports and identical re-imports (BUILD.md §2 Integrity, §8 "a lab issues an amended report"),
+// read from the real tune samples t07a (original) and t07b (amended: Ferritin 18 -> 81).
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { CATALOGUE } from '../../src/main/db/catalogue'
+import { Store, type StoredResult } from '../../src/main/db/store'
+import { extractPdf } from '../../src/main/extract'
+import { amendChanges, sameLab } from '../../src/main/services/amend'
+import { importFiles } from '../../src/main/services/import'
+import { acceptRows, answerDate, confirmReport, discardReport, getReview } from '../../src/main/services/review'
+import type { ImportFile, Profile } from '../../src/shared/types'
+
+const T07A = 't07a-qadisha-en-original.pdf'
+const T07B = 't07b-qadisha-en-amended.pdf'
+const sample = (name: string): Uint8Array => new Uint8Array(readFileSync(join(process.cwd(), 'samples', 'tune', name)))
+const file = (name: string, bytes: Uint8Array = sample(name)): ImportFile => ({ name, bytes: bytes.slice().buffer as ArrayBuffer })
+const realReader = (b: Uint8Array, o: Parameters<typeof extractPdf>[1]) => extractPdf(b, o)
+
+const root = join(process.cwd(), '.test-data')
+let store: Store
+let dir: string
+let rami: Profile
+
+beforeEach(() => {
+  mkdirSync(root, { recursive: true })
+  dir = mkdtempSync(join(root, 'amend-'))
+  store = Store.open(dir)
+  store.seedCatalogue(CATALOGUE)
+  rami = store.createProfile({ name: 'Rami Haddad', dateOfBirth: '1984-03-12', sex: 'male' })
+})
+
+afterEach(() => {
+  store.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+async function importRaw(f: ImportFile, extract = realReader) {
+  const [o] = await importFiles(store, rami.id, [f], { extract })
+  return o
+}
+
+/** Imports, answers dates as d/m/y (as printed by this lab) and accepts every row. */
+async function importSettled(f: ImportFile, extract = realReader): Promise<string> {
+  const o = await importRaw(f, extract)
+  if (o.kind !== 'imported') throw new Error(`expected imported, got ${o.kind}`)
+  for (const q of getReview(store, o.reportId).dateQuestions) {
+    if (q.answer || store.getReport(o.reportId)!.status !== 'pending_review') continue
+    answerDate(store, o.reportId, q.field, (q.options.find((x) => x.iso.slice(8, 10) === q.printed.slice(0, 2)) ?? q.options[0]).iso)
+  }
+  if (store.getReport(o.reportId)!.status === 'pending_review') acceptRows(store, o.reportId, getReview(store, o.reportId).rows.map((r) => r.resultId))
+  return o.reportId
+}
+
+const ferritin = () => store.confirmedResults(rami.id, 'ferritin').map((r) => r.reportedText)
+
+describe('identical reports', () => {
+  it('refuses the same file again, naming the report already here', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const again = await importRaw(file(T07A))
+    expect(again).toMatchObject({ kind: 'duplicate_file', existingReportId: a })
+    expect(again.kind === 'duplicate_file' && again.message).toMatch(/already in HealthLine: Qadisha Ridge Laboratories, collected 4 November 2025, accession QR-25-04418/)
+    expect(store.listReports(rami.id)).toHaveLength(1)
+  })
+
+  it('refuses a scan or photo of a report already here (same accession, date and rows)', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const reading = await extractPdf(sample(T07A), { catalogue: CATALOGUE })
+    const photo = async () => ({ ...structuredClone(reading), kind: 'photo' as const })
+    const o = await importRaw(file('IMG_2041.pdf', new TextEncoder().encode('%PDF-1.7 photo of t07a')), photo)
+    expect(o).toMatchObject({ kind: 'duplicate_file', existingReportId: a })
+    expect(store.listReports(rami.id)).toHaveLength(1)
+    // A different value on the "same" report is not identical: it imports, and its rows are asked about.
+    const changed = async () => {
+      const r = structuredClone(reading)
+      r.rows.find((x) => x.reportedName === 'TIBC')!.reportedText = '388'
+      return r
+    }
+    expect((await importRaw(file('IMG_2042.pdf', new TextEncoder().encode('%PDF-1.7 other')), changed)).kind).toBe('imported')
+  })
+})
+
+describe('amended reports', () => {
+  it('t07a then t07b: shows what changed, supersedes on confirm, earlier stays viewable, re-import refused', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    store.saveAiOutput({ profileId: rami.id, reportId: a, kind: 'report_summary', text: 'Ferritin 18.', model: 'stand-in', input: {}, evidence: [] })
+
+    const b = await importSettled(file(T07B))
+    expect(store.getReport(b)!.pendingNote).toMatch(/^Amended report/)
+    const v = getReview(store, b)
+    expect(v.supersedes).toEqual({
+      reportId: a,
+      labName: 'Qadisha Ridge Laboratories',
+      collectedAt: '2025-11-04T08:00',
+      changes: [{ testName: 'Ferritin', kind: 'changed', before: '18 ng/mL', after: '81 ng/mL' }]
+    })
+    expect(v.duplicates).toEqual([]) // the rows it repeats from the report it amends are not duplicates
+    expect(v.blockers).toEqual([])
+    expect(ferritin()).toEqual(['18']) // nothing changes before confirming
+
+    confirmReport(store, b, {})
+    expect(store.getReport(a)!.status).toBe('superseded')
+    expect(ferritin()).toEqual(['81'])
+    expect(store.confirmedResults(rami.id)).toHaveLength(5)
+    expect(store.latestAiOutput(rami.id, 'report_summary', a)?.outdated).toBe(true)
+    const old = getReview(store, a)
+    expect(old.report.status).toBe('superseded')
+    expect(old.rows.find((r) => r.reportedName === 'Ferritin')?.reportedText).toBe('18')
+
+    const again = await importRaw(file(T07B))
+    expect(again).toMatchObject({ kind: 'duplicate_file', existingReportId: b })
+    const original = await importRaw(file(T07A))
+    expect(original.kind).toBe('duplicate_file')
+    expect(store.listReports(rami.id)).toHaveLength(2)
+  })
+
+  it('t07b first, then t07a: the original is stored superseded right away and never feeds charts', async () => {
+    const b = await importSettled(file(T07B))
+    confirmReport(store, b, {})
+    expect(getReview(store, b).supersedes).toBeNull()
+    const o = await importRaw(file(T07A))
+    if (o.kind !== 'imported') throw new Error('expected imported')
+    expect(store.getReport(o.reportId)).toMatchObject({ status: 'superseded', pendingNote: null })
+    expect(store.getReport(b)!.supersedesReportId).toBe(o.reportId)
+    expect(getReview(store, b).supersedes?.changes).toEqual([{ testName: 'Ferritin', kind: 'changed', before: '18 ng/mL', after: '81 ng/mL' }])
+    expect(ferritin()).toEqual(['81'])
+    expect(() => confirmReport(store, o.reportId, {})).toThrow(/replaced by an amended report/)
+    expect(store.listReports(rami.id, 'pending_review')).toHaveLength(0)
+  })
+
+  it('t07a imported while t07b still waits for review: t07a waits too, linked; confirming t07b supersedes it', async () => {
+    const b = await importSettled(file(T07B))
+    const a = await importSettled(file(T07A))
+    expect(store.getReport(a)!.status).toBe('pending_review')
+    expect(getReview(store, b).supersedes?.reportId).toBe(a)
+    confirmReport(store, b, {})
+    expect(store.getReport(a)!.status).toBe('superseded')
+    expect(ferritin()).toEqual(['81'])
+  })
+
+  it('t07a imported while t07b waits, then t07b discarded: t07a can still be reviewed and confirmed', async () => {
+    const b = await importSettled(file(T07B))
+    const a = await importSettled(file(T07A))
+    discardReport(store, b)
+    expect(store.getReport(b)).toBeNull()
+    expect(store.getReport(a)!.status).toBe('pending_review')
+    confirmReport(store, a, {})
+    expect(store.getReport(a)!.status).toBe('confirmed')
+    expect(ferritin()).toEqual(['18'])
+  })
+
+  it('an original left superseded by an amendment that is then discarded waits for review again', async () => {
+    const a = await importSettled(file(T07A))
+    const b = await importSettled(file(T07B))
+    expect(store.getReport(b)!.supersedesReportId).toBe(a)
+    // Data from before this fix: the original was stored superseded while its amendment still waited.
+    store.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(a)
+    discardReport(store, b)
+    expect(store.getReport(a)!.status).toBe('pending_review')
+    confirmReport(store, a, {})
+    expect(ferritin()).toEqual(['18'])
+  })
+
+  it('t07a still waiting for review when t07b arrives: confirming t07b supersedes it', async () => {
+    const a = await importSettled(file(T07A))
+    const b = await importSettled(file(T07B))
+    expect(store.getReport(b)!.supersedesReportId).toBe(a)
+    confirmReport(store, b, {})
+    expect(store.getReport(a)!.status).toBe('superseded')
+    expect(ferritin()).toEqual(['81'])
+  })
+})
+
+describe('amendChanges and sameLab', () => {
+  const row = (testId: string | null, reportedName: string, reportedText: string, unit: string | null): StoredResult =>
+    ({ testId, reportedName, reportedText, unit, review: null }) as unknown as StoredResult
+  it('lists changed, added and removed rows as printed and leaves unchanged rows out', () => {
+    const before = [row('ferritin', 'Ferritin', '18', 'ng/mL'), row('tsh', 'TSH', '2.1', 'mIU/L'), row(null, 'Odd test', '4', null)]
+    const after = [row('ferritin', 'Ferritin', '18', 'ng/mL'), row('tsh', 'TSH', '2.4', 'mIU/L'), row('hba1c', 'HbA1c', '5.6', '%')]
+    expect(amendChanges(before, after)).toEqual([
+      { testName: 'TSH', kind: 'changed', before: '2.1 mIU/L', after: '2.4 mIU/L' },
+      { testName: 'HbA1c', kind: 'added', before: null, after: '5.6 %' },
+      { testName: 'Odd test', kind: 'removed', before: '4', after: null }
+    ])
+  })
+  it('compares lab names loosely', () => {
+    expect(sameLab('Qadisha Ridge Laboratories', 'QADISHA RIDGE  laboratories.')).toBe(true)
+    expect(sameLab('Qadisha Ridge Laboratories', 'Hillside Medical Lab')).toBe(false)
+  })
+})

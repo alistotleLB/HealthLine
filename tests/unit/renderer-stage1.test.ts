@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReviewIssue, ReviewRow } from '../../src/shared/types'
 import { clearRowIds, fieldIssue, printedText, reviewCountLine, rowsToAccept, stepIndex, uncertainFields } from '../../src/renderer/src/lib/review'
 import { rangeRuns } from '../../src/renderer/src/components/HistoryChart'
-import { importSummary, type ImportItem } from '../../src/renderer/src/components/ImportFlow'
+import { canRetry, importSummary, readingText, type FileRow } from '../../src/renderer/src/components/ImportFlow'
 import { layoutReport, pdfBytes } from '../../src/renderer/src/dev/fixturePdf'
 
 function row(id: string, issues: ReviewIssue[] = [], accepted = false): ReviewRow {
@@ -28,7 +28,11 @@ function row(id: string, issues: ReviewIssue[] = [], accepted = false): ReviewRo
     fieldBoxes: {},
     issues,
     corrected: [],
-    accepted
+    accepted,
+    readBy: ['text'],
+    readOnce: false,
+    otherReading: null,
+    confidence: null
   }
 }
 
@@ -87,21 +91,18 @@ describe('history chart range steps', () => {
 })
 
 describe('import summary', () => {
-  const item = (kind: 'imported' | 'unsupported' | null, state: ImportItem['state']): ImportItem => ({
-    key: Math.random().toString(),
-    file: { name: 'a.pdf', bytes: new ArrayBuffer(0) },
-    profileId: 'p1',
-    state,
-    outcome:
-      kind === 'imported'
-        ? { kind, fileName: 'a.pdf', reportId: 'r', rows: 3, needsReview: 1 }
-        : kind === 'unsupported'
-          ? { kind, fileName: 'a.jpg', message: 'm' }
-          : null
+  const row = (state: FileRow['state'], extra: Partial<FileRow> = {}): FileRow => ({
+    index: 0, fileName: 'a.pdf', state, pagesDone: 0, pageCount: null, failedPages: [], reportId: null, message: null, rows: null, needsReview: null, retryable: false, ...extra
   })
   it('counts progress, then outcomes in words', () => {
-    expect(importSummary([item('imported', 'done'), item(null, 'reading'), item(null, 'waiting')])).toBe('Importing 2 of 3 files')
-    expect(importSummary([item('imported', 'done'), item('unsupported', 'done')])).toBe('1 imported, 1 not supported yet')
+    expect(importSummary([row('done'), row('reading'), row('waiting')])).toBe('Importing 2 of 3 files')
+    expect(importSummary([row('done'), row('unsupported')])).toBe('1 imported, 1 not supported')
+    expect(importSummary([row('done', { failedPages: [2] }), row('interrupted')])).toBe('1 imported, 1 with pages missing, 1 not finished')
+  })
+  it('says which page is being read, and what Retry can redo', () => {
+    expect(readingText({ pagesDone: 1, pageCount: 3 })).toBe('Reading page 2 of 3…')
+    expect(readingText({ pagesDone: 0, pageCount: 1 })).toBe('Reading…')
+    expect([row('interrupted'), row('failed', { retryable: true }), row('failed'), row('done', { failedPages: [1] }), row('done')].map(canRetry)).toEqual([true, true, false, true, false])
   })
 })
 

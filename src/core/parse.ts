@@ -129,7 +129,7 @@ export function stripRangeBrackets(text: string): string {
   return s
 }
 
-/** Parse "3.5 - 5.0", "3,5 - 5,0", "< 200", "> 60", "<= 5", "4 000 - 10 000", "up to 40". */
+/** Parse "3.5 - 5.0", "3,5 - 5,0", "< 200", "> 60", "<= 5", "4 000 - 10 000", "up to 40", "above 40", "below 5". */
 export function parseRange(text: string, opts: NumberOptions = {}): ParsedRange | null {
   const s = stripRangeBrackets(text).replace(/[−]/g, '-')
   if (!s) return null
@@ -143,12 +143,12 @@ export function parseRange(text: string, opts: NumberOptions = {}): ParsedRange 
     const upper = open[1] === '<' || open[1] === '<=' || open[1] === '≤'
     return { low: upper ? null : n.value, high: upper ? n.value : null, text: s }
   }
-  const upTo = /^(?:up to|jusqu'?à|jusqu’à|until|max\.?|maximum|inférieur à|inferieur a|less than)\s+(.+)$/i.exec(s)
+  const upTo = /^(?:up\s*to|jusqu['’]?\s*à|jusqu['’]?\s*a|until|max\.?|maximum|inférieur à|inferieur a|less than|lower than|below|under|حتى|أقل من|اقل من)\s*:?\s+(.+)$/i.exec(s)
   if (upTo) {
     const n = one(upTo[1])
     return n ? { low: null, high: n.value, text: s } : null
   }
-  const above = /^(?:above|over|more than|supérieur à|superieur a|min\.?|minimum)\s+(.+)$/i.exec(s)
+  const above = /^(?:above|over|more than|greater than|at least|supérieur à|superieur a|min\.?|minimum|أكثر من|اكثر من|أعلى من|اعلى من)\s*:?\s+(.+)$/i.exec(s)
   if (above) {
     const n = one(above[1])
     return n ? { low: n.value, high: null, text: s } : null
@@ -211,9 +211,20 @@ function fullYear(y: string): number {
   return y.length === 2 ? (n >= 70 ? 1900 + n : 2000 + n) : n
 }
 
-/** A pattern that finds printed dates in running text (used to locate them on a page). */
-export const DATE_PATTERN =
-  /\b(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|\d{1,2}[\s-](?:[A-Za-zÀ-ÿ]{3,9})\.?[\s-]\d{4})\b/
+/** A month written as a word, English or French, full or short ("Oct", "October", "oct.", "févr", "août"). */
+const MONTH_WORD = '(?:jan|feb|f[eé]v|mar|apr|avr|may|mai|jun|juin|jul|juil|aug|ao[uû]|sep|oct|nov|d[eé]c)[a-zA-Zéû]*'
+
+/**
+ * A pattern that finds printed dates in running text (used to locate them on a page): 2026-10-14, 14/10/2026,
+ * 14.10.2026, 14-Oct-2026, 06 Oct 2026 (also after a weekday, "Tue 06 Oct 2026"), 6th Oct 26, Oct 6, 2026.
+ */
+export const DATE_PATTERN = new RegExp(
+  '\\b(\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}' +
+    '|\\d{1,2}[/.-]\\d{1,2}[/.-]\\d{2,4}' +
+    `|\\d{1,2}(?:st|nd|rd|th|er)?[\\s/.-]+${MONTH_WORD}\\.?,?[\\s/.-]+(?:\\d{4}|\\d{2}(?!\\d))` +
+    `|${MONTH_WORD}\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4})\\b`,
+  'i'
+)
 
 const TIME_PATTERN = /(?:^|\s)(?:à\s+|a\s+|at\s+|-\s*)?(\d{1,2})\s*[:h]\s*(\d{2})(?:\s*(am|pm))?\b/i
 
@@ -265,9 +276,13 @@ export function parseDate(text: string, order: DateOrder | null = null): ParsedD
       }
     } else if (dmyOk) ymd = [dmy]
     else if (mdyOk) ymd = [mdy]
-  } else if ((mm = /^(\d{1,2})[\s-]([A-Za-zÀ-ÿ]{3,9})\.?[\s-](\d{4})$/.exec(datePart))) {
+  } else if ((mm = /^(\d{1,2})(?:st|nd|rd|th|er)?[\s/.-]+([A-Za-zÀ-ÿ]{3,9})\.?,?[\s/.-]+(\d{4}|\d{2})$/i.exec(datePart))) {
     const mon = MONTHS[stripAccents(mm[2]).toLowerCase()]
-    if (mon) ymd = [[Number(mm[3]), mon, Number(mm[1])]]
+    if (mon) ymd = [[fullYear(mm[3]), mon, Number(mm[1])]]
+  } else if ((mm = /^([A-Za-zÀ-ÿ]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})$/i.exec(datePart))) {
+    // Month first ("Oct 6, 2026"): never ambiguous, the month is a word.
+    const mon = MONTHS[stripAccents(mm[1]).toLowerCase()]
+    if (mon) ymd = [[Number(mm[3]), mon, Number(mm[2])]]
   }
   ymd = ymd.filter((d) => validYmd(...d))
   if (ymd.length === 0) return { printed, iso: null, candidates: [] }
@@ -313,10 +328,29 @@ const FLAG_TOKENS = new Set(
   ].map(fold)
 )
 
-/** True when every space-separated token is a flag mark ("H", "▲ High", "HH", "↓", "مرتفع"). */
+/** Flags printed as words in a comment or remarks column ("Above range", "Below normal", "Au-dessus"). */
+const FLAG_PHRASES = new Set(
+  [
+    'above', 'below', 'above range', 'below range', 'above normal', 'below normal', 'above reference', 'below reference',
+    'above the range', 'below the range', 'above limit', 'below limit', 'out of range', 'outside range', 'outside the range',
+    'elevated', 'raised', 'increased', 'decreased', 'reduced', 'very high', 'very low', 'critical high', 'critical low',
+    'critically high', 'critically low', 'high critical', 'low critical',
+    'au-dessus', 'au dessus', 'en dessous', 'en-dessous', 'au-dessous', 'au dessous', 'hors normes', 'hors norme',
+    'superieur', 'inferieur', 'augmente', 'augmentee', 'diminue', 'diminuee', 'faible', 'tres bas', 'tres basse', 'tres elevee',
+    'اعلى من الطبيعي', 'أعلى من الطبيعي', 'اقل من الطبيعي', 'أقل من الطبيعي'
+  ].map(fold)
+)
+
+/**
+ * True when every space-separated token is a flag mark ("H", "▲ High", "HH", "↓", "مرتفع"), or the text is a
+ * flag written as words ("Above range", "▲ Above range").
+ */
 export function isFlagText(text: string): boolean {
   const t = fold(text)
   if (!t) return false
-  if (FLAG_TOKENS.has(t)) return true
-  return t.split(' ').every((tok) => FLAG_TOKENS.has(tok))
+  if (FLAG_TOKENS.has(t) || FLAG_PHRASES.has(t)) return true
+  if (t.split(' ').every((tok) => FLAG_TOKENS.has(tok))) return true
+  // Marks around a worded flag: "▲ Above range", "Above range (H)".
+  const words = t.split(' ').filter((tok) => !FLAG_TOKENS.has(tok.replace(/^\((.*)\)$/, '$1')))
+  return words.length > 0 && words.length < t.split(' ').length && FLAG_PHRASES.has(words.join(' '))
 }

@@ -4,15 +4,16 @@ import type { ImportFile, LatestResponse, NewProfile, Profile } from '../../shar
 import { getApi } from './api'
 import { Dialog } from './components/Dialog'
 import { Header, type NavKey } from './components/Header'
-import { DropOverlay, ImportDialog, NewProfileDialog, type ImportItem } from './components/ImportFlow'
+import { DropOverlay, ImportDialog, NewProfileDialog, useImports } from './components/ImportFlow'
 import { errorText } from './lib/errors'
-import { plural } from './lib/format'
+import { fmtDate, plural } from './lib/format'
 import { HistoryScreen } from './screens/HistoryScreen'
 import { LatestScreen } from './screens/LatestScreen'
 import { EmptyFirstRun, LaterScreen, LoadError, Loading } from './screens/Placeholders'
 import { ReviewScreen } from './screens/ReviewScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { StyleTile } from './screens/StyleTile'
+import { ManualEntryScreen } from './screens/ManualEntryScreen'
 
 type Route =
   | { name: 'latest' }
@@ -21,10 +22,12 @@ type Route =
   | { name: 'settings' }
   | { name: 'later'; section: string }
   | { name: 'style-tile' }
+  | { name: 'manual' }
 
 function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '')
   if (path === '/style-tile') return { name: 'style-tile' }
+  if (path === '/manual') return { name: 'manual' }
   if (path === '/settings') return { name: 'settings' }
   const history = /^\/history\/(.+)$/.exec(path)
   if (history) return { name: 'history', testId: decodeURIComponent(history[1]) }
@@ -63,12 +66,9 @@ export function App() {
   const [flash, setFlash] = useState<string | null>(null)
   const [demoBusy, setDemoBusy] = useState(false)
   const [returnFocus, setReturnFocus] = useState(false)
-  const [imports, setImports] = useState<ImportItem[]>([])
   const [importOpen, setImportOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [needProfile, setNeedProfile] = useState<{ files: ImportFile[] | null } | null>(null)
-  const queue = useRef<Promise<void>>(Promise.resolve())
-  const seq = useRef(0)
+  const [needProfile, setNeedProfile] = useState<{ files: ImportFile[] | null; then?: 'manual' } | null>(null)
   const profileRef = useRef<Profile | null>(null)
   profileRef.current = profile
 
@@ -99,26 +99,8 @@ export function App() {
   useEffect(() => setFlash(null), [route.name])
 
   // ----- import -----
-  const runItems = useCallback(
-    (keys: string[], files: Map<string, ImportFile>, profileId: string) => {
-      for (const key of keys) {
-        queue.current = queue.current.then(async () => {
-          const file = files.get(key)!
-          setImports((list) => list.map((i) => (i.key === key ? { ...i, state: 'reading', outcome: null } : i)))
-          let outcome: ImportItem['outcome']
-          try {
-            const api = await getApi()
-            outcome = (await api.import.files(profileId, [file]))[0] ?? { kind: 'failed', fileName: file.name, message: 'Nothing came back for this file.', retryable: true }
-          } catch (e) {
-            outcome = { kind: 'failed', fileName: file.name, message: errorText(e), retryable: true }
-          }
-          setImports((list) => list.map((i) => (i.key === key ? { ...i, state: 'done', outcome } : i)))
-        })
-      }
-      queue.current = queue.current.then(() => reload(true))
-    },
-    [reload]
-  )
+  const imports = useImports({ profileId: profile?.id ?? null, onChanged: () => reload(true), onOpen: () => setImportOpen(true) })
+  const startBatch = imports.start
 
   const startImport = useCallback(
     (files: ImportFile[]) => {
@@ -128,20 +110,9 @@ export function App() {
         setNeedProfile({ files })
         return
       }
-      const fresh: ImportItem[] = files.map((file) => ({ key: `f${++seq.current}`, file, profileId: p.id, state: 'waiting', outcome: null }))
-      setImports((list) => {
-        // Keep earlier items while a batch is still running; start a clean list otherwise.
-        const running = list.some((i) => i.state !== 'done')
-        return running ? [...list, ...fresh] : fresh
-      })
-      setImportOpen(true)
-      runItems(
-        fresh.map((i) => i.key),
-        new Map(fresh.map((i) => [i.key, i.file])),
-        p.id
-      )
+      startBatch(files, p.id)
     },
-    [runItems]
+    [startBatch]
   )
 
   const pickAndImport = useCallback(async () => {
@@ -157,15 +128,6 @@ export function App() {
     }
   }, [startImport])
 
-  const retry = useCallback(
-    (key: string) => {
-      const item = imports.find((i) => i.key === key)
-      if (!item) return
-      setImports((list) => list.map((i) => (i.key === key ? { ...i, state: 'waiting', outcome: null } : i)))
-      runItems([key], new Map([[key, item.file]]), item.profileId)
-    },
-    [imports, runItems]
-  )
 
   // Drag-and-drop anywhere on the window.
   useEffect(() => {
@@ -216,12 +178,14 @@ export function App() {
       profileRef.current = p
       setProfile(p)
       const pending = needProfile?.files ?? null
+      const then = needProfile?.then
       setNeedProfile(null)
       await reload(true)
       if (pending) startImport(pending)
+      else if (then === 'manual') go('#/manual')
       else void pickAndImport()
     },
-    [needProfile, reload, startImport, pickAndImport]
+    [needProfile, reload, startImport, pickAndImport, go]
   )
 
   // ----- profiles and demo -----
@@ -255,6 +219,11 @@ export function App() {
     [go, reload]
   )
 
+  const openManual = useCallback(() => {
+    if (!profileRef.current) setNeedProfile({ files: null, then: 'manual' })
+    else go('#/manual')
+  }, [go])
+
   const backToLatest = useCallback(() => {
     setReturnFocus(true)
     go('#/')
@@ -277,6 +246,17 @@ export function App() {
 
   let body: ReactNode
   if (route.name === 'style-tile') body = <StyleTile onBack={backToLatest} />
+  else if (route.name === 'manual')
+    body = (
+      <ManualEntryScreen
+        profile={profile}
+        onBack={backToLatest}
+        onSaved={(count, collectedAt) => {
+          go('#/')
+          void reload(true).then(() => setFlash(`${plural(count, 'result', 'results')} from ${fmtDate(collectedAt)} added by hand.`))
+        }}
+      />
+    )
   else if (route.name === 'later') body = <LaterScreen section={route.section} onBack={backToLatest} />
   else if (route.name === 'settings') body = <SettingsScreen onBack={backToLatest} />
   else if (route.name === 'review')
@@ -300,7 +280,7 @@ export function App() {
   else if (load.state === 'error') body = <LoadError message={load.message} onRetry={() => void reload()} />
   else if (route.name === 'history') body = <HistoryScreen key={route.testId} profile={profile} testId={route.testId} onBack={backToLatest} />
   else if (load.data.kind === 'empty')
-    body = <EmptyFirstRun profile={load.data.profile ?? profile} pending={load.data.pending} onReview={openReview} onImport={() => void pickAndImport()} onOpenDemo={() => void openDemo()} busy={demoBusy} />
+    body = <EmptyFirstRun profile={load.data.profile ?? profile} pending={load.data.pending} onReview={openReview} onImport={() => void pickAndImport()} onAddByHand={openManual} onOpenDemo={() => void openDemo()} busy={demoBusy} />
   else {
     const view = load.data.view
     body = (
@@ -318,17 +298,19 @@ export function App() {
         onFocused={() => setReturnFocus(false)}
         onUnitChanged={() => reload(true)}
         onOpenSettings={() => go('#/settings')}
+        onOpenTest={(testId) => go(`#/history/${encodeURIComponent(testId)}`)}
       />
     )
   }
 
-  const importRunning = imports.some((i) => i.state !== 'done')
+  const importRunning = imports.running
   return (
     <div className="app">
       <Header
         current={nav}
         profile={profile}
-        onImport={() => (imports.length && importRunning ? setImportOpen(true) : void pickAndImport())}
+        onImport={() => (importRunning ? setImportOpen(true) : void pickAndImport())}
+        onAddByHand={openManual}
         onSwitchProfile={(id) => void switchProfile(id)}
         onOpenDemo={() => void openDemo()}
         onOpenSettings={() => go('#/settings')}
@@ -344,7 +326,7 @@ export function App() {
         )}
         {importRunning && !importOpen && (
           <div className="flash" role="status">
-            <span>Importing {plural(imports.filter((i) => i.state !== 'done').length, 'file', 'files')}…</span>
+            <span>Importing {plural(imports.waitingFiles, 'file', 'files')}…</span>
             <button type="button" className="link-button" onClick={() => setImportOpen(true)}>
               Show progress
             </button>
@@ -358,7 +340,15 @@ export function App() {
         </footer>
       )}
       {dragging && <DropOverlay />}
-      {importOpen && imports.length > 0 && <ImportDialog items={imports} onRetry={retry} onReview={openReview} onClose={() => setImportOpen(false)} />}
+      {importOpen && imports.runs.length > 0 && (
+        <ImportDialog
+          runs={imports.runs}
+          onRetry={imports.retry}
+          onDismiss={(key) => void imports.dismiss(key).catch((e) => setMessage({ title: "Couldn't clear the import", body: errorText(e) }))}
+          onReview={openReview}
+          onClose={() => setImportOpen(false)}
+        />
+      )}
       {needProfile && <NewProfileDialog onCreate={createProfile} onClose={() => setNeedProfile(null)} />}
       {message && (
         <Dialog title={message.title} onClose={() => setMessage(null)}>

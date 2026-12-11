@@ -15,6 +15,7 @@ import {
   parseTypedValue
 } from '../../src/main/services/review'
 import type { Profile, ReviewIssue } from '../../src/shared/types'
+import { answerDuplicate } from '../../src/main/services/duplicates'
 
 const root = join(process.cwd(), '.test-data')
 let store: Store
@@ -205,6 +206,8 @@ describe('corrections', () => {
     const b = pendingReport()
     correctRow(store, { resultId: b.ids[2], field: 'test', value: 'iron' })
     acceptRows(store, b.reportId, [b.ids[0], b.ids[1]])
+    // The same rows on the same day and time are possible duplicates (Stage 2): Ali keeps both.
+    for (const q of getReview(store, b.reportId).duplicates) answerDuplicate(store, b.reportId, q.resultId, 'keep_both')
     confirmReport(store, b.reportId, {})
     expect(store.listLabAliases()).toEqual([{ text: 'Odd test', testId: 'iron', labName: 'Qadisha Ridge Laboratories' }])
   })

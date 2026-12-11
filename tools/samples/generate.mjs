@@ -1,5 +1,8 @@
 // Generates HealthLine's synthetic sample lab reports into samples/.
-// Run: npm run samples   (or: npx electron tools/samples/generate.mjs [--previews <dir>])
+// Run: npm run samples   (or: npx electron tools/samples/generate.mjs [--previews <dir>] [--only t12,h07,...])
+// --only renders just the listed reports (id prefixes) and leaves every other file untouched;
+// the README is rebuilt from the truth files on disk. A full run rewrites everything, and PDFs
+// carry a creation date, so use --only when adding reports to keep existing files byte-identical.
 // Everything is invented. Uses an offscreen BrowserWindow: printToPDF for text PDFs,
 // capturePage + a canvas effects page for scans and phone photos.
 
@@ -8,6 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { REPORTS, LABS, PATIENTS } from './data.mjs';
 import { TEMPLATES, TEMPLATE_SPLIT, FLAGS, paginate, wrapHtml } from './templates.mjs';
 
@@ -17,6 +21,9 @@ const OUT = path.join(ROOT, 'samples');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'healthline-samples-'));
 const argPrev = process.argv.indexOf('--previews');
 const PREVIEWS = argPrev > 0 ? path.resolve(process.argv[argPrev + 1]) : null;
+const argOnly = process.argv.indexOf('--only');
+const ONLY = argOnly > 0 ? process.argv[argOnly + 1].split(',').map((s) => s.trim()).filter(Boolean) : null;
+const wanted = (id) => !ONLY || ONLY.some((p) => id === p || id.startsWith(p + '-'));
 
 const ZOOM = 2; // capture scale: A4 794x1122 css px -> 1588x2244 px (about 192 dpi)
 const CAP_W = 794 * ZOOM, CAP_H = 1122 * ZOOM;
@@ -108,10 +115,11 @@ async function phone(src,o){
   x.globalCompositeOperation='multiply';x.fillStyle='#f1e9d6';x.fillRect(0,0,w,h);x.globalCompositeOperation='source-over';noise(P,10,r);
   const W=cv(w,h);x=W.getContext('2d');const top=1-o.persp;
   for(let y=0;y<h;y++){const t=y/h,s=top+(1-top)*t,dw=w*s,dx=(w-dw)/2+o.skew*(1-t);x.drawImage(P,0,y,w,1,dx,y,dw,1.6)}
-  const FW=Math.round(w*1.18),FH=Math.round(h*1.14),F=cv(FW,FH);x=F.getContext('2d');
+  const fr=o.frame||[1.18,1.14],FW=Math.round(w*fr[0]),FH=Math.round(h*fr[1]),F=cv(FW,FH);x=F.getContext('2d');
   const bg=x.createLinearGradient(0,0,FW,FH);bg.addColorStop(0,'#6e5c49');bg.addColorStop(1,'#3b2f24');x.fillStyle=bg;x.fillRect(0,0,FW,FH);noise(F,20,r);
   x.save();x.translate(FW/2+(r()-0.5)*40,FH/2+(r()-0.5)*40);x.rotate(o.angle*Math.PI/180);
   x.shadowColor='rgba(0,0,0,0.55)';x.shadowBlur=50;x.shadowOffsetX=12;x.shadowOffsetY=16;x.drawImage(W,-w/2,-h/2);x.restore();
+  if(o.cornerShadow){const cs=o.cornerShadow,cx=cs.corner[1]==='l'?0:FW,cy=cs.corner[0]==='t'?0:FH,R=Math.max(FW,FH)*cs.size,sg=x.createLinearGradient(cx,cy,cx+(cx?-1:1)*R*0.7,cy+(cy?-1:1)*R*0.7);sg.addColorStop(0,'rgba(0,0,0,'+cs.alpha+')');sg.addColorStop(0.55,'rgba(0,0,0,'+(cs.alpha*0.85)+')');sg.addColorStop(0.75,'rgba(0,0,0,0)');x.fillStyle=sg;x.fillRect(0,0,FW,FH)}
   const lx=o.light[0]*FW,ly=o.light[1]*FH;
   x.globalCompositeOperation='multiply';
   const rg=x.createRadialGradient(lx,ly,FW*0.05,lx,ly,FW*1.15);rg.addColorStop(0,'rgb(255,253,246)');rg.addColorStop(1,'rgb(150,138,120)');x.fillStyle=rg;x.fillRect(0,0,FW,FH);
@@ -187,9 +195,19 @@ function buildTruth(r, printed, files) {
 // ------------------------------------------------------------ main
 const KIND_LABEL = {
   'text-pdf': 'Text PDF', 'scan-pdf': 'Scan PDF (image only)', 'mixed-pdf': 'Mixed PDF (text page + image page)',
-  'photo-jpg': 'Phone photo (JPG)', 'photo-png': 'Phone photo (PNG)'
+  'photo-jpg': 'Phone photo (JPG)', 'photo-png': 'Phone photo (PNG)', 'photo-heic': 'Phone photo (HEIC)'
 };
 const LANG_LABEL = { en: 'English', fr: 'French', ar: 'Arabic (RTL, Latin test names)' };
+const langLabel = (t) => (t.layout === 'T8' ? 'Arabic (RTL, Arabic test names)' : t.layout === 'T11' ? 'Arabic (RTL, English and Arabic test-name columns)' : LANG_LABEL[t.language]);
+
+// HEIC: Windows' own HEIF encoder through WinRT (no native module). Fails loudly if the
+// HEIF/HEVC extensions are missing rather than writing a fake .heic.
+function encodeHeic(png, outPath) {
+  const src = tmpFile('png', png);
+  execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'heic-encode.ps1'), '-In', src, '-Out', outPath, '-Quality', '0.9'], { stdio: 'pipe' });
+  const head = fs.readFileSync(outPath).subarray(4, 12).toString('latin1');
+  if (head !== 'ftypheic') throw new Error(`HEIC encode produced ${head}, not ftypheic`);
+}
 
 async function renderReport(r) {
   if (TEMPLATE_SPLIT[r.template] !== r.split) throw new Error(`${r.id}: layout ${r.template} belongs to ${TEMPLATE_SPLIT[r.template]}`);
@@ -219,12 +237,13 @@ async function renderReport(r) {
       } else out.push(pages[i]);
     }
     const f = `${r.id}.pdf`; await htmlToPdf(wrapHtml(T.css, out, { rtl, lang: r.lang }), path.join(dir, f)); files.push(f);
-  } else if (r.kind === 'photo-jpg' || r.kind === 'photo-png') {
-    const ext = r.kind === 'photo-jpg' ? 'jpg' : 'png';
+  } else if (r.kind === 'photo-jpg' || r.kind === 'photo-png' || r.kind === 'photo-heic') {
+    const ext = { 'photo-jpg': 'jpg', 'photo-png': 'png', 'photo-heic': 'heic' }[r.kind];
     for (let i = 0; i < pages.length; i++) {
-      const buf = await effect('phone', pngs[i], { ...r.photo, seed: r.photo.seed + i, format: ext });
+      const buf = await effect('phone', pngs[i], { ...r.photo, seed: r.photo.seed + i, format: ext === 'jpg' ? 'jpg' : 'png' });
       const f = pages.length === 1 ? `${r.id}.${ext}` : `${r.id}-p${i + 1}.${ext}`;
-      fs.writeFileSync(path.join(dir, f), buf); files.push(f);
+      if (ext === 'heic') encodeHeic(buf, path.join(dir, f)); else fs.writeFileSync(path.join(dir, f), buf);
+      files.push(f);
     }
   } else throw new Error('unknown kind ' + r.kind);
 
@@ -234,15 +253,17 @@ async function renderReport(r) {
 }
 
 function readme(truths) {
-  const rows = truths.map((t) => `| \`${t.files.join('`, `')}\` | ${t.split} | ${t.layout} | ${LANG_LABEL[t.language]} | ${KIND_LABEL[t.kind]} | ${t.units} | ${t.specialCases.join('; ')} |`);
+  const rows = truths.map((t) => `| \`${t.files.join('`, `')}\` | ${t.split} | ${t.layout} | ${langLabel(t)} | ${KIND_LABEL[t.kind]} | ${t.units} | ${t.specialCases.join('; ')} |`);
   const count = (pred) => truths.filter(pred).length;
   return `# Synthetic sample lab reports
 
 Every lab, patient, doctor, address, phone number and result in this folder is invented, for testing HealthLine's import.
 Nothing here is real medical data. Regenerate with \`npm run samples\` (script: \`tools/samples/generate.mjs\`, data: \`tools/samples/data.mjs\`, layouts: \`tools/samples/templates.mjs\`).
 
-- \`tune/\`: reports whose layouts may be used while building and tuning extraction (layouts T1-T4).
-- \`holdout/\`: reports whose layouts (T5-T7) never appear in \`tune/\`. Measure on these; do not tune on them.
+- \`tune/\`: reports whose layouts may be used while building and tuning extraction (layouts T1-T4, T8).
+- \`holdout/\`: reports whose layouts (T5-T7, T9-T14) never appear in \`tune/\`. Measure on these; do not tune on them.
+
+To add reports without touching the existing files, give them new ids in \`data.mjs\` and run \`npm run samples -- --only <id>,<id>\`.
 - \`truth/<id>.json\`: the ground truth for each report.
 
 ${truths.length} reports: ${count((t) => t.split === 'tune')} tune, ${count((t) => t.split === 'holdout')} holdout; ${count((t) => t.language === 'en')} English, ${count((t) => t.language === 'fr')} French, ${count((t) => t.language === 'ar')} Arabic.
@@ -255,20 +276,40 @@ ${rows.join('\n')}
 
 | Case | Reports |
 | --- | --- |
-| Current / Previous / Reference range columns | t02, t10 (tune); h03, h04, h05, h06 (holdout) |
-| Bounded value \`<0.01\` | t03 (tune, scan); h01 (holdout) |
+| Current / Previous / Reference range columns | t02, t10, t12 (tune); h03, h04, h05, h06, h07 (Previous printed before Current), h09 (range first, Previous then Current), h11 (Previous with its date at the far right) (holdout) |
+| Bounded value \`<0.01\` | t03 (tune, scan); h01 (holdout); \`< 0.5\` in h09 (holdout, photo); \`<1,0\` in h11 (holdout, photo); \`> 90\` in h12 (holdout, scan) |
 | Ranges \`3.5 - 5.0\` and \`< 200\` | t01 (and most others) |
-| Ambiguous date \`04/05/2025\` (DD/MM, 4 May) | t04; also \`03/06/2025\` in h06 |
+| Ambiguous date \`04/05/2025\` (DD/MM, 4 May) | t04; also \`03/06/2025\` in h06, \`07/09/2026\` in h08 |
 | Table running across two pages | t02 (Clinical chemistry section splits); h06 (Biochimie splits) |
 | Mixed PDF: text page + image page | t11 |
-| Amended report superseding an earlier one (same accession, "AMENDED") | t07a (original) and t07b (amended) |
+| Image-only scan PDF | t03, t14 (tune); h03, h04, h08, h10, h12 (holdout) |
+| Phone photos | t06 (JPG), t08 (PNG), t12 (HEIC), t13 (JPG, tilted about 16°), t15 (JPG) (tune); h02, h05, h07, h09 (JPG, tilted about 8.5°), h11 (PNG, tilted about 6°, shadow across one corner) (holdout) |
+| HEIC photo (iPhone format) | t12 |
+| Heavily tilted photo (about 16° plus strong perspective) | t13 |
+| Mostly-Arabic report (Arabic test names, Western digits) | t14 |
+| Two side-by-side result panels | h08 |
+| Text ranges \`inf. à 5,0\`, \`sup. à 0,40\` | h08 |
+| Flags in brackets after the value, e.g. \`(H)\` | h07 |
+| Arabic test name in its own column beside the English name | h09 |
+| Dotted dates \`14.10.2026\` | h09 |
+| Units inside the result cell, e.g. \`5.4 mmol/L\` (truth keeps \`value\` and \`unit\` apart) | h10 |
+| Flags as words in a separate column (\`Above range\`, \`Below range\`) | h10 |
+| Ranges \`Up to 200\` and \`Above 40\` | h10 |
+| Mixed SI and conventional units on one report | h10 |
+| Two-sheet cumulative report squeezed onto one page (sheet header repeated mid-page) | h11 |
+| Arrows \`↑\` / \`↓\` as flags | t08, t13 (separate column); h11 (beside the value) |
+| Ranges in brackets, e.g. \`[3,5 - 5,0]\` | h11 |
+| Results in a bordered box per test panel | h12 |
+| Reference range printed under the value on a second line | h12 |
+| Status words \`HI\` / \`LO\` | h12 |
+| Amended report superseding an earlier one (same accession, "AMENDED") | t07a (original) and t07b (amended); t01 (original) and t15 (amended phone photo, Triglycerides 135 -> 162) |
 | Two genuine same-day draws, same value, different times | t09a (07:40) and t09b (16:15), glucose 112 mg/dL |
 | Family-member report (different patient) | t10 and h05 (Nour Haddad; everything else is Rami Haddad) |
 | Critical flag with urgent lab comment | t06 (potassium 6.8); h06 (glycémie 4,52 g/L) |
-| Qualitative results (Negative, Trace, Négatif) | t05, h03, h05 |
-| Decimal commas and space thousands separators | t04, t08, h03, h06 |
-| Comma thousands separators | t02, t11, h02 |
-| SI units | t03, t04, t08, h01, h04; conventional elsewhere (French g/L in h03, h06) |
+| Qualitative results (Negative, Trace, Négatif, سلبي, Non détecté) | t05, t14, h03, h05, h11 |
+| Decimal commas and space thousands separators | t04, t08, t13, h03, h06, h08, h11 (decimal commas) |
+| Comma thousands separators | t02, t11, t12, h02, h07, h10 |
+| SI units | t03, t04, t08, t13, h01, h04, h11; mixed SI and conventional in h10; conventional elsewhere (French g/L in h03, h06, h08) |
 
 ## Ground truth format
 
@@ -282,20 +323,21 @@ Each row: \`page\`, \`section\`, \`label\` (as printed; \`labelAlt\` for the Ara
 
 ## Not generated
 
-- HEIC photos: Electron/Chromium has no HEIC encoder, so no HEIC samples are generated. Test HEIC import with a real phone photo of one of these printed reports, or a converted file.
-- Phone photos are simulated (rotation 2-6°, mild perspective, uneven lighting, off-white paper, slight blur, noise); they are not real camera captures.
+- Phone photos are simulated (rotation 2-8.5°, or about 16° with strong perspective in t13; uneven lighting, a corner shadow in h11, off-white paper, slight blur, noise); they are not real camera captures.
+- HEIC (t12) is encoded by Windows' own HEIF encoder (\`tools/samples/heic-encode.ps1\`, WinRT), so it needs the Microsoft HEIF Image and HEVC Video Extensions; it is a real HEIC file (\`ftypheic\`, HEVC), but not an iPhone capture (no EXIF, no depth or live-photo data).
 `;
 }
 
 async function main() {
   for (const d of ['tune', 'holdout', 'truth']) {
-    fs.rmSync(path.join(OUT, d), { recursive: true, force: true });
+    if (!ONLY) fs.rmSync(path.join(OUT, d), { recursive: true, force: true });
     fs.mkdirSync(path.join(OUT, d), { recursive: true });
   }
   if (PREVIEWS) fs.mkdirSync(PREVIEWS, { recursive: true });
   await effect('ready', [], {}); // open the effects window before any other (loading it later fails with ERR_FAILED)
   const truths = [];
   for (const r of REPORTS) {
+    if (!wanted(r.id)) { truths.push(JSON.parse(fs.readFileSync(path.join(OUT, 'truth', `${r.id}.json`), 'utf8'))); continue; }
     const t = await renderReport(r);
     truths.push(t);
     console.log(`ok  ${r.split.padEnd(7)} ${t.files.join(', ')}  (${t.rows.length} rows, ${t.pageCount} page${t.pageCount > 1 ? 's' : ''})`);

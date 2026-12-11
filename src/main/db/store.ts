@@ -6,6 +6,7 @@ import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type {
   Comparator,
   DateQuestion,
+  FileState,
   Lang,
   NewProfile,
   Profile,
@@ -66,6 +67,8 @@ export interface ReportExtract {
   decimalComma?: boolean | null
   /** Values printed in a Previous column: context only, never imported as results. */
   previousRows: { reportedName: string; reportedText: string; unit: string | null; testId: string | null }[]
+  /** No results table was found on the scan or photo: its lines were offered as unread lines (Review says so). */
+  noTable?: boolean
 }
 
 export interface StoredReport extends ReportSummary {
@@ -245,6 +248,33 @@ export interface NewTimelineEvent {
   startsAt: string
   endsAt?: string | null
   details?: string | null
+}
+
+/** One file of an import batch (Stage 2, batches builder). */
+export interface BatchFileRow {
+  batchId: string
+  idx: number
+  fileName: string
+  storedPath: string | null
+  mime: string | null
+  sha256: string | null
+  sizeBytes: number | null
+  state: FileState
+  pagesDone: number
+  pageCount: number | null
+  failedPages: number[]
+  reportId: string | null
+  existingReportId: string | null
+  message: string | null
+  retryable: boolean
+}
+
+export interface StoredBatch {
+  id: string
+  profileId: string
+  startedAt: string
+  finishedAt: string | null
+  files: BatchFileRow[]
 }
 
 type Row = Record<string, SQLInputValue>
@@ -595,7 +625,10 @@ export class Store {
       if (report.status === 'confirmed') return
       if (report.status === 'superseded') throw new Error('This report was replaced by an amended report and cannot be confirmed again.')
       this.db.prepare("UPDATE reports SET status = 'confirmed', confirmed_at = ?, pending_note = NULL WHERE id = ?").run(confirmedAt, reportId)
-      this.db.prepare("UPDATE results SET status = 'confirmed' WHERE report_id = ?").run(reportId)
+      // A row Ali answered "skip new" (possible duplicate) stays in the report for the record but is never confirmed.
+      this.db
+        .prepare("UPDATE results SET status = 'confirmed' WHERE report_id = ? AND id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new')")
+        .run(reportId)
       if (report.supersedesReportId)
         this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
       this.markAiOutdated(report.profileId)
@@ -829,6 +862,45 @@ export class Store {
     this.db.prepare('UPDATE reports SET supersedes_report_id = ? WHERE id = ?').run(supersedesReportId, reportId)
   }
 
+  /**
+   * An original stored superseded at import whose amendment was then discarded: back to waiting for review.
+   * Only when none of its results was ever confirmed (it never fed charts). True when it was restored.
+   */
+  restoreUnconfirmedOriginal(reportId: string): boolean {
+    const res = this.db
+      .prepare(
+        `UPDATE reports SET status = 'pending_review' WHERE id = ? AND status = 'superseded' AND confirmed_at IS NULL
+         AND NOT EXISTS (SELECT 1 FROM results WHERE report_id = ? AND status = 'confirmed')`
+      )
+      .run(reportId, reportId)
+    return Number(res.changes) === 1
+  }
+
+  /** Report-level facts read again (a header page recovered by Retry). Only the given fields change. */
+  updateReportHeader(
+    reportId: string,
+    patch: { labName?: string; labLocation?: string | null; accession?: string | null; reportDate?: string | null; collectedAt?: string; layoutKey?: string | null; extract?: ReportExtract }
+  ): void {
+    const cols: Record<string, string> = {
+      labName: 'lab_name',
+      labLocation: 'lab_location',
+      accession: 'accession',
+      reportDate: 'report_date',
+      collectedAt: 'collected_at',
+      layoutKey: 'layout_key',
+      extract: 'extract_json'
+    }
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === undefined || !cols[k]) continue
+      const value = k === 'extract' ? JSON.stringify(v) : (v as string | null)
+      this.db.prepare(`UPDATE reports SET ${cols[k]} = ? WHERE id = ?`).run(value, reportId)
+    }
+  }
+
+  deleteDateQuestion(reportId: string, field: DateQuestion['field']): void {
+    this.db.prepare('DELETE FROM date_questions WHERE report_id = ? AND field = ?').run(reportId, field)
+  }
+
   /** Sets the working collection or report date (an answer to a date question). */
   setReportDate(reportId: string, field: 'collectedAt' | 'reportDate', iso: string): void {
     const column = field === 'collectedAt' ? 'collected_at' : 'report_date'
@@ -931,6 +1003,104 @@ export class Store {
     return new Map(rows.map((r) => [String(r.test_id), String(r.unit)]))
   }
 
+  // ---------- import batches (Stage 2, batches builder) ----------
+
+  createBatch(profileId: string): { id: string; startedAt: string } {
+    const id = randomUUID()
+    const startedAt = now()
+    this.db.prepare('INSERT INTO import_batches (id, profile_id, started_at) VALUES (?, ?, ?)').run(id, profileId, startedAt)
+    return { id, startedAt }
+  }
+
+  addBatchFile(f: Omit<BatchFileRow, 'pagesDone' | 'pageCount' | 'failedPages' | 'reportId' | 'existingReportId'>): void {
+    this.db
+      .prepare(`INSERT INTO import_batch_files (batch_id, idx, file_name, stored_path, mime, sha256, size_bytes, state, message, retryable)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(f.batchId, f.idx, f.fileName, f.storedPath, f.mime, f.sha256, f.sizeBytes, f.state, f.message, f.retryable ? 1 : 0)
+  }
+
+  updateBatchFile(batchId: string, idx: number, patch: Partial<Omit<BatchFileRow, 'batchId' | 'idx' | 'fileName'>>): void {
+    const cols: Record<string, (v: unknown) => SQLInputValue> = {
+      storedPath: (v) => (v as string | null) ?? null,
+      mime: (v) => (v as string | null) ?? null,
+      sha256: (v) => (v as string | null) ?? null,
+      sizeBytes: (v) => (v as number | null) ?? null,
+      state: (v) => v as string,
+      pagesDone: (v) => v as number,
+      pageCount: (v) => (v as number | null) ?? null,
+      failedPages: (v) => JSON.stringify(v ?? []),
+      reportId: (v) => (v as string | null) ?? null,
+      existingReportId: (v) => (v as string | null) ?? null,
+      message: (v) => (v as string | null) ?? null,
+      retryable: (v) => (v ? 1 : 0)
+    }
+    const names: Record<string, string> = {
+      storedPath: 'stored_path', sizeBytes: 'size_bytes', pagesDone: 'pages_done', pageCount: 'page_count',
+      failedPages: 'failed_pages_json', reportId: 'report_id', existingReportId: 'existing_report_id'
+    }
+    const keys = Object.keys(patch).filter((k) => k in cols)
+    if (keys.length === 0) return
+    const sets = keys.map((k) => `${names[k] ?? k} = ?`).join(', ')
+    const vals = keys.map((k) => cols[k]((patch as Record<string, unknown>)[k]))
+    this.db.prepare(`UPDATE import_batch_files SET ${sets} WHERE batch_id = ? AND idx = ?`).run(...vals, batchId, idx)
+  }
+
+  finishBatch(batchId: string): void {
+    this.db.prepare('UPDATE import_batches SET finished_at = ? WHERE id = ?').run(now(), batchId)
+  }
+
+  getBatch(batchId: string): StoredBatch | null {
+    const b = this.db.prepare('SELECT * FROM import_batches WHERE id = ?').get(batchId) as Row | undefined
+    if (!b) return null
+    const files = (this.db.prepare('SELECT * FROM import_batch_files WHERE batch_id = ? ORDER BY idx').all(batchId) as Row[]).map(
+      (r): BatchFileRow => ({
+        batchId: String(r.batch_id),
+        idx: Number(r.idx),
+        fileName: String(r.file_name),
+        storedPath: str(r.stored_path),
+        mime: str(r.mime),
+        sha256: str(r.sha256),
+        sizeBytes: r.size_bytes === null ? null : Number(r.size_bytes),
+        state: String(r.state) as FileState,
+        pagesDone: Number(r.pages_done),
+        pageCount: r.page_count === null ? null : Number(r.page_count),
+        failedPages: JSON.parse(String(r.failed_pages_json ?? '[]')) as number[],
+        reportId: str(r.report_id),
+        existingReportId: str(r.existing_report_id),
+        message: str(r.message),
+        retryable: Number(r.retryable) === 1
+      })
+    )
+    return { id: String(b.id), profileId: String(b.profile_id), startedAt: String(b.started_at), finishedAt: str(b.finished_at), files }
+  }
+
+  listBatchIds(profileId?: string): string[] {
+    const rows = (
+      profileId
+        ? this.db.prepare('SELECT id FROM import_batches WHERE profile_id = ? ORDER BY started_at').all(profileId)
+        : this.db.prepare('SELECT id FROM import_batches ORDER BY started_at').all()
+    ) as Row[]
+    return rows.map((r) => String(r.id))
+  }
+
+  deleteBatch(batchId: string): void {
+    this.db.prepare('DELETE FROM import_batches WHERE id = ?').run(batchId)
+  }
+
+  /** Moves a pending result to a new printed-order position (Retry adds the rows of re-read pages in page order). */
+  setResultPosition(resultId: string, position: number): void {
+    this.db.prepare('UPDATE results SET position = ? WHERE id = ?').run(position, resultId)
+  }
+
+  /** True when another batch file or a source file still uses this stored path. */
+  storedPathInUse(storedPath: string, except: { batchId: string; idx: number }): boolean {
+    const a = this.db.prepare('SELECT COUNT(*) AS n FROM source_files WHERE stored_path = ?').get(storedPath) as Row
+    const b = this.db
+      .prepare('SELECT COUNT(*) AS n FROM import_batch_files WHERE stored_path = ? AND NOT (batch_id = ? AND idx = ?)')
+      .get(storedPath, except.batchId, except.idx) as Row
+    return Number(a.n) + Number(b.n) > 0
+  }
+
   // ---------- reminders and timeline (minimal, for later stages) ----------
 
   addRetestReminder(input: { profileId: string; testId: string; dueDate: string; note?: string | null }): string {
@@ -965,5 +1135,192 @@ export class Store {
       .prepare('INSERT INTO timeline_events (id, profile_id, kind, title, starts_at, ends_at, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, input.profileId, input.kind, input.title, input.startsAt, input.endsAt ?? null, input.details ?? null, now())
     return id
+  }
+
+  // ---------- Stage 2: duplicates and amendments (migration 5) ----------
+
+  /** Every report in a profile with this accession number (any status), newest first. */
+  reportsByAccession(profileId: string, accession: string): StoredReport[] {
+    const rows = this.db
+      .prepare('SELECT * FROM reports WHERE profile_id = ? AND accession = ? ORDER BY created_at DESC, rowid DESC')
+      .all(profileId, accession) as Row[]
+    return rows.map(toReport)
+  }
+
+  /** Records Ali's answer to a possible-duplicate question (replacing an earlier answer). Nothing is merged or deleted. */
+  saveDuplicateAnswer(resultId: string, existingResultId: string, answer: 'keep_both' | 'skip_new'): void {
+    this.db
+      .prepare(`INSERT INTO duplicate_answers (result_id, existing_result_id, answer, answered_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(result_id) DO UPDATE SET existing_result_id = excluded.existing_result_id, answer = excluded.answer, answered_at = excluded.answered_at`)
+      .run(resultId, existingResultId, answer, now())
+  }
+
+  /** Answers for one report's rows: result id -> answer and the result it was compared with. */
+  duplicateAnswers(reportId: string): Map<string, { existingResultId: string; answer: 'keep_both' | 'skip_new' }> {
+    const rows = this.db
+      .prepare('SELECT d.* FROM duplicate_answers d JOIN results r ON r.id = d.result_id WHERE r.report_id = ?')
+      .all(reportId) as Row[]
+    return new Map(rows.map((r) => [String(r.result_id), { existingResultId: String(r.existing_result_id), answer: String(r.answer) as 'keep_both' | 'skip_new' }]))
+  }
+
+  // ---------- AI vision cross-check (Stage 2, vision builder) ----------
+
+  /** Stores the report's AI check state and its one plain sentence. */
+  setAiCheck(reportId: string, state: import('../../shared/types').AiCheckState, message: string | null): void {
+    this.db.prepare('UPDATE reports SET ai_check_state = ?, ai_check_message = ?, ai_check_at = ? WHERE id = ?').run(state, message, now(), reportId)
+  }
+
+  /** Every check left 'running' becomes 'failed' with this message (app start: no check can still be running). */
+  failRunningAiChecks(message: string): number {
+    const res = this.db.prepare("UPDATE reports SET ai_check_state = 'failed', ai_check_message = ?, ai_check_at = ? WHERE ai_check_state = 'running'").run(message, now())
+    return Number(res.changes)
+  }
+
+  /** The report's AI check state, or null when none was stored (text PDFs from Stage 1). */
+  getAiCheck(reportId: string): { state: import('../../shared/types').AiCheckState; message: string | null } | null {
+    const r = this.db.prepare('SELECT ai_check_state, ai_check_message FROM reports WHERE id = ?').get(reportId) as Row | undefined
+    if (!r || r.ai_check_state === null || r.ai_check_state === undefined) return null
+    return { state: String(r.ai_check_state) as import('../../shared/types').AiCheckState, message: str(r.ai_check_message) }
+  }
+
+  /** Which readers found a row, the other reader's differing fields, and the OCR confidence. */
+  setResultReading(
+    resultId: string,
+    info: { readBy: import('../../shared/types').ReaderName[]; readOnce: boolean; otherReading: import('../../shared/types').OtherReading | null; confidence: number | null }
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO result_readings (result_id, read_by, read_once, other_json, confidence) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(result_id) DO UPDATE SET read_by = excluded.read_by, read_once = excluded.read_once, other_json = excluded.other_json, confidence = excluded.confidence`
+      )
+      .run(resultId, JSON.stringify(info.readBy), info.readOnce ? 1 : 0, info.otherReading ? JSON.stringify(info.otherReading) : null, info.confidence)
+  }
+
+  /** Reading info of every row of a report that has one, by result id. Rows without one are printed PDF text. */
+  listResultReadings(reportId: string): Map<
+    string,
+    { readBy: import('../../shared/types').ReaderName[]; readOnce: boolean; otherReading: import('../../shared/types').OtherReading | null; confidence: number | null }
+  > {
+    const rows = this.db
+      .prepare('SELECT x.* FROM result_readings x JOIN results r ON r.id = x.result_id WHERE r.report_id = ?')
+      .all(reportId) as Row[]
+    return new Map(
+      rows.map((r) => [
+        String(r.result_id),
+        {
+          readBy: JSON.parse(String(r.read_by)),
+          readOnce: Number(r.read_once) === 1,
+          otherReading: r.other_json ? JSON.parse(String(r.other_json)) : null,
+          confidence: num(r.confidence)
+        }
+      ])
+    )
+  }
+
+  // ---------- report pages and page images (Stage 2, images+OCR builder; migration 3) ----------
+
+  /** Stores (or replaces) one page row of a report. */
+  saveReportPage(p: StoredReportPage): void {
+    this.db
+      .prepare(
+        `INSERT INTO report_pages (report_id, page, view, reader, image_id, image_path, failed, reading_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(report_id, page) DO UPDATE SET view = excluded.view, reader = excluded.reader, image_id = excluded.image_id,
+           image_path = excluded.image_path, failed = excluded.failed, reading_json = excluded.reading_json`
+      )
+      .run(p.reportId, p.page, p.view, p.reader, p.imageId, p.imagePath, p.failed, p.readingJson)
+  }
+
+  /** A report's page rows in page order (none for reports imported before Stage 2). */
+  listReportPages(reportId: string): StoredReportPage[] {
+    const rows = this.db.prepare('SELECT * FROM report_pages WHERE report_id = ? ORDER BY page').all(reportId) as Row[]
+    return rows.map(reportPageRow)
+  }
+
+  getReportPage(reportId: string, page: number): StoredReportPage | null {
+    const r = this.db.prepare('SELECT * FROM report_pages WHERE report_id = ? AND page = ?').get(reportId, page) as Row | undefined
+    return r ? reportPageRow(r) : null
+  }
+
+  /** The page row holding a stored page image, or null. */
+  findPageImage(imageId: string): StoredReportPage | null {
+    const r = this.db.prepare('SELECT * FROM report_pages WHERE image_id = ?').get(imageId) as Row | undefined
+    return r ? reportPageRow(r) : null
+  }
+
+  // ---------- printed lines not read (Stage 2, N-014; migration 8) ----------
+
+  /** A report's unread lines in page order. */
+  listUnreadLines(reportId: string): StoredUnreadLine[] {
+    const rows = this.db.prepare('SELECT * FROM report_unread_lines WHERE report_id = ? ORDER BY position').all(reportId) as Row[]
+    return rows.map(unreadLineRow)
+  }
+
+  getUnreadLine(id: string): StoredUnreadLine | null {
+    const r = this.db.prepare('SELECT * FROM report_unread_lines WHERE id = ?').get(id) as Row | undefined
+    return r ? unreadLineRow(r) : null
+  }
+
+  /** Replaces a report's unread lines with this list (ids kept for lines that stay, so answers stay with them). */
+  replaceUnreadLines(reportId: string, lines: StoredUnreadLine[]): void {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM report_unread_lines WHERE report_id = ?').run(reportId)
+      const ins = this.db.prepare(
+        'INSERT INTO report_unread_lines (id, report_id, position, page, box_json, text, answer, result_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      lines.forEach((l, i) => ins.run(l.id, reportId, i, l.page, JSON.stringify(l.box), l.text, l.answer, l.resultId))
+    })
+  }
+
+  answerUnreadLine(id: string, answer: 'dismissed' | 'added', resultId: string | null): void {
+    this.db.prepare('UPDATE report_unread_lines SET answer = ?, result_id = ? WHERE id = ?').run(answer, resultId, id)
+  }
+}
+
+/** A printed line holding a number that no row covers (migration 8). */
+export interface StoredUnreadLine {
+  id: string
+  reportId: string
+  page: number
+  box: import('../../shared/types').SourceBox
+  text: string
+  answer: 'dismissed' | 'added' | null
+  resultId: string | null
+}
+
+function unreadLineRow(r: Row): StoredUnreadLine {
+  return {
+    id: String(r.id),
+    reportId: String(r.report_id),
+    page: Number(r.page),
+    box: JSON.parse(String(r.box_json)),
+    text: String(r.text),
+    answer: (str(r.answer) as StoredUnreadLine['answer']) ?? null,
+    resultId: str(r.result_id)
+  }
+}
+
+/** One page of an imported report as stored (migration 3). */
+export interface StoredReportPage {
+  reportId: string
+  page: number
+  view: 'pdf' | 'image'
+  reader: 'text' | 'ocr'
+  imageId: string | null
+  /** Relative to <dataDir>/files/. */
+  imagePath: string | null
+  failed: string | null
+  readingJson: string | null
+}
+
+function reportPageRow(r: Row): StoredReportPage {
+  return {
+    reportId: String(r.report_id),
+    page: Number(r.page),
+    view: String(r.view) as StoredReportPage['view'],
+    reader: String(r.reader) as StoredReportPage['reader'],
+    imageId: str(r.image_id),
+    imagePath: str(r.image_path),
+    failed: str(r.failed),
+    readingJson: str(r.reading_json)
   }
 }

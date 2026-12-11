@@ -1,104 +1,330 @@
-// Import: the per-file progress dialog, the window-wide drop target, and the small "create a profile"
-// form shown when there is no profile to import into. All in the app's own dialogs.
-import { useState } from 'react'
+// Import: batches of files with live progress (per file and per page), Retry for what failed, the window-wide
+// drop target, and the small "create a profile" form shown when there is no profile to import into.
+// All in the app's own dialogs. The import state lives in useImports so App only wires it up.
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { CircleAlert, CircleCheck, Copy, FileText, FileX, LoaderCircle, RefreshCw, Upload } from 'lucide-react'
-import type { ImportFile, ImportOutcome, NewProfile, Sex } from '../../../shared/types'
+import type { BatchProgress, FileState, ImportFile, ImportOutcome, NewProfile, Sex } from '../../../shared/types'
+import { getApi } from '../api'
+import { errorText } from '../lib/errors'
 import { plural } from '../lib/format'
 import { Dialog } from './Dialog'
 
-export interface ImportItem {
+/** One batch as the dialog shows it: files from this session, or a batch left unfinished earlier. */
+export interface ImportRun {
   key: string
-  file: ImportFile
-  /** The profile that was open when the file was dropped; the import always goes there, even if the user switches profile meanwhile. */
   profileId: string
-  state: 'waiting' | 'reading' | 'done'
-  outcome: ImportOutcome | null
+  fileNames: string[]
+  /** Live state from the main process; null until the first progress event (or with no progress events at all). */
+  batch: BatchProgress | null
+  /** Outcomes by file index, as import.files / import.retry return them (they carry the result counts). */
+  outcomes: Record<number, ImportOutcome>
+  phase: 'queued' | 'running' | 'idle'
+  /** Found unfinished when the app started. */
+  earlier: boolean
 }
 
-function ItemStatus({ item, onRetry, onReview }: { item: ImportItem; onRetry: () => void; onReview: (reportId: string) => void }) {
-  const o = item.outcome
-  if (item.state === 'waiting') return <span className="caption">Waiting</span>
-  if (item.state === 'reading' || !o)
-    return (
-      <span className="import-state">
-        <LoaderCircle aria-hidden="true" size={16} className="spin" />
-        Reading…
-      </span>
-    )
-  switch (o.kind) {
-    case 'imported':
+/** One file row of a run. */
+export interface FileRow {
+  index: number
+  fileName: string
+  state: FileState
+  pagesDone: number
+  pageCount: number | null
+  failedPages: number[]
+  reportId: string | null
+  message: string | null
+  rows: number | null
+  needsReview: number | null
+  retryable: boolean
+  /** From the main process (FileProgress.canRetry): exactly what Retry redoes. */
+  serverRetry?: boolean
+}
+
+const OUTCOME_STATE: Record<ImportOutcome['kind'], FileState> = { imported: 'done', duplicate_file: 'duplicate', unsupported: 'unsupported', failed: 'failed' }
+const FINAL = new Set<FileState>(['done', 'failed', 'duplicate', 'unsupported', 'interrupted'])
+
+export function fileRows(run: ImportRun): FileRow[] {
+  const blank = (index: number, fileName: string, state: FileState): FileRow => ({
+    index, fileName, state, pagesDone: 0, pageCount: null, failedPages: [], reportId: null, message: null, rows: null, needsReview: null, retryable: false
+  })
+  const withOutcome = (row: FileRow, o: ImportOutcome | undefined): FileRow => {
+    if (!o) return row
+    if (o.kind === 'imported') return { ...row, rows: o.rows, needsReview: o.needsReview, reportId: row.reportId ?? o.reportId }
+    if (o.kind === 'failed') return { ...row, retryable: o.retryable }
+    return row
+  }
+  if (run.batch) {
+    return run.batch.files.map((f) => {
+      // The main process says what Retry would redo; an outcome never overrides it.
+      const { canRetry: serverRetry, ...rest } = f
+      const row: FileRow = { ...blank(f.index, f.fileName, f.state), ...rest, rows: null, needsReview: null, retryable: f.state === 'failed' }
+      const withO = withOutcome(row, run.outcomes[f.index])
+      return serverRetry === undefined ? withO : { ...withO, retryable: serverRetry, serverRetry }
+    })
+  }
+  // No progress events (yet): what the outcomes say, the first unfinished file reading, the rest waiting.
+  let first = run.phase === 'running'
+  return run.fileNames.map((name, i) => {
+    const o = run.outcomes[i]
+    if (o) {
+      const row = blank(i, name, OUTCOME_STATE[o.kind])
+      return withOutcome({ ...row, message: 'message' in o ? (o.message ?? null) : null, failedPages: o.kind === 'imported' ? (o.failedPages ?? []) : [] }, o)
+    }
+    const state: FileState = first ? 'reading' : 'waiting'
+    first = false
+    return blank(i, name, state)
+  })
+}
+
+/** Something Retry can redo: an interrupted or retryable failed file, or pages that could not be read. */
+export const canRetry = (r: FileRow): boolean =>
+  r.serverRetry ?? (r.state === 'interrupted' || (r.state === 'failed' && r.retryable) || (r.state === 'done' && r.failedPages.length > 0))
+
+export function importSummary(rows: FileRow[]): string {
+  const finished = rows.filter((r) => FINAL.has(r.state)).length
+  if (finished < rows.length) return `Importing ${finished + 1} of ${plural(rows.length, 'file', 'files')}`
+  const count = (s: FileState): number => rows.filter((r) => r.state === s).length
+  const partly = rows.filter((r) => r.state === 'done' && r.failedPages.length > 0).length
+  const parts = [
+    count('done') && `${count('done')} imported`,
+    partly && `${partly} with pages missing`,
+    count('duplicate') && `${count('duplicate')} already imported`,
+    count('unsupported') && `${count('unsupported')} not supported`,
+    count('failed') && `${count('failed')} couldn't be imported`,
+    count('interrupted') && `${count('interrupted')} not finished`
+  ].filter(Boolean)
+  return parts.join(', ')
+}
+
+/** "Reading page 2 of 3" while a multi-page file is read. */
+export function readingText(r: Pick<FileRow, 'pagesDone' | 'pageCount'>): string {
+  if (!r.pageCount || r.pageCount < 2) return 'Reading…'
+  return `Reading page ${Math.min(r.pagesDone + 1, r.pageCount)} of ${r.pageCount}…`
+}
+
+const isActive = (run: ImportRun): boolean => run.phase !== 'idle'
+
+/** The import state for App: start a batch, live progress, Retry and Clear, and batches left unfinished earlier. */
+export function useImports(opts: { profileId: string | null; onChanged: () => Promise<void> | void; onOpen: () => void }) {
+  const [runs, setRuns] = useState<ImportRun[]>([])
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const seq = useRef(0)
+  const { onChanged, onOpen } = opts
+  const optsRef = useRef({ onChanged, onOpen })
+  optsRef.current = { onChanged, onOpen }
+
+  const patch = useCallback((key: string, fn: (r: ImportRun) => ImportRun) => setRuns((list) => list.map((r) => (r.key === key ? fn(r) : r))), [])
+
+  // Live progress: update the run that owns the batch, or bind it to the run that is waiting for its first event.
+  useEffect(() => {
+    let off: (() => void) | null = null
+    let gone = false
+    void getApi().then((api) => {
+      if (gone) return
+      off = api.import.onProgress((b) =>
+        setRuns((list) => {
+          let i = list.findIndex((r) => r.batch?.batchId === b.batchId)
+          if (i < 0) i = list.findIndex((r) => r.phase === 'running' && !r.batch && r.profileId === b.profileId && r.fileNames.length === b.files.length)
+          if (i < 0) return list
+          return list.map((r, k) => (k === i ? { ...r, batch: b } : r))
+        })
+      )
+    })
+    return () => {
+      gone = true
+      off?.()
+    }
+  }, [])
+
+  // Batches a previous run of the app left with failed or interrupted files.
+  useEffect(() => {
+    const profileId = opts.profileId
+    if (!profileId) return
+    let gone = false
+    void getApi()
+      .then((api) => api.import.unfinished(profileId))
+      .then((batches) => {
+        if (gone) return
+        setRuns((list) => {
+          const known = new Set(list.map((r) => r.batch?.batchId))
+          const fresh = batches
+            .filter((b) => !known.has(b.batchId))
+            .map((b): ImportRun => ({ key: `b${b.batchId}`, profileId, fileNames: b.files.map((f) => f.fileName), batch: b, outcomes: {}, phase: 'idle', earlier: true }))
+          return fresh.length ? [...list.filter((r) => r.profileId === profileId || isActive(r)), ...fresh] : list
+        })
+        if (batches.length) optsRef.current.onOpen()
+      })
+      .catch(() => {
+        // Not being able to list old batches never blocks the app; new imports still work.
+      })
+    return () => {
+      gone = true
+    }
+  }, [opts.profileId])
+
+  const enqueue = useCallback((key: string, work: () => Promise<void>) => {
+    queue.current = queue.current.then(async () => {
+      patch(key, (r) => ({ ...r, phase: 'running' }))
+      try {
+        await work()
+      } finally {
+        patch(key, (r) => ({ ...r, phase: 'idle' }))
+        await optsRef.current.onChanged()
+      }
+    })
+  }, [patch])
+
+  const start = useCallback(
+    (files: ImportFile[], profileId: string) => {
+      if (!files.length) return
+      const key = `r${++seq.current}`
+      const run: ImportRun = { key, profileId, fileNames: files.map((f) => f.name), batch: null, outcomes: {}, phase: 'queued', earlier: false }
+      // Keep running batches and anything still to retry; finished clean batches make way.
+      setRuns((list) => [...list.filter((r) => isActive(r) || fileRows(r).some(canRetry)), run])
+      optsRef.current.onOpen()
+      enqueue(key, async () => {
+        let outcomes: ImportOutcome[]
+        try {
+          outcomes = await (await getApi()).import.files(profileId, files)
+        } catch (e) {
+          outcomes = files.map((f) => ({ kind: 'failed', fileName: f.name, message: errorText(e), retryable: false }))
+        }
+        patch(key, (r) => ({ ...r, outcomes: Object.fromEntries(outcomes.map((o, i) => [i, o])) }))
+      })
+    },
+    [enqueue, patch]
+  )
+
+  const retry = useCallback(
+    (key: string) => {
+      const run = runs.find((r) => r.key === key)
+      const batchId = run?.batch?.batchId
+      if (!run || !batchId || isActive(run)) return
+      // Outcomes come back in file order for the files Retry redoes (the main process's own list, see canRetry).
+      const redo = fileRows(run).filter(canRetry).map((r) => r.index)
+      patch(key, (r) => ({ ...r, phase: 'queued' }))
+      enqueue(key, async () => {
+        try {
+          const outcomes = await (await getApi()).import.retry(batchId)
+          patch(key, (r) => {
+            const next = { ...r.outcomes }
+            outcomes.forEach((o, i) => {
+              if (redo[i] !== undefined) next[redo[i]] = o
+            })
+            return { ...r, outcomes: next }
+          })
+        } catch (e) {
+          patch(key, (r) => ({
+            ...r,
+            batch: r.batch && { ...r.batch, files: r.batch.files.map((f) => (redo.includes(f.index) ? { ...f, state: 'failed', message: errorText(e) } : f)) }
+          }))
+        }
+      })
+    },
+    [runs, enqueue, patch]
+  )
+
+  const dismiss = useCallback(
+    async (key: string) => {
+      const run = runs.find((r) => r.key === key)
+      if (!run || isActive(run)) return
+      if (run.batch) await (await getApi()).import.dismiss(run.batch.batchId)
+      setRuns((list) => list.filter((r) => r.key !== key))
+    },
+    [runs]
+  )
+
+  const waitingFiles = runs.filter(isActive).reduce((n, r) => n + fileRows(r).filter((f) => !FINAL.has(f.state)).length, 0)
+  return { runs, start, retry, dismiss, running: runs.some(isActive), waitingFiles }
+}
+
+function RowStatus({ row, onReview }: { row: FileRow; onReview: (reportId: string) => void }) {
+  switch (row.state) {
+    case 'waiting':
+      return <span className="caption">Waiting</span>
+    case 'reading':
+    case 'checking':
+      return (
+        <span className="import-state">
+          <LoaderCircle aria-hidden="true" size={16} className="spin" />
+          {row.state === 'checking' ? 'Checking the reading with AI…' : readingText(row)}
+        </span>
+      )
+    case 'done':
       return (
         <>
           <span className="import-state">
             <CircleCheck aria-hidden="true" size={16} className="ok-icon" />
-            Imported: {plural(o.rows, 'result', 'results')}
-            {o.needsReview > 0 ? `, ${o.needsReview} to check` : ''}
+            {row.rows === null ? 'Imported' : `Imported: ${plural(row.rows, 'result', 'results')}${row.needsReview ? `, ${row.needsReview} to check` : ''}`}
           </span>
-          <button type="button" className="btn btn-ink" onClick={() => onReview(o.reportId)} aria-label={`Review ${o.fileName}`}>
-            Review
-          </button>
+          {row.reportId && (
+            <button type="button" className="btn btn-ink" onClick={() => onReview(row.reportId!)} aria-label={`Review ${row.fileName}`}>
+              Review
+            </button>
+          )}
+          {row.failedPages.length > 0 && row.message && (
+            <span className="import-state import-failed import-note">
+              <CircleAlert aria-hidden="true" size={16} />
+              {row.message}
+            </span>
+          )}
         </>
       )
-    case 'duplicate_file':
+    case 'duplicate':
       return (
         <span className="import-state">
           <Copy aria-hidden="true" size={16} />
-          Already imported into this profile. Nothing added.
+          {row.message ?? 'Already imported into this profile. Nothing added.'}
         </span>
       )
     case 'unsupported':
       return (
         <span className="import-state">
           <FileX aria-hidden="true" size={16} />
-          Not supported yet. {o.message}
+          Not supported. {row.message}
         </span>
       )
     case 'failed':
       return (
-        <>
-          <span className="import-state import-failed">
-            <CircleAlert aria-hidden="true" size={16} />
-            Not imported. {o.message}
-          </span>
-          {o.retryable && (
-            <button type="button" className="btn btn-secondary" onClick={onRetry} aria-label={`Retry ${o.fileName}`}>
-              <RefreshCw aria-hidden="true" size={16} />
-              Retry
-            </button>
-          )}
-        </>
+        <span className="import-state import-failed">
+          <CircleAlert aria-hidden="true" size={16} />
+          Not imported. {row.message}
+        </span>
+      )
+    case 'interrupted':
+      return (
+        <span className="import-state import-failed">
+          <CircleAlert aria-hidden="true" size={16} />
+          Not finished. {row.message}
+        </span>
       )
   }
 }
 
-export function importSummary(items: ImportItem[]): string {
-  const done = items.filter((i) => i.state === 'done')
-  if (done.length < items.length) return `Importing ${done.length + 1} of ${plural(items.length, 'file', 'files')}`
-  const count = (k: ImportOutcome['kind']): number => done.filter((i) => i.outcome?.kind === k).length
-  const parts = [
-    count('imported') && `${count('imported')} imported`,
-    count('duplicate_file') && `${count('duplicate_file')} already imported`,
-    count('unsupported') && `${count('unsupported')} not supported yet`,
-    count('failed') && `${count('failed')} couldn't be imported`
-  ].filter(Boolean)
-  return parts.join(', ')
+/** The state word e2e tests and styles key on (Stage 1 names kept for imported and duplicate files). */
+const DATA_STATE: Record<FileState, string> = {
+  waiting: 'waiting', reading: 'reading', checking: 'checking', done: 'imported', failed: 'failed', duplicate: 'duplicate_file', unsupported: 'unsupported', interrupted: 'interrupted'
 }
 
 export function ImportDialog({
-  items,
+  runs,
   onRetry,
+  onDismiss,
   onReview,
   onClose
 }: {
-  items: ImportItem[]
+  runs: ImportRun[]
   onRetry: (key: string) => void
+  onDismiss: (key: string) => void
   onReview: (reportId: string) => void
   onClose: () => void
 }) {
-  const running = items.some((i) => i.state !== 'done')
+  const running = runs.some(isActive)
+  const all = runs.flatMap(fileRows)
+  const onlyEarlier = runs.every((r) => r.earlier)
   return (
     <Dialog
-      title={running ? 'Importing reports' : 'Import finished'}
+      title={running ? 'Importing reports' : onlyEarlier ? "Imports that didn't finish" : 'Import finished'}
       onClose={onClose}
       size="wide"
       actions={
@@ -108,23 +334,43 @@ export function ImportDialog({
       }
     >
       <p className="import-summary" role="status">
-        {importSummary(items)}
+        {importSummary(all)}
       </p>
       {running && <p className="caption">You can hide this window; importing goes on.</p>}
-      <ul className="import-list" aria-label="Files">
-        {items.map((item) => (
-          <li key={item.key} className="import-item" data-state={item.outcome?.kind ?? item.state}>
-            <FileText aria-hidden="true" size={18} className="review-icon" />
-            <span className="import-name" title={item.file.name}>
-              {item.file.name}
-            </span>
-            <span className="import-status">
-              <ItemStatus item={item} onRetry={() => onRetry(item.key)} onReview={onReview} />
-            </span>
-          </li>
-        ))}
-      </ul>
-      {!running && items.some((i) => i.outcome?.kind === 'imported') && (
+      {runs.map((run) => {
+        const rows = fileRows(run)
+        const retryable = rows.filter(canRetry)
+        return (
+          <section key={run.key} className="import-batch" aria-label={run.earlier ? 'Earlier import' : 'Import'}>
+            {run.earlier && <p className="caption">From an earlier import that didn't finish.</p>}
+            <ul className="import-list" aria-label="Files">
+              {rows.map((row) => (
+                <li key={row.index} className="import-item" data-state={DATA_STATE[row.state]}>
+                  <FileText aria-hidden="true" size={18} className="review-icon" />
+                  <span className="import-name" title={row.fileName}>
+                    {row.fileName}
+                  </span>
+                  <span className="import-status">
+                    <RowStatus row={row} onReview={onReview} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {!isActive(run) && run.batch && retryable.length > 0 && (
+              <div className="import-batch-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => onRetry(run.key)}>
+                  <RefreshCw aria-hidden="true" size={16} />
+                  {retryable.length === 1 ? 'Retry' : `Retry ${retryable.length} files`}
+                </button>
+                <button type="button" className="link-button" onClick={() => onDismiss(run.key)}>
+                  Clear from list
+                </button>
+              </div>
+            )}
+          </section>
+        )
+      })}
+      {!running && all.some((r) => r.state === 'done') && (
         <p className="caption">Imported reports wait for your review. Nothing appears in your results until you confirm it.</p>
       )}
     </Dialog>
@@ -137,7 +383,7 @@ export function DropOverlay() {
       <div className="drop-card">
         <Upload size={28} />
         <p className="drop-title">Drop to import</p>
-        <p className="caption">PDF lab reports. Scans and phone photos can be imported in a later version.</p>
+        <p className="caption">Lab reports as PDF files, scans or phone photos (JPG, PNG or HEIC).</p>
       </div>
     </div>
   )

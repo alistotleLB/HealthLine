@@ -7,6 +7,11 @@ import type {
   AiSummary,
   AiSummaryResult,
   AppInfo,
+  BatchProgress,
+  ManualReportInput,
+  ManualReportOutcome,
+  ManualResultInput,
+  ManualResultOutcome,
   CorrectionInput,
   ImportFile,
   ImportOutcome,
@@ -34,6 +39,22 @@ export interface HealthlineApi {
     pickFiles(): Promise<ImportFile[]>
     /** Imports into the profile as pending reports. One outcome per file, in order; a failure never undoes the others. */
     files(profileId: string, files: ImportFile[]): Promise<ImportOutcome[]>
+    /** Live progress of running batches (per file and per page). Returns an unsubscribe function. */
+    onProgress(listener: (batch: BatchProgress) => void): () => void
+    /** Batches with failed or interrupted items (kept across restarts). */
+    unfinished(profileId: string): Promise<BatchProgress[]>
+    /** Redoes only the failed or interrupted files and pages of a batch; finished files are left alone. */
+    retry(batchId: string): Promise<ImportOutcome[]>
+    /** Clears a batch's failed items from the list without retrying. */
+    dismiss(batchId: string): Promise<void>
+  }
+  manual: {
+    /** confirmed=false runs the checks first; confirmed=true saves despite plausibility/duplicate notes. */
+    add(input: ManualResultInput, confirmed: boolean): Promise<ManualResultOutcome>
+    /** A paper report copied by hand, saved as ONE confirmed report (sourceKind 'manual').
+     *  confirmed=false only checks every line (nothing saved); confirmed=true saves the typed lines when each is
+     *  clear or marked right, else returns the checks again. Empty lines are left out. */
+    addReport(input: ManualReportInput, confirmed: boolean): Promise<ManualReportOutcome>
   }
   review: {
     get(reportId: string): Promise<ReviewView>
@@ -44,10 +65,17 @@ export interface HealthlineApi {
     confirm(reportId: string, opts: { patientConfirmed: boolean }): Promise<{ confirmed: number }>
     /** Removes a pending report, its results and its stored file. */
     discard(reportId: string): Promise<void>
+    /** Runs the AI vision cross-check on a scanned report's pages now (when it did not run at import). */
+    checkWithAi(reportId: string): Promise<ReviewView>
+    answerDuplicate(reportId: string, resultId: string, answer: 'keep_both' | 'skip_new'): Promise<ReviewView>
+    /** A printed line HealthLine did not read: 'add' makes a row from its text to correct; 'dismissed' = not a result. */
+    answerUnread(reportId: string, id: string, answer: 'dismissed' | 'add'): Promise<ReviewView>
   }
   files: {
     /** The stored original, unchanged, for the page viewer. */
     original(sourceFileId: string): Promise<{ mime: string; name: string; bytes: ArrayBuffer }>
+    /** A straightened page image (PNG) made from a scan or photo, as the readers saw it. */
+    pageImage(imageId: string): Promise<{ mime: string; bytes: ArrayBuffer }>
   }
   history: {
     test(profileId: string, testId: string): Promise<TestHistoryView>
@@ -78,6 +106,16 @@ export const IPC = {
   demoOpen: 'demo:open',
   importPickFiles: 'import:pickFiles',
   importFiles: 'import:files',
+  importProgress: 'import:progress', // main -> renderer event
+  importUnfinished: 'import:unfinished',
+  importRetry: 'import:retry',
+  importDismiss: 'import:dismiss',
+  manualAdd: 'manual:add',
+  manualAddReport: 'manual:addReport',
+  reviewCheckWithAi: 'review:checkWithAi',
+  reviewAnswerDuplicate: 'review:answerDuplicate',
+  reviewAnswerUnread: 'review:answerUnread',
+  filesPageImage: 'files:pageImage',
   reviewGet: 'review:get',
   reviewAccept: 'review:accept',
   reviewCorrect: 'review:correct',

@@ -10,6 +10,10 @@ export interface ModelRequest {
   input: unknown
   /** JSON schema the answer must follow. */
   schema: Record<string, unknown>
+  /** Page images sent before the text (AI vision cross-check). Base64 without a data: prefix. */
+  images?: { mediaType: 'image/png' | 'image/jpeg'; data: string }[]
+  /** Output budget; defaults to the provider's own. */
+  maxTokens?: number
 }
 
 export type ModelResponse = { kind: 'ok'; json: unknown; model: string } | { kind: 'failed'; status: AiStatus }
