@@ -238,7 +238,7 @@ function hasAll(hay: string[], needles: string[]): boolean {
  */
 export function matchTest(label: string, catalogue: TestDef[], labAliases: LabAlias[] = [], ctx: MatchContext = {}): MatchResult {
   const r = matchCore(label, catalogue, labAliases, ctx)
-  if (r.via === 'lab-alias') return r // Ali's own answer for this lab
+  // A lab's remembered answer is checked against this report too ("Glucose" taught as urine glucose, printed in a blood panel).
   const checked = r.testId ? checkFit(r, label, catalogue, ctx) : r
   return checked.testId || checked.candidates.length ? checked : withNearSpellings(checked, label, catalogue)
 }
@@ -268,7 +268,9 @@ function matchCore(label: string, catalogue: TestDef[], labAliases: LabAlias[], 
     const hit = fam.qualifiers.find((q) => hasAll(labelToks, q.tokens))
     // "non fasting" must win over "fasting".
     const nonFasting = fam.qualifiers.find((q) => q.tokens.length > 1 && hasAll(labelToks, q.tokens))
-    const chosen = nonFasting ?? hit
+    // "Insulin (non-fasting)", "pas à jeun": a negated fasting word never selects the fasting test.
+    const negated = labelToks.some((t) => ['non', 'not', 'pas', 'sans', 'without'].includes(t))
+    const chosen = nonFasting ?? (negated ? undefined : hit)
     if (chosen && ids.has(chosen.testId)) return { testId: chosen.testId, candidates: candidates(catalogue, [chosen.testId]), via: 'qualifier' }
     // Otherwise, only the report's own fasting marker may decide.
     const rest = labelToks.filter((t) => !fam.base.some((b) => b.includes(t)))
@@ -375,7 +377,10 @@ const MICROSCOPY_UNIT = /\/\s*(\[?hpf\]?|\[?lpf\]?|champ|c)\s*$/i
 type Context = 'urine' | 'spep' | null
 
 function contextOf(labelToks: string[], ctx: MatchContext): Context {
-  if (isUrineContext(labelToks, ctx.section) || (ctx.unit && MICROSCOPY_UNIT.test(ctx.unit))) return 'urine'
+  if (isUrineContext(labelToks, ctx.section)) return 'urine'
+  // A count per microscope field is urine unless the section names another specimen (stool, CSF, fluid...).
+  const otherSpecimen = /stool|selles?|f(a)?eces|feca|coprolog|csf|lcr|cephalo|liquide|fluid|sputum|crachat|semen|sperm|pleur|ascit|synov/i
+  if (ctx.unit && MICROSCOPY_UNIT.test(ctx.unit) && !(ctx.section && otherSpecimen.test(ctx.section))) return 'urine'
   const sec = ctx.section ? tokens(ctx.section) : []
   if ([...labelToks, ...sec].some((t) => SPEP_WORDS.test(t))) return 'spep'
   return null
@@ -411,6 +416,14 @@ function checkFit(r: MatchResult, label: string, catalogue: TestDef[], ctx: Matc
     const ids = new Set(index.filter((e) => e.testId !== t.id && words.length > 0 && words.every((w) => e.toks.includes(w))).map((e) => e.testId))
     return catalogue.filter((x) => ids.has(x.id))
   }
+  // 0. "hs" printed (high sensitivity, ultrasensible) but the test is the standard one while an hs version exists.
+  if (labelToks.includes('hs') && !index.some((e) => e.testId === t.id && e.toks.includes('hs'))) {
+    const rest = labelToks.filter((w) => w !== 'hs')
+    const hsIds = [...new Set(index.filter((e) => e.testId !== t.id && e.toks.includes('hs') && rest.every((w) => e.toks.includes(w))).map((e) => e.testId))]
+    const hs = catalogue.filter((x) => hsIds.includes(x.id) && unitFits(x, ctx.unit) !== false)
+    if (hs.length === 1) return { testId: hs[0].id, candidates: candidates(catalogue, [hs[0].id]), via: r.via }
+    if (hsIds.length) return ask([...hsIds, t.id])
+  }
   // 1. The report's section says urine or electrophoresis, but the test is not one: never decide.
   if (c && !inContext(t, c)) {
     const twins = related().filter((x) => inContext(x, c) && unitFits(x, ctx.unit) !== false)
@@ -420,9 +433,10 @@ function checkFit(r: MatchResult, label: string, catalogue: TestDef[], ctx: Matc
   if (!c && (t.specimen === 'urine' || t.id.startsWith('spep-'))) return ask([t.id])
   // 3. The printed unit cannot be this test's: a related test it fits (24-hour urine, counts per field), else ask.
   if (unitFits(t, ctx.unit) === false) {
-    const fit = related().filter((x) => (!c || inContext(x, c)) && unitFits(x, ctx.unit) === true)
+    // Without a section, a urine or electrophoresis test is never picked (it needs its section, rule 2).
+    const fit = related().filter((x) => (c ? inContext(x, c) : x.specimen !== 'urine' && !x.id.startsWith('spep-')) && unitFits(x, ctx.unit) === true)
     if (fit.length === 1) return { testId: fit[0].id, candidates: candidates(catalogue, [fit[0].id]), via: r.via }
-    if (t.kind === 'qualitative' || fit.length > 1) return ask([...fit.map((x) => x.id), t.id])
+    return ask([...fit.map((x) => x.id), t.id])
   }
   return r
 }

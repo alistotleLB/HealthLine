@@ -276,9 +276,14 @@ function requireReport(store: Store, reportId: unknown): StoredReport {
  * A row still needs Ali: not accepted, and either never corrected or still carrying a meaning-level issue
  * (correcting another field of an implausible row does not make its value right).
  */
-export function needsChecking(r: Pick<ReviewRow, 'accepted' | 'corrected' | 'issues'>): boolean {
+export function needsChecking(r: Pick<ReviewRow, 'accepted' | 'corrected' | 'issues'> & Partial<Pick<ReviewRow, 'aiSuggested' | 'testId'>>): boolean {
   if (r.accepted) return false
-  return r.corrected.length === 0 || r.issues.some((i) => i.severity === 'meaning')
+  return r.corrected.length === 0 || r.issues.some((i) => i.severity === 'meaning') || aiTestOpen(r)
+}
+
+/** The AI's suggested test is still on the row and Ali has neither accepted it nor chosen a test himself. */
+export function aiTestOpen(r: Partial<Pick<ReviewRow, 'aiSuggested' | 'testId' | 'corrected'>>): boolean {
+  return !!r.aiSuggested && r.testId === r.aiSuggested && !(r.corrected ?? []).includes('test')
 }
 
 export function getReview(store: Store, reportId: string): ReviewView {

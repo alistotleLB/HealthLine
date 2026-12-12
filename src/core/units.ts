@@ -416,6 +416,8 @@ function applyRoute(route: Route, v: number, decimals: number, to: string): { va
     d = Math.max(0, sf - (magnitude(raw) + 1))
     if (route.maxDecimals !== null) d = Math.min(d, route.maxDecimals)
   }
+  // A value that is not zero never rounds to zero ("<1 pmol/L" is "<0.3 pg/mL", not "<0"): the display cap gives way.
+  while (raw !== 0 && roundTo(raw, d) === 0 && d < 6) d++
   return { value: roundTo(raw, d), decimals: d }
 }
 

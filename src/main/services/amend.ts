@@ -18,6 +18,13 @@ const norm = (s: string | null | undefined): string =>
     .replace(/[^\p{L}\p{N}]+/gu, '')
 
 /** Same lab, ignoring case, accents, spaces and punctuation. An unknown lab name on either side counts as the same. */
+/** sameLab, also under the name Ali filed the printed lab as (a renamed or merged lab). */
+function sameLabAs(store: Store, stored: string | null | undefined, printed: string | null | undefined): boolean {
+  if (sameLab(stored, printed)) return true
+  const p = printed?.replace(/\s+/g, ' ').trim()
+  return !!p && sameLab(stored, store.labFor(p))
+}
+
 export function sameLab(a: string | null | undefined, b: string | null | undefined): boolean {
   const x = norm(a)
   const y = norm(b)
@@ -49,7 +56,7 @@ export function identicalReport(store: Store, profileId: string, ext: ExtractedR
   const key = (name: string, text: string): string => `${norm(name)}|${normText(text)}`
   const want = rows.map((r) => key(r.reportedName, r.reportedText)).sort()
   for (const r of store.reportsByAccession(profileId, ext.accession)) {
-    if (!sameLab(r.labName, ext.labName) || isAmended(r) !== ext.amended || !days.includes(r.collectedAt.slice(0, 10))) continue
+    if (!sameLabAs(store, r.labName, ext.labName) || isAmended(r) !== ext.amended || !days.includes(r.collectedAt.slice(0, 10))) continue
     const have = store
       .listReportResults(r.id)
       .map((x) => key(x.reportedName, x.reportedText))
@@ -81,7 +88,7 @@ export interface AmendPlan {
 export function planAmendment(store: Store, profileId: string, ext: ExtractedReport): AmendPlan {
   const none: AmendPlan = { supersedesReportId: null, storeSuperseded: false, linkAmendmentId: null }
   if (!ext.accession) return none
-  const same = store.reportsByAccession(profileId, ext.accession).filter((r) => sameLab(r.labName, ext.labName))
+  const same = store.reportsByAccession(profileId, ext.accession).filter((r) => sameLabAs(store, r.labName, ext.labName))
   if (ext.amended) {
     // The newest report it can replace: a confirmed one first, else one waiting for review.
     const live = same.filter((r) => r.status !== 'superseded')

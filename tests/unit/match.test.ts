@@ -90,3 +90,24 @@ describe('lab aliases and the fasting family', () => {
     expect(canLearnLabAlias('Odd test', 'ferritin')).toBe(true)
   })
 })
+
+// Codex review of 0.5.0 (2026-12-12).
+describe('0.5.1 matcher fixes', () => {
+  it('a negated fasting word never selects fasting insulin', () => {
+    expect(matchTest('Insulin (non-fasting)', CATALOGUE, [], { unit: 'µIU/mL' }).testId).toBeNull()
+    expect(matchTest('Insulin à jeun', CATALOGUE).testId).toBe('insulin-fasting')
+  })
+  it('a lab\'s remembered name is checked against this report\'s section', () => {
+    const al = [{ text: 'Glucose', testId: 'urine-glucose', labName: 'L' }]
+    expect(matchTest('Glucose', CATALOGUE, al, { unit: 'mg/dL', section: 'Chemistry', labName: 'L' }).testId).toBeNull()
+    expect(matchTest('Glucose', CATALOGUE, al, { section: 'Urinalysis', labName: 'L' }).testId).toBe('urine-glucose')
+  })
+  it('a bracketed hs keeps the high-sensitivity test; "TSH us" stays TSH', () => {
+    expect(matchTest('cTnI (hs)', CATALOGUE, [], { unit: 'ng/L' }).testId).toBe('troponin-i-hs')
+    expect(matchTest('TSH us', CATALOGUE, [], { unit: 'mUI/L' }).testId).toBe('tsh')
+  })
+  it('microscopy counts outside urine, and units that cannot be the test\'s, are asked', () => {
+    expect(matchTest('WBC', CATALOGUE, [], { unit: '/HPF', section: 'Stool' }).testId).toBeNull()
+    expect(matchTest('Microalbuminuria', CATALOGUE, [], { unit: 'mg/L', section: 'Urine' }).testId).not.toBe('urine-acr')
+  })
+})

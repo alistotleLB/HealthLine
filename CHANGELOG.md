@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1 (unreleased)
+
+- General performance and stability improvements.
+
 ## 0.5.0 (unreleased)
 
 - About 300 tests recognised: blood counts, hormones, infections, tumour markers, vitamins and more, in English and French.

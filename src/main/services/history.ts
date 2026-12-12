@@ -128,7 +128,7 @@ export function mergeOwnTest(store: Store, profileId: string, ownTestId: string,
   if (!own?.own) throw new Error('That test is not one of your own tests.')
   const into = store.getTest(intoTestId)
   if (!into || into.own) throw new Error('Choose a test from the list.')
-  store.mergeOwnTest(ownTestId, intoTestId)
+  store.mergeOwnTest(ownTestId, intoTestId, profileId)
   return buildTestHistory(store, profileId, intoTestId)
 }
 

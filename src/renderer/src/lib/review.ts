@@ -132,7 +132,9 @@ export function aiCheckSentence(state: AiCheckState, message: string | null): st
  * accepted, or when corrected and no meaning-level issue is left on it.
  */
 export function rowsToAccept(rows: ReviewRow[]): number {
-  return rows.filter((r) => !r.accepted && (r.corrected.length === 0 || r.issues.some((i) => i.severity === 'meaning'))).length
+  return rows.filter(
+    (r) => !r.accepted && (r.corrected.length === 0 || r.issues.some((i) => i.severity === 'meaning') || (!!r.aiSuggested && r.testId === r.aiSuggested && !r.corrected.includes('test')))
+  ).length
 }
 
 /** The review toolbar's count line, e.g. "13 rows · 13 to accept · none flagged". */

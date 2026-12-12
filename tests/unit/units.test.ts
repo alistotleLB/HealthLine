@@ -507,3 +507,13 @@ describe('rules version 2', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 })
+
+// Codex review of 0.5.0 (2026-12-12): a detection limit never rounds to zero.
+describe('0.5.1 conversion rounding', () => {
+  it('keeps "<1 pmol/L" estradiol positive in pg/mL', () => {
+    const r = convertMeasure('estradiol', { value: 1, comparator: '<', unit: 'pmol/L' }, 'pg/mL')
+    if ('error' in r) throw new Error(r.error)
+    expect(r.measure.value).toBeGreaterThan(0)
+    expect(r.measure.comparator).toBe('<')
+  })
+})

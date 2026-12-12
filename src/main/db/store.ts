@@ -579,24 +579,28 @@ export class Store {
   /**
    * Ali says an own test is a known test: its results, display unit and lab aliases move to that test, each lab's
    * printed name is remembered as that lab's alias, and the own test is removed. Returns how many results moved.
+   * Only this profile's results move: another family member's results stay on the own test, which then stays.
    */
-  mergeOwnTest(ownId: string, testId: string, lang: Lang = 'en'): number {
+  mergeOwnTest(ownId: string, testId: string, profileId: string, lang: Lang = 'en'): number {
     const own = this.db.prepare("SELECT id FROM tests WHERE id = ? AND origin = 'own'").get(ownId)
     if (!own) throw new Error('That test is not one of your own tests.')
     if (!this.db.prepare('SELECT 1 FROM tests WHERE id = ?').get(testId) || ownId === testId) throw new Error('Choose a test from the list.')
     return this.transaction(() => {
       const printed = this.db
-        .prepare('SELECT DISTINCT p.lab_name AS lab, r.reported_name AS name FROM results r JOIN reports p ON p.id = r.report_id WHERE r.test_id = ?')
-        .all(ownId) as Row[]
-      const moved = Number(this.db.prepare('UPDATE results SET test_id = ? WHERE test_id = ?').run(testId, ownId).changes)
-      this.db.prepare('UPDATE OR IGNORE display_units SET test_id = ? WHERE test_id = ?').run(testId, ownId)
-      this.db.prepare('UPDATE OR IGNORE test_aliases SET test_id = ? WHERE test_id = ?').run(testId, ownId)
-      this.db.prepare('UPDATE retest_reminders SET test_id = ? WHERE test_id = ?').run(testId, ownId)
+        .prepare('SELECT DISTINCT p.lab_name AS lab, r.reported_name AS name FROM results r JOIN reports p ON p.id = r.report_id WHERE r.test_id = ? AND r.profile_id = ?')
+        .all(ownId, profileId) as Row[]
+      const moved = Number(this.db.prepare('UPDATE results SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId).changes)
+      this.db.prepare('UPDATE OR IGNORE display_units SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
+      this.db.prepare('DELETE FROM display_units WHERE test_id = ? AND profile_id = ?').run(ownId, profileId)
+      this.db.prepare('UPDATE retest_reminders SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
       for (const p of printed) this.addLabAlias(testId, String(p.name), lang, String(p.lab))
-      this.db.prepare('DELETE FROM display_units WHERE test_id = ?').run(ownId)
-      this.db.prepare('DELETE FROM tests WHERE id = ?').run(ownId)
-      const profiles = this.db.prepare('SELECT DISTINCT profile_id FROM results WHERE test_id = ?').all(testId) as Row[]
-      for (const p of profiles) this.markAiOutdated(String(p.profile_id))
+      const othersUseIt = this.db.prepare('SELECT 1 FROM results WHERE test_id = ? LIMIT 1').get(ownId)
+      if (!othersUseIt) {
+        this.db.prepare('UPDATE OR IGNORE test_aliases SET test_id = ? WHERE test_id = ?').run(testId, ownId)
+        this.db.prepare('DELETE FROM test_aliases WHERE test_id = ?').run(ownId)
+        this.db.prepare('DELETE FROM tests WHERE id = ?').run(ownId)
+      }
+      this.markAiOutdated(profileId)
       return moved
     })
   }

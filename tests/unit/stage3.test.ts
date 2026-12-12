@@ -13,6 +13,7 @@ import type { ExtractedReport, ExtractedRow } from '../../src/main/extract/types
 import { buildTestHistory, mergeOwnTest } from '../../src/main/services/history'
 import { importFiles } from '../../src/main/services/import'
 import { answerLab, renameLab } from '../../src/main/services/labs'
+import { planAmendment } from '../../src/main/services/amend'
 import { acceptRows, confirmReport, correctRow, discardReport, getReview, OWN_TEST } from '../../src/main/services/review'
 import type { ImportFile, Profile } from '../../src/shared/types'
 
@@ -234,5 +235,47 @@ describe('lab names (import, edit, merge)', () => {
     renameLab(store, a, 'Hillside Example Medical Laboratory')
     expect(getReview(store, a).report.labName).toBe('Hillside Example Medical Laboratory')
     expect(getReview(store, b).report.labName).toBe('Unknown lab')
+  })
+})
+
+// Codex review of 0.5.0 (2026-12-12): each case below was a confirmed bug.
+describe('0.5.1 fixes', () => {
+  it('joining an own test moves only this profile\'s results', async () => {
+    const lab = 'Hillside Example Medical Laboratory'
+    const a = await importOne(report(lab, '2026-03-10', [{ label: 'Ferritin level XYZ', value: 80, unit: 'ng/mL' }]), 'a.pdf')
+    const own = getReview(store, a).rows[0].testId!
+    confirm(a)
+    const mona = store.createProfile({ name: 'Mona Haddad', dateOfBirth: '1986-05-02', sex: 'female' })
+    const deps = { extract: vi.fn(async () => report(lab, '2026-04-10', [{ label: 'Ferritin level XYZ', value: 40, unit: 'ng/mL' }])) }
+    const [o] = await importFiles(store, mona.id, [file('m.pdf')], deps)
+    if (o.kind !== 'imported') throw new Error('not imported')
+    expect(getReview(store, o.reportId).rows[0].testId).toBe(own)
+    mergeOwnTest(store, rami.id, own, 'ferritin')
+    expect(getReview(store, o.reportId).rows[0].testId).toBe(own) // Mona's result stays
+    expect(store.getTest(own)?.own).toBe(true)
+    expect(buildTestHistory(store, rami.id, 'ferritin').points).toHaveLength(1)
+  })
+
+  it('an AI-suggested test is not confirmed by correcting another field of the row', async () => {
+    const a = await importOne(report('Hillside Example Medical Laboratory', '2026-03-10', [{ label: 'White cell count', value: 6, unit: '10^3/uL', candidates: ['wbc', 'platelets'] }]), 'a.pdf', true)
+    const row = getReview(store, a).rows[0]
+    correctRow(store, { reportId: a, resultId: row.resultId, field: 'ref', value: '4 - 11' })
+    expect(() => confirmReport(store, a, { patientConfirmed: false })).toThrow()
+    correctRow(store, { reportId: a, resultId: row.resultId, field: 'test', value: 'platelets' })
+    confirmReport(store, a, { patientConfirmed: false })
+    expect(getReview(store, a).report.status).toBe('confirmed')
+  })
+
+  it('a renamed lab still finds its duplicates and amendments under the printed name', async () => {
+    const lab = 'Hillside Example Medical Laboratory'
+    const rows = [{ label: 'Ferritin', value: 80, unit: 'ng/mL', testId: 'ferritin' }]
+    const first = { ...report(lab, '2026-03-10', rows), accession: 'HS-1' }
+    const a = await importOne(first, 'a.pdf')
+    confirm(a)
+    renameLab(store, a, 'Valley Diagnostics')
+    const deps = { extract: vi.fn(async () => structuredClone(first)) }
+    const [dup] = await importFiles(store, rami.id, [file('a-again.pdf')], deps)
+    expect(dup).toMatchObject({ kind: 'duplicate_file', existingReportId: a }) // found by its rows, not by the file
+    expect(planAmendment(store, rami.id, { ...first, amended: true }).supersedesReportId).toBe(a)
   })
 })

@@ -43,7 +43,7 @@ export const MATCH_OUTPUT_SCHEMA: Record<string, unknown> = {
   additionalProperties: false
 }
 
-const FAMILY = new Set(['glucose-fasting', 'glucose-random'])
+const FAMILY = new Set(['glucose-fasting', 'glucose-random', 'insulin-fasting'])
 
 /** Questions worth asking: never the fasting/random glucose choice, which only the report can settle. */
 export function askable(q: MatchQuestion): boolean {

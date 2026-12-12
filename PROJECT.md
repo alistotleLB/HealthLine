@@ -7,10 +7,10 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.5.0 committed after Ali's checklist ("Checklist passed, commit", 2026-12-12). Stage 3 (N-020): catalogue 107 -> 305 tests, 301 with LOINC codes checked against NLM (3 old wrong codes fixed); a test HealthLine doesn't know is kept as its own test (never lost) and can be joined to a known test later from its history; when unsure, the AI suggests a test and Ali accepts or picks another (the answer is remembered per lab); lab names editable in place on Latest and Review, a close spelling asks once "same lab?"; more unit conversions (sourced in docs/CONVERSIONS.md) with plain refusals where no safe factor exists. t12 "Unknown lab" cause found and fixed (straightener cut off the coloured header band).
-Broken:  nothing failing. typecheck 0, unit 656 passed (29 opt-in skipped), e2e 19/19 on the built app.
+Works:   0.5.1 committed (Ali: "Commit it", 2026-12-12): fixes the 8 problems Codex (Astra 6.3, medium) found in 0.5.0 (own-test join limited to one profile; AI-suggested test needs its own accept; renamed labs keep duplicate/amendment detection; negated fasting insulin; lab aliases checked against the report; bracketed hs; microscopy/unit checks; converted detection limits never round to 0). 0.5.0 committed after Ali's checklist. Stage 3 (N-020): catalogue 107 -> 305 tests, 301 with LOINC codes checked against NLM (3 old wrong codes fixed); a test HealthLine doesn't know is kept as its own test (never lost) and can be joined to a known test later from its history; when unsure, the AI suggests a test and Ali accepts or picks another (the answer is remembered per lab); lab names editable in place on Latest and Review, a close spelling asks once "same lab?"; more unit conversions (sourced in docs/CONVERSIONS.md) with plain refusals where no safe factor exists. t12 "Unknown lab" cause found and fixed (straightener cut off the coloured header band).
+Broken:  nothing failing. typecheck 0, unit 664 passed (29 opt-in skipped), e2e 19/19 on the built app.
 Limits:  blind test-name set (311 names, written by a helper that never saw the matcher): before tuning 243 right / 8 wrong; after 248 right / 0 wrong / rest asked. Real-AI t12 lab-name check not run (costs money; needs Ali's OK). Arabic out of scope (N-015).
-Next:    Fresh session. Codex + Gemini review after 15 Dec; then Stage 4.
+Next:    Fresh session: Gemini review after 15 Dec, then Stage 4.
 Waiting on Ali: "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
@@ -67,6 +67,9 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
 - The matcher asks rather than guesses when the report's section (urine, electrophoresis) or the printed unit doesn't fit the test, and offers near spellings without deciding. Why: the blind set showed 8 silent wrong matches, all of this kind.
 - LOINC codes are shown only when checked against NLM Clinical Tables (loincVerified). Why: N-020 "Checked codes only".
 
+- Codex runs on gpt-6.3-astra at medium for every job, through the Codex desktop app's bundled CLI (the older CLI refuses 6.3). Why: Ali, 2026-12-12, "use Astra 6.3 on medium".
+- Joining an own test is per profile; the own test stays while another profile uses it. Why: Codex review: a join changed a family member's records.
+
 ## How to build and run
 Build: `npm run build`
 Run:   `npm.cmd start` (builds, then opens the app); `npm run dev` for development
@@ -86,7 +89,7 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 | Test | How to run | Target | Set by | Status |
 |------|------------|--------|--------|--------|
 | Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-12 |
-| Unit tests | `npm run test:unit` | all pass | Claude | PASS 656 (29 opt-in skipped) 2026-12-12 |
+| Unit tests | `npm run test:unit` | all pass | Claude | PASS 664 (29 opt-in skipped) 2026-12-12 |
 | E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 19/19 2026-12-12 |
 | Conversion pairs (BUILD.md s3) | `npx vitest run tests/unit/units.test.ts` | all pass | Ali | PASS 2026-12-11 (conventional to SI exact; SI creatinine back shows 1.00) |
 | Extraction accuracy, text PDFs (BUILD.md s8) | `npx vitest run tests/unit/extract-accuracy.test.ts` | 0 missed, 0 unflagged wrong | Ali | PASS 2026-12-11: tune 9 reports/110 rows 0/0/2 sent to review needlessly/100%; holdout h01+h06 first blind run 0 missed, 12 unflagged wrong (merged header columns), after a general fix 0/0/2/100% (holdout no longer fully unseen) |
@@ -205,3 +208,5 @@ NEXT      Fresh session: Codex + Gemini review after 15 Dec; then Stage 4.
 - 2026-12-12 Ali: "commit, and continue work in a new session". 0.4.1 committed.
 - 2026-12-12 Stage 3 / 0.5.0 built (Claude + 4 helpers: catalogue+LOINC, units, straightening, blind name set). Blind matcher 243/8 wrong -> 248/0. Tests: typecheck 0, unit 656 (29 skipped), e2e 19/19. Nothing committed.
 - 2026-12-12 Ali: "Checklist passed, commit". 0.5.0 committed.
+- 2026-12-12 Codex (gpt-6.3-astra, medium) reviewed 0.5.0: 8 findings, all confirmed (6 reproduced, 2 by code), all fixed with tests as 0.5.1. Blind matcher still 248 right / 0 wrong. Tests: typecheck 0, unit 664 (29 skipped), e2e 19/19. Nothing committed.
+- 2026-12-12 Ali: "Commit it". 0.5.1 committed.
