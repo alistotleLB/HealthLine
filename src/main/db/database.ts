@@ -374,6 +374,26 @@ CREATE TABLE calc_display_units (
   PRIMARY KEY (profile_id, test_id)
 );
 `
+  },
+  {
+    version: 11,
+    name: 'stage 5: questions for my doctor',
+    // Stage 5: the person's own list of questions for the doctor (BUILD.md section 4), read by the visit PDF in
+    // Stage 6. source 'ai' while the text is exactly the AI's draft; 'person' once written or edited.
+    sql: `
+CREATE TABLE doctor_questions (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('ai', 'person')),
+  finding_key TEXT,
+  ai_output_id TEXT REFERENCES ai_outputs(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_doctor_questions_profile ON doctor_questions(profile_id, position);
+`
   }
 ]
 

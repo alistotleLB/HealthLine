@@ -7,6 +7,7 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
+Stage 5 = 0.7.0, built and tested, NOT committed (waiting for Ali's checklist and yes). Ask my records is a chat (N-023, direction A) with follow-ups, result chips and HealthLine-built value tables; Before your visit (#/visit) shows HealthLine's findings (AI rewording on request) and the editable Questions for my doctor list; Explain this report now carries the EFLM change verdicts; number guard on every AI sentence; migration 11. Full suite: typecheck 0, unit 728 (29 skipped), e2e 25/25. Real-API run of the Stage 5 prompts not done yet.
 Works:   0.6.0 (Stage 4) committed (Ali: "yes", 2026-12-12; checklist results not reported yet). All results sheet (newest report first, grouped by category, search), Compare two reports side by side (from the "Previous: date | Compare" chip on Latest), history with verdicts ("bigger than usual day-to-day variation"), change since your first result, an "unusual" mark for likely typing slips, a personal target band, filters, and calculated values (eGFR, non-HDL, LDL Friedewald, TG/HDL, HOMA-IR, AST/ALT, transferrin saturation, corrected calcium, anion gap) kept as their own series beside any printed by the lab (N-021). Codex review of the back end: 10 findings, all fixed.
 Broken:  nothing failing. typecheck 0, unit 703 (29 opt-in skipped), e2e 23/23 on the built app. One e2e click timeout seen once in 4 full runs, not reproduced in 69 later runs.
 Not checked: the "unusual" mark, "+1" and own-unit cells and history filters with real-looking data (demo data never triggers them); Compare's "Open source page"; 200% zoom of the history side column.
@@ -26,9 +27,9 @@ Version 1 as in BUILD.md sections 2-6. Out of scope for v1: encryption and priva
 ## Stages (BUILD.md section 7; wait for Ali's go-ahead between stages)
 0. Foundation and style tile  (done, committed)
 1. First slice: import two reports, review, confirm, two units, source page from chart point, AI summary citing both  (done)
-2. Full import: batches, scans, photos, three languages, duplicates, amended reports, full review screen
+2. Full import: batches, scans, photos, three languages, duplicates, amended reports, full review screen  (done, committed 0.3.0-0.4.1)
 3. Test matching and unit conversion across the catalogue  (done, committed 0.5.0)
-4. History views, report comparison, calculations  (built 0.6.0, not committed)
+4. History views, report comparison, calculations  (done, committed 0.6.0; Ali's checklist pending)
 5. Remaining AI features
 6. Timeline, document library, doctor-visit PDF, reminders
 7. Backup and restore, Windows installer, portable version
@@ -77,6 +78,16 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
 - A known change of method or specimen breaks the history line into segments; the rate uses only the last segment; Compare marks such rows "not comparable" instead of giving a change.
 - Calculated series' display units live in their own table (calc_display_units, migration 10) because display_units points at the catalogue; personal targets in personal_targets.
 
+- Stage 5 plan (Claude, 2026-12-12; Ali: "Start Stage 5"). Why for each:
+  - Review my history: HealthLine finds the patterns itself in `src/core/findings.ts` (pure, unit-tested): repeated out-of-range, sustained change (>= 4 exact results, Stage 4 trend), shift from your own baseline beyond the EFLM change limit even inside the range, and one unusual result. Each finding carries its result ids, count and months. The AI only words and orders them, using the wording for the finding's kind. Why: BUILD.md "the AI explains numbers the app has already calculated"; the evidence count can't be invented.
+  - With AI off, findings still show in HealthLine's own plain sentences (guess: cheap to undo). Why: "the rest of the app works" without the model.
+  - Questions for my doctor: saved, editable, ordered list per profile (new table); the AI only drafts from chosen findings when asked ("Suggest questions"); once edited a question is the person's text. Stage 6's visit PDF reads this list.
+  - Ask my records: the model gets a compact snapshot of all confirmed results, calculated values and findings (no timeline until Stage 6) and answers in sentences that cite result ids; any exact-value table under an answer is built by HealthLine from the cited ids, never typed by the model. New guard for every AI text: a sentence whose numbers do not appear in the input is dropped. Why: "Accuracy of every number shown".
+  - Explain this report keeps the Stage 1 panel; its input gains the Stage 4 change verdicts so "bigger than usual variation" is the app's call, not the model's. Done 2026-12-12 (summary input v3, prompt v3; summaries made before this keep their old wording until re-run).
+  - Every AI output keeps date, model and exact input (existing ai_outputs) and is marked outdated when confirmed data changes (existing aiDataVersion).
+  - No disease-risk calculators in Stage 5 (guess): BUILD.md allows them only from validated published calculators and lists none as a feature.
+  - Screens (Ali N-023, chat direction A "Plain conversation", docs/mockups/ask-chat-a.png): Ask my records (`#/ask`) is a single-column chat; Before your visit (`#/visit`, mockup C parts 1-2) holds the findings and the questions list. Chat follow-ups send the ids of the conversation's last 3 answers; HealthLine adds those exchanges as "earlier" (guess: makes "and the year before?" work). Numbers from "earlier" are NOT allowed by the guard: only the records as they are now. Every cited result is in the answer's table so each chip has a row. The conversation lasts while the app is open (per profile); "New conversation" clears it and earlier questions stay listed. With AI off, "Add a question" on a finding adds HealthLine's own plain question.
+
 ## How to build and run
 Build: `npm run build`
 Run:   `npm.cmd start` (builds, then opens the app); `npm run dev` for development
@@ -105,6 +116,8 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 | E2E Stage 4 (built app) | `npx playwright test tests/e2e/stage4-*.spec.ts` | pass | Claude | PASS 4/4 2026-12-12 |
 | Calculations and verdicts | `npx vitest run tests/unit/derived.test.ts tests/unit/variation.test.ts tests/unit/stage4.test.ts` | all pass, worked examples from the cited papers | Claude | PASS 2026-12-12 |
 | Test-name matching, blind set (311 names en/fr) | `npx vitest run tests/unit/match-blind.test.ts` | 0 wrong matches; >= 240 right | Claude | PASS 2026-12-12: first blind run 243 right / 8 wrong; after general fixes 248 / 0 (set no longer unseen) |
+| Stage 5 findings, guard, AI services (stand-in) | `npx vitest run tests/unit/findings.test.ts tests/unit/stage5.test.ts` | all pass; made-up numbers and ids dropped | Claude | PASS 25/25 2026-12-12 (unit total 728, 29 skipped) |
+| Stage 5 screens (chat, follow-up, chips, add to questions, visit page, AI off) | `npx playwright test tests/e2e/stage5.spec.ts` (after `npm run build`) | all pass on the built app, stand-in model | Claude | PASS 2/2 2026-12-12 (e2e total 25/25) |
 | E2E Stage 2 (built app) | `npx playwright test tests/e2e/stage2.spec.ts` | pass | Claude | PASS 6/6 2026-12-11 |
 | AI-first import, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/ai-first-real.test.ts` (report in `.test-data/ai-first-measure/`) | 0 missed, 0 wrong added, no wrong collection date | Ali (N-018) | PASS 2026-12-12 (0.4.1): 13 samples, 121 rows, 0 missed, 0 wrong added, 53 added, 68 waiting (all right), 0 wrong dates, 4 asked (all truly ambiguous), $0.65 |
 | Blanking of name/birth date | `npx vitest run tests/unit/vision-redaction.test.ts` | OCR of the image sent finds none; no result value painted | Ali (N-018) | PASS 2026-12-11 (h11 sideways and tilted included) |
@@ -196,6 +209,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-019 | 2026-12-11 | Questions on catalogue breadth, spellings/units, date and lab name; answers recorded in Handoff OPEN (unknown tests kept as their own series, ~300-test catalogue, editable/merged lab names) | done 0.5.0 (see N-020) |
 | N-021 | 2026-12-12 | Stage 4 answers: lab prints a calculated value (eGFR 88) and HealthLine's own gives 91: "Both 88 and 91"; change verdicts without the lab's own imprecision: "Use published typical values" | done 0.6.0 (not yet checked by Ali) |
 | N-022 | 2026-12-12 | Stage 4 mockups: All results "A · Cumulative sheet"; Compare two reports "C · Side by side reports" (docs/mockups/all-results-direction-a.png, compare-direction-c.png) | done 0.6.0 (not yet checked by Ali) |
+| N-023 | 2026-12-12 | Stage 5 mockups (A ledger / B ask first / C visit briefing): "Ask my records should be a simpler chat-like interface." Then, where findings and doctor questions go: "Own page (Recommended)" (a separate "Before your visit" page like mockup C parts 1-2; Ask my records is only the chat); chat mockups: "Build A" | done 0.7.0 (not yet checked by Ali) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -207,6 +221,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
+STAGE 5   0.7.0 built and tested, NOT committed. Screens: AskScreen (#/ask, chat A, docs/mockups/ask-chat-a.png), VisitScreen (#/visit). e2e tests/e2e/stage5.spec.ts; screenshots docs/screenshots/stage5-*. Not done: real-API run of the Stage 5 prompts (needs Ali's OK, costs a little), 200% zoom check of the two new pages. Next: Ali's 0.7.0 checklist, then commit on his yes.
 STATE     0.6.0 (Stage 4) built, tested and committed; waiting for Ali's checklist results.
 CHANGED   core: derived.ts (9 formulas), variation.ts (EFLM CVI table, change limits), unusual.ts; units exact mode. main: services/derived.ts, insight.ts, sheets.ts (All results, Compare); latest/history use derived values, verdicts, baseline, unusual, segments, targets; migration 10 (personal_targets, calc_display_units); catalogue tg-hdl-ratio, ast-alt-ratio. renderer: AllResultsScreen, CompareScreen, history target band/filters/Change column, Masthead Compare chip. docs/CALCULATIONS.md.
 TESTS     typecheck 0; unit 703 (29 skipped); e2e 23/23 built app (one one-off click timeout in 4 full runs).
@@ -233,3 +248,5 @@ NEXT      Ali's 0.6.0 checklist results; fresh session for the Codex + Gemini UI
 - 2026-12-12 Ali: "Commit it". 0.5.1 committed.
 - 2026-12-12 Stage 4 / 0.6.0 built by Claude + 3 helpers (All results, Compare, history UI). Ali chose N-021 and N-022. Codex (gpt-6.3-astra, medium) reviewed the back end: 10 findings (rounded inputs, Friedewald cutoff bypassed by conversion, display unit changing verdicts, missing units and different specimens compared, duplicates on one report, HOMA-IR when not fasting, calc series ignoring method changes, calc unit ignored on Latest), all fixed with tests. Tests: typecheck 0, unit 703 (29 skipped), e2e 23/23. Nothing committed.
 - 2026-12-12 Asked "Shall I commit 0.6.0 once the checklist passes?"; Ali: "yes". 0.6.0 committed; checklist results not yet reported.
+- 2026-12-12 Stage 5 started (Ali: "Start Stage 5"). Back end by Claude: src/core/findings.ts (repeated out of range, sustained change, change from first result, one unusual result), services/findings.ts (HealthLine's own wording), ai/guard.ts (numbers must be in the input; also applied to Explain this report), ai/stage5.ts + stage5-service.ts (review wording, doctor-question drafts, Ask my records with app-built tables), services/questions.ts, migration 11 doctor_questions, API + IPC + preload. Demo profile gives 3 findings (LDL high 3 in a row, vitamin D low 3 in a row, ferritin falling 126 -> 38 over 29 months). Tests: typecheck 0, unit 727 (29 skipped). Astra mockups failed: Codex usage limit until 15:53; re-queued. Nothing committed.
+- 2026-12-12 Stage 5 screens (0.7.0): Ali N-023 "Ask my records should be a simpler chat-like interface", "Own page (Recommended)", "Build A". Built AskScreen (chat, follow-ups with up to 3 earlier exchanges, chips, value tables, add to doctor questions, AI-off state) and VisitScreen (findings, AI rewording, questions list: add, edit, move, remove via own dialog). Explain this report input v3 with EFLM verdicts. Fixed visit-page column overlap after the screenshot look. Full suite: typecheck 0, unit 728 (29 skipped), e2e 25/25. Not committed; real-API run and 200% zoom not done.

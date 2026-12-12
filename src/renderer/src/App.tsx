@@ -16,6 +16,8 @@ import { ReviewScreen } from './screens/ReviewScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { StyleTile } from './screens/StyleTile'
 import { ManualEntryScreen } from './screens/ManualEntryScreen'
+import { AskScreen } from './screens/AskScreen'
+import { VisitScreen } from './screens/VisitScreen'
 
 type Route =
   | { name: 'latest' }
@@ -27,9 +29,13 @@ type Route =
   | { name: 'manual' }
   | { name: 'all-results' }
   | { name: 'compare'; a: string | null; b: string | null }
+  | { name: 'ask' }
+  | { name: 'visit' }
 
 function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '')
+  if (path === '/ask' || path === '/later/ask') return { name: 'ask' }
+  if (path === '/visit') return { name: 'visit' }
   if (path === '/style-tile') return { name: 'style-tile' }
   if (path === '/manual') return { name: 'manual' }
   if (path === '/settings') return { name: 'settings' }
@@ -249,6 +255,8 @@ export function App() {
       ? 'latest'
       : route.name === 'all-results'
         ? 'all-results'
+      : route.name === 'ask' || route.name === 'visit'
+        ? 'ask'
       : route.name === 'later'
         ? ((['all-results', 'timeline', 'documents', 'ask'] as NavKey[]).find((k) => k === route.section) ?? null)
         : null
@@ -268,6 +276,17 @@ export function App() {
     )
   else if (route.name === 'later') body = <LaterScreen section={route.section} onBack={backToLatest} />
   else if (route.name === 'settings') body = <SettingsScreen onBack={backToLatest} />
+  else if (route.name === 'ask')
+    body = <AskScreen key={profile?.id ?? 'none'} profile={profile} onOpenVisit={() => go('#/visit')} onOpenSettings={() => go('#/settings')} />
+  else if (route.name === 'visit')
+    body = (
+      <VisitScreen
+        key={profile?.id ?? 'none'}
+        profile={profile}
+        onOpenHistory={(testId) => go(`#/history/${encodeURIComponent(testId)}`)}
+        onOpenAsk={() => go('#/ask')}
+      />
+    )
   else if (route.name === 'review')
     body = (
       <ReviewScreen

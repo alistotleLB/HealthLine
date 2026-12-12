@@ -6,6 +6,12 @@ import type {
   AiStatus,
   AiSummary,
   AiSummaryResult,
+  AskAnswer,
+  AskResult,
+  DoctorQuestion,
+  HistoryReview,
+  HistoryReviewResult,
+  QuestionsResult,
   AppInfo,
   BatchProgress,
   ManualReportInput,
@@ -95,6 +101,8 @@ export interface HealthlineApi {
     mergeOwnTest(profileId: string, ownTestId: string, intoTestId: string): Promise<TestHistoryView>
     /** Stage 4: the personal target range a doctor gave (in `target.unit`); null clears it. Returns the history again. */
     setTarget(profileId: string, testId: string, target: { low: number | null; high: number | null; unit: string; note: string | null } | null): Promise<TestHistoryView>
+    /** Stage 5: Review my history. HealthLine's findings (no model call), with the newest AI wording laid over them. */
+    review(profileId: string): Promise<HistoryReview>
   }
   labs: {
     /** N-020: corrects the name of the lab a report is filed under (every report of that lab follows). */
@@ -112,6 +120,22 @@ export interface HealthlineApi {
     /** Summary of a confirmed report against the profile's confirmed history. Saved with date, model and exact input. */
     summarize(profileId: string, reportId: string): Promise<AiSummaryResult>
     latestSummary(profileId: string, reportId: string): Promise<AiSummary | null>
+    /** Stage 5: the AI rewords HealthLine's findings (Review my history); saved like every AI output. */
+    reviewHistory(profileId: string): Promise<HistoryReviewResult>
+    /** Stage 5: AI drafts one question per chosen finding and adds them to the list (marked as AI drafts). */
+    suggestQuestions(profileId: string, findingKeys: string[]): Promise<QuestionsResult>
+    /** Stage 5: Ask my records. Answers only from confirmed results; every sentence cites them. */
+    ask(profileId: string, question: string, earlierIds?: string[]): Promise<AskResult>
+    /** Stage 5: earlier answers, newest first (at most 20). */
+    askHistory(profileId: string): Promise<AskAnswer[]>
+  }
+  /** Stage 5: Questions for my doctor. Every call returns the whole list in order. */
+  questions: {
+    list(profileId: string): Promise<DoctorQuestion[]>
+    add(profileId: string, text: string, findingKey: string | null): Promise<DoctorQuestion[]>
+    update(id: string, text: string): Promise<DoctorQuestion[]>
+    remove(id: string): Promise<DoctorQuestion[]>
+    move(id: string, by: -1 | 1): Promise<DoctorQuestion[]>
   }
 }
 
@@ -158,7 +182,17 @@ export const IPC = {
   aiLatestSummary: 'ai:latestSummary',
   allResultsGet: 'allResults:get',
   compareGet: 'compare:get',
-  historySetTarget: 'history:setTarget'
+  historySetTarget: 'history:setTarget',
+  historyReview: 'history:review',
+  aiReviewHistory: 'ai:reviewHistory',
+  aiSuggestQuestions: 'ai:suggestQuestions',
+  aiAsk: 'ai:ask',
+  aiAskHistory: 'ai:askHistory',
+  questionsList: 'questions:list',
+  questionsAdd: 'questions:add',
+  questionsUpdate: 'questions:update',
+  questionsRemove: 'questions:remove',
+  questionsMove: 'questions:move'
 } as const
 
 declare global {

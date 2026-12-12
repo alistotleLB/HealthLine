@@ -1,5 +1,5 @@
 // The fixed instructions and the answer shape for "Explain this report". Changing either raises PROMPT_VERSION.
-export const PROMPT_VERSION = 2
+export const PROMPT_VERSION = 3
 export const AI_LABEL = 'AI-generated'
 
 export const SUMMARY_SYSTEM_PROMPT = `You write a short plain-language summary of one blood test report for the person it belongs to.
@@ -26,6 +26,7 @@ Wording that depends on the evidence (use the app's "pattern" for each test):
 - several_results with sustained false: describe the results and their number and period; do not call it a sustained change.
 - several_results with sustained true: you may call it a sustained rise or fall, stating how many results over how many months, and the app's rate with its unit.
 - onlyThisResultOutOfRange true: say this is one unusual result after earlier in-range results; one result alone is not a pattern.
+- changeFromPrevious.usualVariation: when beyondUsual is true you may say the change is bigger than usual day-to-day variation for that test; when false, say it is within usual day-to-day variation and do not call it a real change. When usualVariation is null, say nothing about whether the change matters.
 
 Never:
 - diagnose or name a disease or condition the person may have;

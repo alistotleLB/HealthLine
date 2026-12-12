@@ -885,7 +885,16 @@ export function createDevFixtureApi(): HealthlineApi {
       // Preview only: own tests do not exist in the fixture.
       mergeOwnTest: async (_profileId, _ownTestId, intoTestId) => historyView(intoTestId),
       // Preview only: targets are not kept in the fixture.
-      setTarget: async (_profileId, testId) => historyView(testId)
+      setTarget: async (_profileId, testId) => historyView(testId),
+      // Preview only: Stage 5 screens are checked against the built app, not the fixture.
+      review: async () => ({ findings: [], basedOn: { results: 0, reports: 0, firstOn: null, lastOn: null }, ai: null })
+    },
+    questions: {
+      list: async () => [],
+      add: async () => [],
+      update: async () => [],
+      remove: async () => [],
+      move: async () => []
     },
     // Preview only: the Stage 4 screens are checked against the built app, not the fixture.
     allResults: { get: async () => null },
@@ -957,7 +966,11 @@ export function createDevFixtureApi(): HealthlineApi {
         summary = writeSummary()
         return { kind: 'ok', summary }
       },
-      latestSummary: async () => summary
+      latestSummary: async () => summary,
+      reviewHistory: async () => ({ kind: 'failed', status: { state: 'unavailable', message: 'Not in the preview.' } }),
+      suggestQuestions: async () => ({ kind: 'failed', status: { state: 'unavailable', message: 'Not in the preview.' }, questions: [] }),
+      ask: async () => ({ kind: 'failed', status: { state: 'unavailable', message: 'Not in the preview.' } }),
+      askHistory: async () => []
     }
   }
 }

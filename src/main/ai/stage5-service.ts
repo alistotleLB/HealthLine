@@ -1,0 +1,155 @@
+// Stage 5 AI calls behind window.healthline.ai: reword findings, draft doctor questions, answer questions.
+// Every output is saved with its date, model and exact input (ai_outputs) and is marked outdated when the
+// profile's confirmed data changes, including while the model is answering.
+import type { AskAnswer, AskResult, DoctorQuestion, HistoryReview, HistoryReviewResult, QuestionsResult } from '../../shared/types'
+import type { Store, StoredAiOutput } from '../db/store'
+import { buildFindings } from '../services/findings'
+import { listQuestions } from '../services/questions'
+import {
+  ASK_KIND,
+  ASK_OUTPUT_SCHEMA,
+  ASK_SYSTEM_PROMPT,
+  MAX_EARLIER,
+  QUESTIONS_KIND,
+  QUESTIONS_OUTPUT_SCHEMA,
+  QUESTIONS_SYSTEM_PROMPT,
+  REVIEW_KIND,
+  REVIEW_OUTPUT_SCHEMA,
+  REVIEW_SYSTEM_PROMPT,
+  buildAskInput,
+  buildQuestionsInput,
+  buildReviewInput,
+  checkAnswer,
+  checkQuestions,
+  checkReview,
+  cleanQuestion,
+  tableFor
+} from './stage5'
+import type { ModelRequest, ModelResponse } from './types'
+
+type Call = (req: ModelRequest) => Promise<ModelResponse>
+
+const failed = (message: string) => ({ state: 'unavailable' as const, message })
+
+/** Findings worded by HealthLine, with the newest AI wording laid over the findings it still matches. */
+export function historyReview(store: Store, profileId: string): HistoryReview {
+  const run = buildFindings(store, profileId)
+  const out = store.latestAiOutput(profileId, REVIEW_KIND)
+  if (!out) return { ...run, ai: null }
+  const byKey = new Map(out.evidence.filter((e) => e.key).map((e) => [e.key!, e.label]))
+  const order = new Map(out.evidence.filter((e) => e.key).map((e, i) => [e.key!, i]))
+  const findings = run.findings
+    .map((f) => ({ ...f, aiText: byKey.get(f.key) ?? null }))
+    // The AI's order first (most worth raising), then findings it has not seen, in HealthLine's order.
+    .sort((a, b) => (order.get(a.key) ?? 1e9) - (order.get(b.key) ?? 1e9))
+  const matched = findings.some((f) => f.aiText)
+  return { ...run, findings, ai: matched ? { id: out.id, model: out.model, createdAt: out.createdAt, outdated: out.outdated } : null }
+}
+
+function toAnswer(o: StoredAiOutput): AskAnswer {
+  const saved = JSON.parse(o.text) as Omit<AskAnswer, 'id' | 'model' | 'createdAt' | 'outdated'>
+  return { ...saved, id: o.id, model: o.model, createdAt: o.createdAt, outdated: o.outdated }
+}
+
+export function createStage5(store: Store, call: Call, now: () => Date) {
+  async function reviewHistory(profileId: string): Promise<HistoryReviewResult> {
+    const version = store.aiDataVersion(profileId)
+    const { input, findings } = buildReviewInput(store, profileId, now())
+    if (findings.length === 0) return { kind: 'ok', review: historyReview(store, profileId) }
+    const res = await call({ system: REVIEW_SYSTEM_PROMPT, user: JSON.stringify(input), input, schema: REVIEW_OUTPUT_SCHEMA })
+    if (res.kind === 'failed') return res
+    const items = checkReview(res.json, findings, input)
+    if (items.length === 0) return { kind: 'failed', status: failed('The AI answer had no wording HealthLine could check against your results. Try again.') }
+    const byKey = new Map(findings.map((f) => [f.key, f]))
+    store.saveAiOutput({
+      profileId,
+      kind: REVIEW_KIND,
+      text: items.map((i) => i.text).join('\n'),
+      model: res.model,
+      input,
+      evidence: items.map((i) => ({ label: i.text, resultIds: byKey.get(i.key)!.resultIds, key: i.key })),
+      createdAt: now().toISOString(),
+      outdated: store.aiDataVersion(profileId) !== version
+    })
+    return { kind: 'ok', review: historyReview(store, profileId) }
+  }
+
+  async function suggestQuestions(profileId: string, findingKeys: unknown): Promise<QuestionsResult> {
+    const keys = Array.isArray(findingKeys) ? findingKeys.filter((k): k is string => typeof k === 'string').slice(0, 20) : []
+    if (keys.length === 0) throw new Error('Choose at least one finding first.')
+    const built = buildQuestionsInput(store, profileId, keys, now())
+    if ('error' in built) return { kind: 'failed', status: failed(built.error), questions: listQuestions(store, profileId) }
+    const res = await call({ system: QUESTIONS_SYSTEM_PROMPT, user: JSON.stringify(built.input), input: built.input, schema: QUESTIONS_OUTPUT_SCHEMA })
+    if (res.kind === 'failed') return { ...res, questions: listQuestions(store, profileId) }
+    const drafts = checkQuestions(res.json, built.chosen, built.input)
+    if (drafts.length === 0)
+      return { kind: 'failed', status: failed('The AI drafts used numbers HealthLine could not check against your results. Try again, or write the question yourself.'), questions: listQuestions(store, profileId) }
+    const byKey = new Map(built.chosen.map((f) => [f.key, f]))
+    const outputId = store.saveAiOutput({
+      profileId,
+      kind: QUESTIONS_KIND,
+      text: drafts.map((d) => d.text).join('\n'),
+      model: res.model,
+      input: built.input,
+      evidence: drafts.map((d) => ({ label: d.text, resultIds: byKey.get(d.key)!.resultIds, key: d.key })),
+      createdAt: now().toISOString()
+    })
+    for (const d of drafts) store.addQuestion({ profileId, text: d.text, source: 'ai', findingKey: d.key, aiOutputId: outputId })
+    return { kind: 'ok', questions: listQuestions(store, profileId) }
+  }
+
+  /** The earlier exchanges a follow-up refers to: this profile's own saved answers, oldest first. */
+  function earlierExchanges(profileId: string, earlierIds: unknown): { question: string; answer: string }[] {
+    const ids = Array.isArray(earlierIds) ? earlierIds.filter((x): x is string => typeof x === 'string').slice(-MAX_EARLIER) : []
+    const out: { question: string; answer: string; at: string }[] = []
+    for (const id of ids) {
+      const o = store.getAiOutput(id)
+      if (!o || o.profileId !== profileId || o.kind !== ASK_KIND) continue
+      const a = toAnswer(o)
+      out.push({ question: a.question, answer: a.sentences.map((s) => s.text).join(' '), at: o.createdAt })
+    }
+    return out.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).map(({ question: qq, answer }) => ({ question: qq, answer }))
+  }
+
+  async function ask(profileId: string, question: unknown, earlierIds?: unknown): Promise<AskResult> {
+    const q = cleanQuestion(question)
+    const version = store.aiDataVersion(profileId)
+    const built = buildAskInput(store, profileId, q, now(), earlierExchanges(profileId, earlierIds))
+    if (built.resultCount === 0) return { kind: 'failed', status: failed('There are no confirmed results to ask about yet. Import and confirm a report first.') }
+    const res = await call({ system: ASK_SYSTEM_PROMPT, user: JSON.stringify(built.input), input: built.input, schema: ASK_OUTPUT_SCHEMA, maxTokens: 2000 })
+    if (res.kind === 'failed') return res
+    const checked = checkAnswer(res.json, new Set(built.rows.keys()), built.input)
+    if (checked.sentences.length === 0) return { kind: 'failed', status: failed('The AI answer had no statements backed by your results. Try asking another way.') }
+    const body: Omit<AskAnswer, 'id' | 'model' | 'createdAt' | 'outdated'> = {
+      question: q,
+      sentences: checked.sentences,
+      table: tableFor(checked.show, built.rows),
+      answerable: checked.answerable,
+      basedOnResults: built.resultCount
+    }
+    const createdAt = now().toISOString()
+    const outdated = store.aiDataVersion(profileId) !== version
+    const id = store.saveAiOutput({
+      profileId,
+      kind: ASK_KIND,
+      text: JSON.stringify(body),
+      model: res.model,
+      input: built.input,
+      evidence: checked.sentences.map((s) => ({ label: s.text, resultIds: s.resultIds })),
+      createdAt,
+      outdated
+    })
+    return { kind: 'ok', answer: { ...body, id, model: res.model, createdAt, outdated } }
+  }
+
+  return {
+    reviewHistory,
+    suggestQuestions,
+    ask,
+    async askHistory(profileId: string): Promise<AskAnswer[]> {
+      return store.listAiOutputs(profileId, ASK_KIND, 20).map(toAnswer)
+    }
+  }
+}
+
+export type { DoctorQuestion }

@@ -15,8 +15,7 @@ function BackButton({ onBack }: { onBack: () => void }) {
 const LATER: Record<string, { title: string; stage: number; what: string }> = {
   'all-results': { title: 'All results', stage: 4, what: 'Every confirmed result across all your reports' },
   timeline: { title: 'Timeline', stage: 6, what: 'Your reports and health events in date order' },
-  documents: { title: 'Documents', stage: 6, what: 'The original files of every report you import' },
-  ask: { title: 'Ask my records', stage: 5, what: 'Questions about your records, answered by AI from your confirmed results' }
+  documents: { title: 'Documents', stage: 6, what: 'The original files of every report you import' }
 }
 
 export function LaterScreen({ section, onBack }: { section: string; onBack: () => void }) {

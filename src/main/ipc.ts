@@ -19,6 +19,8 @@ import { dismissBatch, recoverBatches, unfinishedBatches } from './services/batc
 import { recoverAiChecks } from './services/aicheck'
 import { importFiles, retryBatch, type ImportDeps } from './services/import'
 import { buildLatest } from './services/latest'
+import { addQuestion, listQuestions, moveQuestion, removeQuestion, updateQuestion } from './services/questions'
+import { historyReview } from './ai/stage5-service'
 import { readPageImage } from './services/pages'
 import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
@@ -174,4 +176,21 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.aiLatestSummary, (_e, profileId: unknown, reportId: unknown) =>
     ai.latestSummary(text(profileId, 'Profile id'), text(reportId, 'Report id'))
   )
+  // Stage 5: Review my history, Ask my records, Questions for my doctor.
+  ipcMain.handle(IPC.historyReview, (_e, profileId: unknown) => historyReview(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.aiReviewHistory, (_e, profileId: unknown) => ai.reviewHistory(text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.aiSuggestQuestions, (_e, profileId: unknown, keys: unknown) => ai.suggestQuestions(text(profileId, 'Profile id'), keys as string[]))
+  ipcMain.handle(IPC.aiAsk, (_e, profileId: unknown, question: unknown, earlierIds: unknown) =>
+    ai.ask(
+      text(profileId, 'Profile id'),
+      text(question, 'The question', 2000),
+      Array.isArray(earlierIds) ? earlierIds.filter((x): x is string => typeof x === 'string').slice(-3) : []
+    )
+  )
+  ipcMain.handle(IPC.aiAskHistory, (_e, profileId: unknown) => ai.askHistory(text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.questionsList, (_e, profileId: unknown) => listQuestions(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.questionsAdd, (_e, profileId: unknown, q: unknown, key: unknown) => addQuestion(s, text(profileId, 'Profile id'), q, key))
+  ipcMain.handle(IPC.questionsUpdate, (_e, id: unknown, q: unknown) => updateQuestion(s, id, q))
+  ipcMain.handle(IPC.questionsRemove, (_e, id: unknown) => removeQuestion(s, id))
+  ipcMain.handle(IPC.questionsMove, (_e, id: unknown, by: unknown) => moveQuestion(s, id, by))
 }

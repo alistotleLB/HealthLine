@@ -10,7 +10,7 @@ export const NAV: { key: NavKey; label: string; href: string; Icon: typeof TestT
   { key: 'all-results', label: 'All results', href: '#/all-results', Icon: LayoutList },
   { key: 'timeline', label: 'Timeline', href: '#/later/timeline', Icon: TrendingUp },
   { key: 'documents', label: 'Documents', href: '#/later/documents', Icon: Folder },
-  { key: 'ask', label: 'Ask my records', href: '#/later/ask', Icon: MessageSquareText }
+  { key: 'ask', label: 'Ask my records', href: '#/ask', Icon: MessageSquareText }
 ]
 
 function Logo() {

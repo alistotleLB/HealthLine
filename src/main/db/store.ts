@@ -219,6 +219,13 @@ export interface Correction {
   createdAt: string
 }
 
+/** One statement of an AI output and the results behind it; key ties it to a finding (Stage 5). */
+export interface AiEvidence {
+  label: string
+  resultIds: string[]
+  key?: string
+}
+
 export interface NewAiOutput {
   profileId: string
   reportId?: string | null
@@ -226,7 +233,7 @@ export interface NewAiOutput {
   text: string
   model: string
   input: unknown
-  evidence: { label: string; resultIds: string[] }[]
+  evidence: AiEvidence[]
   createdAt?: string
   /** Save already outdated (the profile's confirmed data changed while the output was being written). */
   outdated?: boolean
@@ -241,8 +248,19 @@ export interface StoredAiOutput {
   model: string
   createdAt: string
   inputJson: string
-  evidence: { label: string; resultIds: string[] }[]
+  evidence: AiEvidence[]
   outdated: boolean
+}
+
+export interface DoctorQuestionRow {
+  id: string
+  profileId: string
+  text: string
+  source: 'ai' | 'person'
+  findingKey: string | null
+  aiOutputId: string | null
+  position: number
+  updatedAt: string
 }
 
 export interface RetestReminder {
@@ -975,6 +993,85 @@ export class Store {
   markAiOutdated(profileId: string): void {
     this.aiVersions.set(profileId, this.aiDataVersion(profileId) + 1)
     this.db.prepare('UPDATE ai_outputs SET outdated = 1 WHERE profile_id = ? AND outdated = 0').run(profileId)
+  }
+
+  /** Newest outputs of a kind first (Stage 5: Ask my records history). */
+  listAiOutputs(profileId: string, kind: string, limit = 20): StoredAiOutput[] {
+    const rows = this.db.prepare('SELECT id FROM ai_outputs WHERE profile_id = ? AND kind = ? ORDER BY created_at DESC LIMIT ?').all(profileId, kind, limit) as Row[]
+    return rows.map((r) => this.getAiOutput(String(r.id))).filter((o): o is StoredAiOutput => !!o)
+  }
+
+  getAiOutput(id: string): StoredAiOutput | null {
+    const r = this.db.prepare('SELECT * FROM ai_outputs WHERE id = ?').get(id) as Row | undefined
+    if (!r) return null
+    return {
+      id: String(r.id),
+      profileId: String(r.profile_id),
+      reportId: str(r.report_id),
+      kind: String(r.kind),
+      text: String(r.text),
+      model: String(r.model),
+      createdAt: String(r.created_at),
+      inputJson: String(r.input_json),
+      evidence: JSON.parse(String(r.evidence_json)),
+      outdated: Number(r.outdated) === 1
+    }
+  }
+
+  // ---------- questions for my doctor (Stage 5) ----------
+
+  listQuestions(profileId: string): DoctorQuestionRow[] {
+    const rows = this.db.prepare('SELECT * FROM doctor_questions WHERE profile_id = ? ORDER BY position, created_at').all(profileId) as Row[]
+    return rows.map((r) => ({
+      id: String(r.id),
+      profileId: String(r.profile_id),
+      text: String(r.text),
+      source: String(r.source) === 'ai' ? 'ai' : 'person',
+      findingKey: str(r.finding_key),
+      aiOutputId: str(r.ai_output_id),
+      position: Number(r.position),
+      updatedAt: String(r.updated_at)
+    }))
+  }
+
+  addQuestion(input: { profileId: string; text: string; source: 'ai' | 'person'; findingKey?: string | null; aiOutputId?: string | null }): string {
+    const id = randomUUID()
+    const t = now()
+    const max = this.db.prepare('SELECT MAX(position) AS p FROM doctor_questions WHERE profile_id = ?').get(input.profileId) as { p: number | null }
+    this.db
+      .prepare('INSERT INTO doctor_questions (id, profile_id, position, text, source, finding_key, ai_output_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, input.profileId, (max?.p ?? -1) + 1, input.text, input.source, input.findingKey ?? null, input.aiOutputId ?? null, t, t)
+    return id
+  }
+
+  /** Saves edited text; the question becomes the person's own unless the text is unchanged. */
+  updateQuestion(id: string, text: string): void {
+    const cur = this.db.prepare('SELECT text FROM doctor_questions WHERE id = ?').get(id) as { text: string } | undefined
+    if (!cur) throw new Error('That question no longer exists.')
+    if (cur.text === text) return
+    this.db.prepare("UPDATE doctor_questions SET text = ?, source = 'person', updated_at = ? WHERE id = ?").run(text, now(), id)
+  }
+
+  removeQuestion(id: string): void {
+    this.db.prepare('DELETE FROM doctor_questions WHERE id = ?').run(id)
+  }
+
+  /** Moves a question one place up or down in its profile's list. */
+  moveQuestion(id: string, by: -1 | 1): void {
+    const row = this.db.prepare('SELECT profile_id FROM doctor_questions WHERE id = ?').get(id) as { profile_id: string } | undefined
+    if (!row) throw new Error('That question no longer exists.')
+    const list = this.listQuestions(row.profile_id)
+    const i = list.findIndex((q) => q.id === id)
+    const j = i + by
+    if (j < 0 || j >= list.length) return
+    ;[list[i], list[j]] = [list[j], list[i]]
+    const set = this.db.prepare('UPDATE doctor_questions SET position = ? WHERE id = ?')
+    list.forEach((q, k) => set.run(k, q.id))
+  }
+
+  questionProfile(id: string): string | null {
+    const row = this.db.prepare('SELECT profile_id FROM doctor_questions WHERE id = ?').get(id) as { profile_id: string } | undefined
+    return row ? row.profile_id : null
   }
 
   // ---------- review (Stage 1) ----------

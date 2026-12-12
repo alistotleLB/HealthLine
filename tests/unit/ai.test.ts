@@ -108,7 +108,9 @@ describe('summary input', () => {
     expect(g.points.map((p) => p.resultId)).toEqual([s.g1, s.g2])
     expect(g.points[0].converted).toBeNull()
     expect(g.points[1]).toMatchObject({ value: 112, converted: { printedValue: 6.2, printedUnit: 'mmol/L' } })
-    expect(g.calculated.changeFromPrevious).toEqual({ previousResultId: s.g1, abs: 20, pct: expect.any(Number), unit: 'mg/dL' })
+    expect(g.calculated.changeFromPrevious).toMatchObject({ previousResultId: s.g1, abs: 20, pct: expect.any(Number), unit: 'mg/dL' })
+    // Glucose has published EFLM variation (as History shows): a 20 mg/dL move carries the verdict.
+    expect(g.calculated.changeFromPrevious?.usualVariation).toMatchObject({ beyondUsual: expect.any(Boolean), risePct: expect.any(Number) })
     expect(g.calculated.pattern).toEqual({ kind: 'two_results', monthsApart: 13 })
     expect(g.calculated.onlyThisResultOutOfRange).toBe(true)
     expect(withRule.input.reports.map((r) => r.reportId)).toEqual([s.r1, s.r2])

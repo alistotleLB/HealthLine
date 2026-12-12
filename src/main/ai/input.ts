@@ -5,14 +5,16 @@
 // Values are in the profile's display units, converted exactly as Latest and History convert them
 // (services/history toDisplay), so the summary, the eGFR and the screen always show the same numbers.
 import { ageOn, changeBetween, monthsBetween, rangeStatus, robustTrend } from '../../core/calc'
+import { changeVerdict } from '../../core/variation'
 import type { Comparator, ConversionInfo, RangeStatus, RateResult, Sex } from '../../shared/types'
 import type { ConfirmedResult, Store, StoredResult } from '../db/store'
 import { displayUnitOf, refOf, toDisplay } from '../services/history'
 import { deriveAll } from '../services/derived'
 
 export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
-/** 2: values, ranges and history in the profile's display units (as on screen), printed values kept beside. */
-export const SUMMARY_INPUT_VERSION = 2
+/** 2: values, ranges and history in the profile's display units (as on screen), printed values kept beside.
+ *  3: changeFromPrevious carries the EFLM usual-variation verdict, as History shows it. */
+export const SUMMARY_INPUT_VERSION = 3
 
 type Converted = { printedValue: number; printedUnit: string; ruleId: string; ruleVersion: number; source: string } | null
 
@@ -67,7 +69,14 @@ export interface InputTestHistory {
   /** Confirmed results of the same test the app could not compare (other unit without a verified rule). */
   notCompared: { resultId: string; reportId: string; collectedOn: string; text: string; unit: string | null; reason: string }[]
   calculated: {
-    changeFromPrevious: { previousResultId: string; abs: number; pct: number | null; unit: string } | null
+    changeFromPrevious: {
+      previousResultId: string
+      abs: number
+      pct: number | null
+      unit: string
+      /** EFLM verdict (src/core/variation) on this change; null when no published variation applies. */
+      usualVariation: { beyondUsual: boolean; risePct: number; fallPct: number; basis: string } | null
+    } | null
     rate: RateResult & { unit: string | null }
     pattern: Pattern
     outOfRangeCount: number
@@ -184,7 +193,11 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
   if (cur && prev && cur.comparator === null && prev.comparator === null) {
     const c = changeBetween(cur.value, prev.value)
     const p = Math.max(places(cur.value), places(prev.value))
-    changeFromPrevious = { previousResultId: prev.resultId, abs: round(c.abs, p), pct: c.pct === null ? null : round(c.pct, 1), unit }
+    const v = changeVerdict(current.testId, unit, prev.value, cur.value)
+    const usualVariation = v
+      ? { beyondUsual: v.beyond, risePct: round(v.limits.upPct, 1), fallPct: round(Math.abs(v.limits.downPct), 1), basis: 'EFLM published biological variation' }
+      : null
+    changeFromPrevious = { previousResultId: prev.resultId, abs: round(c.abs, p), pct: c.pct === null ? null : round(c.pct, 1), unit, usualVariation }
   }
   const rate = robustTrend(points.map((p) => ({ date: p.collectedOn, value: p.value, comparator: p.comparator })))
   const p = places(current.value) + 1

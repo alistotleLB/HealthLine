@@ -3,6 +3,7 @@
 // plain AiStatus. The key is fetched from the credential store per call and never logged or returned.
 import type { AiStatus } from '../../shared/types'
 import type { InputResult, InputTestHistory, SummaryInput } from './input'
+import { ASK_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA } from './stage5'
 import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
 
 export const DEFAULT_MODEL = 'claude-opus-5-5'
@@ -207,6 +208,8 @@ export class StandInProvider implements AiModelProvider {
   }
   async generate(req: ModelRequest): Promise<ModelResponse> {
     this.calls++
+    const stage5 = standInStage5(req.input as { schema?: string } & Record<string, unknown>)
+    if (stage5) return { kind: 'ok', json: stage5, model: this.model }
     const input = req.input as SummaryInput
     const sentences: { text: string; evidence: string[] }[] = []
     for (const c of input.criticalFlags ?? []) sentences.push({ text: `The lab marked ${c.testName} with the flag "${c.flag}".`, evidence: [c.resultId] })
@@ -221,7 +224,9 @@ export class StandInProvider implements AiModelProvider {
       if (h && ch) {
         const prev = h.points.find((p) => p.resultId === ch.previousResultId)
         const pat = h.calculated.pattern
-        const basis = pat.kind === 'two_results' ? ` These are two results ${pat.monthsApart} months apart, which cannot show a trend.` : ''
+        const uv = ch.usualVariation
+        const usual = uv ? (uv.beyondUsual ? ' That is bigger than usual day-to-day variation.' : ' That is within usual day-to-day variation.') : ''
+        const basis = `${usual}${pat.kind === 'two_results' ? ` These are two results ${pat.monthsApart} months apart, which cannot show a trend.` : ''}`
         sentences.push({
           text: `Compared with ${prev ? humanDate(prev.collectedOn) : 'the previous result'}, ${r.testName} ${ch.abs < 0 ? 'fell' : 'rose'} by ${Math.abs(ch.abs)} ${ch.unit}.${basis}`,
           evidence: [ch.previousResultId, r.resultId]
@@ -244,4 +249,37 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 function humanDate(iso: string): string {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
   return `${d} ${MONTHS[m - 1]} ${y}`
+}
+
+type S5Finding = { key: string; testName: string; appWording: string }
+type S5Test = { testName: string; counts: { outOfRange: number }; results: { resultId: string; status: string }[] }
+
+/** Stage 5 stand-in answers: findings in HealthLine's own words, one plain question per finding, and an answer to
+ *  "flagged more than once" style questions from the app's counts. Never calls a network. */
+function standInStage5(input: { schema?: string } & Record<string, unknown>): unknown | null {
+  if (input?.schema === REVIEW_SCHEMA) {
+    return { items: (input.findings as S5Finding[]).map((f) => ({ key: f.key, text: f.appWording })) }
+  }
+  if (input?.schema === QUESTIONS_SCHEMA) {
+    return { questions: (input.findings as S5Finding[]).map((f) => ({ key: f.key, text: `Could we talk about my ${f.testName} results and whether anything should be checked?` })) }
+  }
+  if (input?.schema === ASK_SCHEMA) {
+    const q = String(input.question ?? '').toLowerCase()
+    if (/medic|drug|pill|tablet|supplement|symptom/.test(q))
+      return { answerable: false, sentences: [{ text: "HealthLine can't advise on medicines or supplements. That is a good question for your doctor.", evidence: [] }], showResults: [] }
+    const tests = (input.tests as S5Test[]) ?? []
+    const flagged = tests.filter((t) => t.counts.outOfRange >= 2)
+    if (flagged.length === 0) {
+      const first = tests[0]?.results.map((r) => r.resultId) ?? []
+      return { answerable: true, sentences: [{ text: 'No test was outside the lab range more than once.', evidence: first.slice(0, 1) }], showResults: [] }
+    }
+    const sentences = flagged.map((t) => {
+      const ids = t.results.filter((r) => r.status === 'high' || r.status === 'low').map((r) => r.resultId)
+      return { text: `${t.testName} was outside the lab range ${t.counts.outOfRange} times.`, evidence: ids }
+    })
+    // A follow-up shows that the earlier exchange reached the model.
+    if (Array.isArray(input.earlier) && input.earlier.length) sentences[0].text = `Following on from your earlier question: ${sentences[0].text}`
+    return { answerable: true, sentences, showResults: sentences.flatMap((s) => s.evidence) }
+  }
+  return null
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+- Ask my records: ask about your results in your own words, like a chat. Each answer shows the results it is based on, with their exact values, and you can ask follow-up questions.
+- Before your visit: HealthLine lists what stands out in your history, such as results outside the range on several reports in a row or a steady change over time, with the results behind each one.
+- Questions for my doctor: keep a list of questions to bring to your appointment. Add your own, add one from any answer or finding, and edit or reorder them.
+- Explain this report now says whether each change is bigger than usual day-to-day variation, using the same published figures as History.
+- Every AI sentence is checked against your records: anything with a number that isn't in your results is left out.
+
 ## 0.6.0 (unreleased)
 
 - All results: every result you have in one sheet, tests down the side and report dates across, with search and categories.

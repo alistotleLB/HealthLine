@@ -625,3 +625,78 @@ export interface CompareView {
   rows: CompareRow[]
   counts: { both: number; onlyA: number; onlyB: number; nowOutside: number }
 }
+
+// ---------------------------------------------------------------------------
+// Stage 5: Review my history, Ask my records, Questions for my doctor.
+// ---------------------------------------------------------------------------
+
+export type FindingKindName = 'repeated_out_of_range' | 'sustained_change' | 'baseline_shift' | 'single_unusual'
+
+/** One pattern HealthLine found in a test's confirmed results. Counts and periods are the app's, never the model's. */
+export interface HistoryFinding {
+  key: string
+  kind: FindingKindName
+  testId: string
+  testName: string
+  direction: 'high' | 'low' | 'rising' | 'falling'
+  /** Short label for the kind, e.g. "Repeated out of range", "Sustained change", "One unusual result". */
+  label: string
+  /** HealthLine's own plain sentence (always present; shown when there is no AI wording). */
+  text: string
+  /** The AI's wording of the same finding, when a current or outdated AI review exists. */
+  aiText: string | null
+  resultIds: string[]
+  n: number
+  months: number
+  unit: string
+  /** The evidence results as the history screen shows them (display unit), oldest first. */
+  points: { resultId: string; collectedAt: string; measure: Measure; ref: RefRange | null; status: RangeStatus }[]
+}
+
+export interface AiOutputInfo {
+  id: string
+  model: string
+  createdAt: string
+  outdated: boolean
+}
+
+export interface HistoryReview {
+  findings: HistoryFinding[]
+  /** What the findings rest on. */
+  basedOn: { results: number; reports: number; firstOn: string | null; lastOn: string | null }
+  /** The AI review whose wording is shown, if any. */
+  ai: AiOutputInfo | null
+}
+
+export type HistoryReviewResult = { kind: 'ok'; review: HistoryReview } | { kind: 'failed'; status: AiStatus }
+
+export interface DoctorQuestion {
+  id: string
+  text: string
+  /** 'ai' while the text is exactly the AI's draft; 'person' once written or edited by the person. */
+  source: 'ai' | 'person'
+  /** The finding it came from, when drafted from one. */
+  findingKey: string | null
+  position: number
+  updatedAt: string
+}
+
+export type QuestionsResult = { kind: 'ok'; questions: DoctorQuestion[] } | { kind: 'failed'; status: AiStatus; questions: DoctorQuestion[] }
+
+/** One answered question from Ask my records. */
+export interface AskAnswer {
+  id: string
+  question: string
+  /** Each sentence with the results behind it (empty only for a "can't answer from your records" sentence). */
+  sentences: { text: string; resultIds: string[] }[]
+  /** Results to show under the answer as exact values, built by HealthLine from the cited ids. */
+  table: { resultId: string; testName: string; collectedAt: string; labName: string; measure: Measure | null; text: string; ref: RefRange | null; status: RangeStatus }[]
+  answerable: boolean
+  model: string
+  createdAt: string
+  outdated: boolean
+  /** How many confirmed results the model was given. */
+  basedOnResults: number
+}
+
+export type AskResult = { kind: 'ok'; answer: AskAnswer } | { kind: 'failed'; status: AiStatus }

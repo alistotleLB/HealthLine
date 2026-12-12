@@ -54,7 +54,8 @@ const api: HealthlineApi = {
     test: (profileId, testId) => call(IPC.historyTest, profileId, testId),
     setDisplayUnit: (profileId, testId, unit) => call(IPC.historySetDisplayUnit, profileId, testId, unit),
     mergeOwnTest: (profileId, ownTestId, intoTestId) => call(IPC.historyMergeOwnTest, profileId, ownTestId, intoTestId),
-    setTarget: (profileId, testId, target) => call(IPC.historySetTarget, profileId, testId, target)
+    setTarget: (profileId, testId, target) => call(IPC.historySetTarget, profileId, testId, target),
+    review: (profileId) => call(IPC.historyReview, profileId)
   },
   labs: {
     rename: (reportId, name) => call(IPC.labsRename, reportId, name),
@@ -67,7 +68,18 @@ const api: HealthlineApi = {
     setKey: (key) => call(IPC.aiSetKey, key),
     clearKey: () => call(IPC.aiClearKey),
     summarize: (profileId, reportId) => call(IPC.aiSummarize, profileId, reportId),
-    latestSummary: (profileId, reportId) => call(IPC.aiLatestSummary, profileId, reportId)
+    latestSummary: (profileId, reportId) => call(IPC.aiLatestSummary, profileId, reportId),
+    reviewHistory: (profileId) => call(IPC.aiReviewHistory, profileId),
+    suggestQuestions: (profileId, keys) => call(IPC.aiSuggestQuestions, profileId, keys),
+    ask: (profileId, question, earlierIds) => call(IPC.aiAsk, profileId, question, earlierIds ?? []),
+    askHistory: (profileId) => call(IPC.aiAskHistory, profileId)
+  },
+  questions: {
+    list: (profileId) => call(IPC.questionsList, profileId),
+    add: (profileId, text, findingKey) => call(IPC.questionsAdd, profileId, text, findingKey),
+    update: (id, text) => call(IPC.questionsUpdate, id, text),
+    remove: (id) => call(IPC.questionsRemove, id),
+    move: (id, by) => call(IPC.questionsMove, id, by)
   }
 }
 

@@ -7,7 +7,9 @@ import { type CredentialStore, MemoryCredentialStore, WindowsCredentialStore } f
 import { buildSummaryInput } from './input'
 import { SUMMARY_OUTPUT_SCHEMA, SUMMARY_SYSTEM_PROMPT } from './prompt'
 import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, StandInProvider } from './providers'
-import type { AiModelProvider } from './types'
+import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
+import { allowedNumbers, numbersAllowed } from './guard'
+import { createStage5 } from './stage5-service'
 
 export type AiService = HealthlineApi['ai'] & {
   /** The model provider chosen in Settings (main process only; used by the AI vision cross-check). */
@@ -44,7 +46,9 @@ interface Claim {
 }
 
 /** Keeps only well-formed sentences whose every cited id is in the input. Sentences without evidence are dropped. */
-export function checkClaims(json: unknown, validIds: Set<string>): Claim[] {
+export function checkClaims(json: unknown, validIds: Set<string>, input?: unknown): Claim[] {
+  // Stage 5: a sentence whose numbers are not all in the input is dropped (guard.ts).
+  const allowed = input === undefined ? null : allowedNumbers(input)
   const list = (json as { sentences?: unknown })?.sentences
   if (!Array.isArray(list)) return []
   const out: Claim[] = []
@@ -53,6 +57,7 @@ export function checkClaims(json: unknown, validIds: Set<string>): Claim[] {
     const ev = (s as { evidence?: unknown })?.evidence
     if (!text || text.length > MAX_SENTENCE || !Array.isArray(ev) || ev.length === 0) continue
     if (!ev.every((id) => typeof id === 'string' && validIds.has(id))) continue
+    if (allowed && !numbersAllowed(text, allowed)) continue
     out.push({ text, resultIds: [...new Set(ev as string[])] })
   }
   return out
@@ -127,7 +132,7 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
     }
     lastFailure = null
 
-    const claims = checkClaims(res.json, resultIds)
+    const claims = checkClaims(res.json, resultIds, input)
     // A critical flag or urgent mark from the lab stays prominent even if the model left it out.
     const cited = new Set(claims.flatMap((c) => c.resultIds))
     const missing = input.criticalFlags.filter((c) => !cited.has(c.resultId))
@@ -144,7 +149,22 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
     return { kind: 'ok', summary: { id, text, model: res.model, createdAt, outdated, evidence } }
   }
 
+  /** One model call with the shared status handling: the last 'unavailable' failure is kept for status(). */
+  async function call(req: ModelRequest): Promise<ModelResponse> {
+    const provider = resolveProvider()
+    const st = await provider.status()
+    if (st.state !== 'ready') return { kind: 'failed', status: st }
+    const res = await provider.generate(req)
+    if (res.kind === 'failed') {
+      if (res.status.state === 'unavailable') lastFailure = res.status
+      return res
+    }
+    lastFailure = null
+    return res
+  }
+
   return {
+    ...createStage5(store, call, now),
     provider: resolveProvider,
     status,
     settings,

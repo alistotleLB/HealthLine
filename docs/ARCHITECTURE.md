@@ -237,6 +237,27 @@ Formulas, sources and rules: `docs/CALCULATIONS.md`.
 - e2e: `HEALTHLINE_APP_OUT=<folder>` runs the specs against a build in another folder
   (`npx electron-vite build --outDir out-x`), so parallel work does not share `out/`.
 
+## AI features (Stage 5)
+
+The app computes; the model only words. Every model output is saved in `ai_outputs` with date, model and exact
+input, and is marked outdated when confirmed data changes (`store.markAiOutdated`).
+- `src/core/findings.ts`: the patterns HealthLine finds itself (repeated out of range, sustained change, shift from
+  the first result beyond the EFLM limit, one unusual result), each with result ids, count and months.
+  `src/main/services/findings.ts` builds them per test (display units) with HealthLine's own sentence.
+- `src/main/ai/guard.ts`: number guard. A sentence holding a number not found in the model's input is dropped (0-2
+  always allowed). Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker.
+- `src/main/ai/stage5.ts`: prompts, output schemas, input builders and checkers for Review my history, Questions for
+  my doctor and Ask my records. `stage5-service.ts` calls the model through the one interface and saves outputs.
+- Ask my records: input is every confirmed result grouped by test (display units, counts) plus findings; a
+  follow-up adds up to 3 `earlier` exchanges (the renderer sends their answer ids; only the profile's own `ask`
+  outputs are used). Numbers in `earlier` are not allowed by the guard. The exact-value table under an answer is
+  built by HealthLine from the cited ids (`tableFor`), never typed by the model.
+- `src/main/services/questions.ts` + migration 11 `doctor_questions`: the ordered questions list; an AI draft
+  becomes the person's text once edited.
+- Screens: `AskScreen.tsx` (`#/ask`, chat, conversation kept per profile while the app is open) and
+  `VisitScreen.tsx` (`#/visit`, findings + questions). Styles in `styles/ask.css`.
+- The stand-in model (`providers.ts standInStage5`) answers all three deterministically for tests.
+
 ## Database migrations (`src/main/db/database.ts`)
 
 | Version | What it adds |
@@ -250,6 +271,7 @@ Formulas, sources and rules: `docs/CALCULATIONS.md`.
 | 8 | `report_unread_lines`: printed lines not read, with Ali's answer (dismissed or added, and the row made from it). |
 | 9 | `tests.origin` ('catalogue' or 'own'), `lab_names` (printed spelling -> lab), `lab_pairs_distinct` (labs Ali said differ). |
 | 10 | `personal_targets`: one target range per profile and test (or `calc:<testId>`), in its own unit, with an optional note; `calc_display_units`: unit choices for calculated series. |
+| 11 | `doctor_questions`: Questions for my doctor, per profile, ordered, with source (ai draft or person), the finding it came from and the AI output that drafted it. |
 
 ## Packaging
 
