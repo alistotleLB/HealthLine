@@ -218,6 +218,8 @@ const SCALE_PARTNERS: Record<string, string[]> = {
 export interface ConvertOptions {
   /** The caller knows this test is an enzyme activity, so [IU]/L = U/L applies even if its id is not in ENZYME_TESTS. */
   enzyme?: boolean
+  /** Stage 4: the unrounded value, for arithmetic (calculated values, change verdicts); never for display. */
+  exact?: boolean
 }
 
 function isEnzyme(testId: string, opts?: ConvertOptions): boolean {
@@ -392,6 +394,12 @@ function isPowerOfTen(f: number): number | null {
  *   (so 90 mg/dL -> 5.0 mmol/L, 1.0 mg/dL -> 88.4 umol/L);
  * - equations (HbA1c) round to the unit's fixed decimals.
  */
+function exactRoute(route: Route, v: number): number {
+  if (route.kind === 'same') return v
+  if (route.kind === 'equation') return route.rule.slope * v + route.rule.intercept
+  return v * route.factor
+}
+
 function applyRoute(route: Route, v: number, decimals: number, to: string): { value: number; decimals: number } {
   if (route.kind === 'same') return { value: v, decimals }
   if (route.kind === 'equation') {
@@ -446,7 +454,7 @@ export function convertMeasure(testId: string, m: Measure, toUnit: string, opts?
   const r = findRoute(testId, m.unit, toUnit, opts)
   if ('error' in r) return r
   const decimals = m.decimals ?? decimalsOfNumber(m.value)
-  const out = applyRoute(r.route, m.value, decimals, r.to)
+  const out = opts?.exact ? { value: exactRoute(r.route, m.value), decimals } : applyRoute(r.route, m.value, decimals, r.to)
   return {
     measure: { value: out.value, comparator: m.comparator, unit: r.to, decimals: out.decimals },
     conversion: info(r.route, r.from, r.to)

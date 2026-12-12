@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { TriangleAlert } from 'lucide-react'
 import { changeQuality, rateConcern, type ChangeQuality } from '../../../core/concern'
 import type { RangeStatus, ResultRow } from '../../../shared/types'
 import { measureDecimals, fmtPct, fmtRate, fmtShortDate, fmtSigned, rateBasis, fmtValue, unitLabel, rangeText } from '../lib/format'
@@ -34,7 +35,7 @@ export function ChangeCell({ row }: { row: ResultRow }) {
   return (
     <span className="change" title={words ?? undefined} data-quality={quality}>
       <span aria-hidden="true" className={`change-arrow is-${quality}`}>
-        {/* Not colour alone (N-007): worse is a filled arrow, better and neutral an outlined one. */}
+        {/* N-007: better (green) and worse (red) are solid, neutral is outlined; the words go in the tooltip and reader text. */}
         {quality !== 'neutral' ? (abs > 0 ? '▲' : '▼') : abs > 0 ? '△' : '▽'}
       </span>
       {fmtSigned(row.change.abs, dec)}
@@ -107,9 +108,9 @@ export function ResultRowView({
           <span className="stack">
             <span className="test-name">{row.test.name}</span>
             {row.calculated && (
-              // The table shows the short name, as in the mockup; the side column gives the full formula and source.
+              // As in the mockup the table only says it is calculated; the side column gives the formula and source.
               <span className="caption" title={row.calculated.formula}>
-                Calculated, {row.calculated.formula.replace(/\s*\(.*\)\s*$/, '')}
+                Calculated
               </span>
             )}
           </span>
@@ -119,6 +120,13 @@ export function ResultRowView({
         <>
           <td className="c-result num">
             <span className="value">{fmtValue(row.measure)}</span>
+            {row.unusual && (
+              <span className="unusual-mark" title={row.unusual.text}>
+                <TriangleAlert aria-hidden="true" size={14} />
+                <span aria-hidden="true">Check</span>
+                <span className="sr-only">Unusual value: {row.unusual.text}</span>
+              </span>
+            )}
           </td>
           <td className="c-unit">
             <span className="unit">{unitLabel(row.measure.unit)}</span>

@@ -1,9 +1,12 @@
 // History of one test across reports, in the display unit chosen for the profile (default: the test's own unit).
 // Conversions come only from the verified rule table in src/core/units.ts; a result without a verified rule is
 // left off the chart with the reason, never guessed. Only confirmed results on confirmed reports are used.
-import { rangeStatus, robustTrend } from '../../core/calc'
+import { changeBetween, rangeStatus, robustTrend } from '../../core/calc'
+import { DERIVED } from '../../core/derived'
 import { convertMeasure, convertRange, normaliseUnit, unitChoices } from '../../core/units'
-import type { ConversionInfo, HistoryPointDetail, Measure, RefRange, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
+import type { ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RefRange, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
+import { CALC_PREFIX, deriveAll, isDerivedId, type DerivedResult } from './derived'
+import { unusualOf, verdictInfo } from './insight'
 import type { StoredResult, Store } from '../db/store'
 
 /** Decimal places in the value as printed ("2.10" -> 2, "5,6" -> 1). Null when the text does not clearly match the value. */
@@ -48,6 +51,19 @@ export function toDisplay(r: StoredResult, displayUnit: string | null): Displaye
   return { measure: conv.measure, ref: outRef, conversion: conv.conversion.ruleId === 'same-unit' ? null : conv.conversion }
 }
 
+/**
+ * Stage 4: a result's exact value in a unit (same unit: as stored; otherwise the unrounded verified conversion), for
+ * arithmetic only. Null when bounded, not a number, without a unit, or not convertible.
+ */
+export function exactValue(r: StoredResult, unit: string): number | null {
+  const m = measureOf(r)
+  if (!m || m.comparator !== null || !m.unit || !unit) return null
+  if (canon(m.unit) === canon(unit)) return m.value
+  if (!r.testId) return null
+  const c = convertMeasure(r.testId, m, unit, { exact: true })
+  return 'error' in c ? null : c.measure.value
+}
+
 /** The unit a test is shown in for a profile: the saved choice, else the test's default unit. */
 export function displayUnitOf(store: Store, profileId: string, test: Pick<TestDef, 'id' | 'defaultUnit'>, saved?: Map<string, string>): string | null {
   const chosen = saved ? (saved.get(test.id) ?? null) : store.getDisplayUnit(profileId, test.id)
@@ -58,13 +74,18 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
   if (typeof profileId !== 'string' || typeof testId !== 'string') throw new Error('Profile and test ids must be text.')
   const profile = store.getProfile(profileId)
   if (!profile) throw new Error('That profile does not exist.')
-  const test = store.getTest(testId)
+  // "calc:<testId>" is HealthLine's calculated series of that test (N-021), kept apart from lab-printed values.
+  const calcOf = isDerivedId(testId) ? testId.slice(CALC_PREFIX.length) : null
+  const test = store.getTest(calcOf ?? testId)
   if (!test) throw new Error('That test is not in the catalogue.')
 
-  const results = store.confirmedResults(profileId, testId)
+  const derived = calcOf ? deriveAll(store.confirmedResults(profileId), profile).filter((d) => d.testId === calcOf) : null
+  const results = derived ?? store.confirmedResults(profileId, testId)
   const corrected = store.correctedResultIds(profileId)
   const units = [...new Set(results.filter((r) => r.value !== null && r.unit).map((r) => r.unit as string))]
-  const displayUnit = displayUnitOf(store, profileId, test) ?? units[units.length - 1] ?? null
+  const displayUnit = calcOf
+    ? (store.getDisplayUnit(profileId, testId) ?? units[units.length - 1] ?? null)
+    : (displayUnitOf(store, profileId, test) ?? units[units.length - 1] ?? null)
   const choices = unitChoices(test.id, [...(test.defaultUnit ? [test.defaultUnit] : []), ...units])
 
   const points: HistoryPointDetail[] = []
@@ -81,7 +102,11 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
       corrected: corrected.has(r.id),
       note: r.note,
       sourceFileId: r.sourceFileId,
-      box
+      box,
+      specimen: r.specimen,
+      method: r.method,
+      fasting: r.fasting,
+      ...('calculated' in r ? { inputIds: (r as DerivedResult).calculated.inputIds } : {})
     }
     if (r.value === null) {
       if (r.qualitative !== null) points.push({ ...base, measure: null, ref: refOf(r), status: 'unknown', conversion: null })
@@ -102,6 +127,9 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
     })
   }
 
+  const exactById = new Map<string, number | null>()
+  for (const r of results) if (displayUnit) exactById.set(r.id, exactValue(r, displayUnit))
+  const comparability = annotate(points, calcOf ? null : test.id, test.name, exactById)
   const numeric = points.filter((p) => p.measure !== null)
   return {
     profile,
@@ -111,8 +139,110 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
     unitChoices: choices,
     points,
     excluded,
-    rate: robustTrend(numeric.map((p) => ({ date: p.collectedAt, value: p.measure!.value, comparator: p.measure!.comparator })))
+    rate: robustTrend(numeric.filter((p) => p.segment === lastSegment(numeric)).map((p) => ({ date: p.collectedAt, value: p.measure!.value, comparator: p.measure!.comparator }))),
+    calculated: derived?.[0] ? { formula: derived[0].calculated.formula, source: derived[0].calculated.source } : derived ? calcInfo(calcOf!) : null,
+    target: targetIn(store.getTarget(profileId, testId), test.id, displayUnit),
+    comparability
   }
+}
+
+function calcInfo(testId: string): { formula: string; source: string } | null {
+  const d = DERIVED.find((x) => x.testId === testId)
+  return d ? { formula: d.formula, source: d.source } : null
+}
+
+function lastSegment(points: HistoryPointDetail[]): number | undefined {
+  return points.length ? points[points.length - 1].segment : undefined
+}
+
+const methodKey = (m: string | null | undefined): string | null => ((m ?? '').trim().toLowerCase() || null)
+
+/**
+ * Stage 4: joins points into segments (a known change of method or specimen starts a new one, so incompatible
+ * measurements stay disconnected), then adds each point's change from the previous point of its segment, the
+ * variation verdict and an unusual-value check against its segment. Returns plain comparability notes.
+ */
+function annotate(points: HistoryPointDetail[], verdictTestId: string | null, testName: string, exactById: Map<string, number | null>): string[] {
+  let segment = 0
+  let method: string | null = null
+  let specimen: string | null = null
+  const numeric = points.filter((p) => p.measure !== null)
+  for (const p of numeric) {
+    const m = methodKey(p.method)
+    const sp = methodKey(p.specimen)
+    if ((m && method && m !== method) || (sp && specimen && sp !== specimen)) segment += 1
+    if (m) method = m
+    if (sp) specimen = sp
+    p.segment = segment
+  }
+  for (const p of points) if (p.measure === null) p.segment = -1
+  for (let i = 0; i < numeric.length; i++) {
+    const p = numeric[i]
+    const prev = i > 0 && numeric[i - 1].segment === p.segment ? numeric[i - 1] : null
+    const same = numeric.filter((q) => q.segment === p.segment)
+    p.unusual = unusualOf({ id: p.resultId, measure: p.measure }, same.map((q) => ({ id: q.resultId, measure: q.measure })))
+    if (prev && prev.measure!.comparator === null && p.measure!.comparator === null) {
+      const c = changeBetween(p.measure!.value, prev.measure!.value)
+      // The percentage and verdict use exact values, so the display unit never changes a verdict.
+      const xp = exactById.get(p.resultId)
+      const xq = exactById.get(prev.resultId)
+      const exact = xp != null && xq != null ? changeBetween(xp, xq) : null
+      p.change = { abs: Number(c.abs.toFixed(Math.max(places(p.measure!.value), places(prev.measure!.value)))), pct: exact ? exact.pct : c.pct }
+      p.verdict =
+        verdictTestId && xp != null && xq != null
+          ? verdictInfo(verdictTestId, testName, p.measure!.unit, { ...prev.measure!, value: xq }, { ...p.measure!, value: xp })
+          : null
+    } else {
+      p.change = null
+      p.verdict = null
+    }
+  }
+  const notes: string[] = []
+  if (segment > 0) notes.push('Some results use a different method or sample type, so they are not joined to the line and the rate uses only the latest group.')
+  return notes
+}
+
+function places(n: number): number {
+  const s = String(n)
+  const dot = s.indexOf('.')
+  return s.includes('e') ? 6 : dot < 0 ? 0 : s.length - dot - 1
+}
+
+/** The stored target in the display unit when a verified rule converts it; otherwise in its own unit. */
+function targetIn(t: PersonalTarget | null, testId: string, displayUnit: string | null): PersonalTarget | null {
+  if (!t || !displayUnit || canon(t.unit) === canon(displayUnit)) return t
+  const conv = (v: number | null): number | null | undefined => {
+    if (v === null) return null
+    const c = convertMeasure(testId, { value: v, comparator: null, unit: t.unit }, displayUnit)
+    return 'error' in c ? undefined : c.measure.value
+  }
+  const low = conv(t.low)
+  const high = conv(t.high)
+  if (low === undefined || high === undefined) return t
+  return { ...t, low, high, unit: displayUnit }
+}
+
+/** Stage 4: saves or clears the personal target range a doctor gave. */
+export function setTarget(store: Store, profileId: unknown, testId: unknown, target: unknown): TestHistoryView {
+  if (typeof profileId !== 'string' || typeof testId !== 'string') throw new Error('Profile and test ids must be text.')
+  if (target === null) {
+    store.setTarget(profileId, testId, null)
+    return buildTestHistory(store, profileId, testId)
+  }
+  const t = target as { low?: unknown; high?: unknown; unit?: unknown; note?: unknown }
+  const numOrNull = (v: unknown): number | null => {
+    if (v === null || v === undefined) return null
+    if (typeof v !== 'number' || !Number.isFinite(v)) throw new Error('A target limit must be a number.')
+    return v
+  }
+  const low = numOrNull(t.low)
+  const high = numOrNull(t.high)
+  if (low === null && high === null) throw new Error('Give a lower limit, an upper limit or both.')
+  if (low !== null && high !== null && low > high) throw new Error('The lower limit must not be above the upper limit.')
+  if (typeof t.unit !== 'string' || !t.unit.trim()) throw new Error('The target needs a unit.')
+  const note = typeof t.note === 'string' && t.note.trim() ? t.note.trim().slice(0, 200) : null
+  store.setTarget(profileId, testId, { low, high, unit: t.unit.trim(), note })
+  return buildTestHistory(store, profileId, testId)
 }
 
 /** Tests a row or an own test can be set to: catalogue tests by category and name, then (when asked) own tests. */
@@ -136,15 +266,22 @@ export function mergeOwnTest(store: Store, profileId: string, ownTestId: string,
 export function setDisplayUnit(store: Store, profileId: unknown, testId: unknown, unit: unknown): void {
   if (typeof profileId !== 'string' || typeof testId !== 'string') throw new Error('Profile and test ids must be text.')
   if (unit !== null && typeof unit !== 'string') throw new Error('The unit must be text or nothing.')
-  if (!store.getProfile(profileId)) throw new Error('That profile does not exist.')
-  const test = store.getTest(testId)
+  const profile = store.getProfile(profileId)
+  if (!profile) throw new Error('That profile does not exist.')
+  // "calc:<testId>": the choice is stored under the calculated key, checked against the base test's verified units
+  // and the calculated series' own unit.
+  const calcOf = isDerivedId(testId) ? testId.slice(CALC_PREFIX.length) : null
+  const test = store.getTest(calcOf ?? testId)
   if (!test) throw new Error('That test is not in the catalogue.')
   if (unit === null) return store.setDisplayUnit(profileId, testId, null)
-  const results = store.confirmedResults(profileId, testId)
+  const results = calcOf ? deriveAll(store.confirmedResults(profileId), profile).filter((d) => d.testId === calcOf) : store.confirmedResults(profileId, testId)
   const units = [...new Set(results.filter((r) => r.value !== null && r.unit).map((r) => r.unit as string))]
   const choices = unitChoices(test.id, [...(test.defaultUnit ? [test.defaultUnit] : []), ...units])
   const wanted = normaliseUnit(unit) ?? unit
   const match = choices.find((c) => canon(c) === canon(wanted))
   if (!match) throw new Error(`${test.name} cannot be shown in ${unit} by a verified rule.`)
+  // A calculated series shown in its formula's own unit needs no stored choice (and keeps that unit's spelling).
+  const own = calcOf ? units[units.length - 1] : null
+  if (own && canon(own) === canon(match)) return store.setDisplayUnit(profileId, testId, null)
   store.setDisplayUnit(profileId, testId, match)
 }

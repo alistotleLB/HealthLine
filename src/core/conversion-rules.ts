@@ -251,7 +251,8 @@ export const MOLAR_MASS_RULES: MolarMassRule[] = [
     kind: 'molar-mass',
     id: 'calcium-aw',
     version: 1,
-    testIds: ['calcium'],
+    // Corrected calcium is still a calcium concentration (Payne 1973 adjusts the amount, not the substance).
+    testIds: ['calcium', 'calcium-corrected'],
     substance: 'calcium',
     molarMass: 40.08,
     units: ['mg/dL', 'mmol/L'],

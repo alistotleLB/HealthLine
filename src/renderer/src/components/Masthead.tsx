@@ -1,4 +1,4 @@
-import { Calculator, CircleExclamationPoint, Clock, MapPin, TestTube } from 'lucide-react'
+import { Calculator, CircleExclamationPoint, Clock, Columns2, MapPin, TestTube } from 'lucide-react'
 import type { LatestView } from '../../../shared/types'
 import { fmtDate, fmtShortDate, isoParts, plural } from '../lib/format'
 import { LabNameEditor, LabQuestion } from './LabName'
@@ -74,10 +74,29 @@ export function Masthead({ view, onChanged }: { view: LatestView; onChanged: () 
           ) : (
             <li className="chip">All inside lab range</li>
           )}
-          <li className="chip">
-            <Clock aria-hidden="true" size={17} />
-            {view.previousReport ? `Previous report: ${fmtDate(view.previousReport.collectedAt)}` : 'No previous report'}
-          </li>
+          {view.previousReport ? (
+            <li>
+              {/* Stage 4: the previous-report chip opens Compare two reports (previous on the left, this one on the
+                  right). One chip, so the masthead keeps its single row of counts. */}
+              <a
+                className="chip chip-link"
+                href={`#/compare/${encodeURIComponent(view.previousReport.id)}/${encodeURIComponent(r.id)}`}
+                aria-label={`Previous: ${fmtDate(view.previousReport.collectedAt)}. Compare with ${fmtDate(view.previousReport.collectedAt)}`}
+              >
+                <Clock aria-hidden="true" size={17} />
+                Previous: {fmtDate(view.previousReport.collectedAt)}
+                <span className="chip-action">
+                  <Columns2 aria-hidden="true" size={15} />
+                  Compare
+                </span>
+              </a>
+            </li>
+          ) : (
+            <li className="chip">
+              <Clock aria-hidden="true" size={17} />
+              No previous report
+            </li>
+          )}
         </ul>
         <LabQuestion report={r} onChanged={onChanged} />
       </div>

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type {
   Comparator,
+  PersonalTarget,
   DateQuestion,
   FileState,
   Lang,
@@ -1172,22 +1173,52 @@ export class Store {
 
   // ---------- display units ----------
 
+  /** Stage 4: the personal target range a doctor gave for a test (in its own unit), or null. */
+  getTarget(profileId: string, testId: string): PersonalTarget | null {
+    const r = this.db.prepare('SELECT low, high, unit, note, set_at FROM personal_targets WHERE profile_id = ? AND test_id = ?').get(profileId, testId) as Row | undefined
+    if (!r) return null
+    return { low: r.low === null ? null : Number(r.low), high: r.high === null ? null : Number(r.high), unit: String(r.unit), note: r.note === null ? null : String(r.note), setAt: String(r.set_at) }
+  }
+
+  /** null clears it. */
+  setTarget(profileId: string, testId: string, t: Omit<PersonalTarget, 'setAt'> | null): void {
+    if (t === null) {
+      this.db.prepare('DELETE FROM personal_targets WHERE profile_id = ? AND test_id = ?').run(profileId, testId)
+      return
+    }
+    this.db
+      .prepare(
+        `INSERT INTO personal_targets (profile_id, test_id, low, high, unit, note, set_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(profile_id, test_id) DO UPDATE SET low = excluded.low, high = excluded.high, unit = excluded.unit, note = excluded.note, set_at = excluded.set_at`
+      )
+      .run(profileId, testId, t.low, t.high, t.unit, t.note, new Date().toISOString())
+  }
+
+  /** Calculated series ("calc:<testId>") keep their unit choice in their own table (no catalogue foreign key). */
+  private unitTable(testId: string): string {
+    return testId.startsWith('calc:') ? 'calc_display_units' : 'display_units'
+  }
+
   getDisplayUnit(profileId: string, testId: string): string | null {
-    const r = this.db.prepare('SELECT unit FROM display_units WHERE profile_id = ? AND test_id = ?').get(profileId, testId) as Row | undefined
+    const r = this.db.prepare(`SELECT unit FROM ${this.unitTable(testId)} WHERE profile_id = ? AND test_id = ?`).get(profileId, testId) as Row | undefined
     return r ? String(r.unit) : null
   }
 
   /** null clears the choice (back to the test's default unit). */
   setDisplayUnit(profileId: string, testId: string, unit: string | null): void {
-    if (unit === null) this.db.prepare('DELETE FROM display_units WHERE profile_id = ? AND test_id = ?').run(profileId, testId)
+    const table = this.unitTable(testId)
+    if (unit === null) this.db.prepare(`DELETE FROM ${table} WHERE profile_id = ? AND test_id = ?`).run(profileId, testId)
     else
       this.db
-        .prepare('INSERT INTO display_units (profile_id, test_id, unit) VALUES (?, ?, ?) ON CONFLICT(profile_id, test_id) DO UPDATE SET unit = excluded.unit')
+        .prepare(`INSERT INTO ${table} (profile_id, test_id, unit) VALUES (?, ?, ?) ON CONFLICT(profile_id, test_id) DO UPDATE SET unit = excluded.unit`)
         .run(profileId, testId, unit)
   }
 
+  /** Every unit choice of a profile, catalogue tests and calculated series ("calc:<testId>") together. */
   listDisplayUnits(profileId: string): Map<string, string> {
-    const rows = this.db.prepare('SELECT test_id, unit FROM display_units WHERE profile_id = ?').all(profileId) as Row[]
+    const rows = this.db
+      .prepare('SELECT test_id, unit FROM display_units WHERE profile_id = ? UNION ALL SELECT test_id, unit FROM calc_display_units WHERE profile_id = ?')
+      .all(profileId, profileId) as Row[]
     return new Map(rows.map((r) => [String(r.test_id), String(r.unit)]))
   }
 

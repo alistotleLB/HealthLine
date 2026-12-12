@@ -1,6 +1,6 @@
 // Builds the Latest (home) view model. All arithmetic comes from src/core.
 // Only confirmed results on confirmed (non-superseded) reports feed the numbers here.
-import { ageOn, changeBetween, egfrCkdEpi2021, rangeStatus, robustTrend } from '../../core/calc'
+import { changeBetween, rangeStatus, robustTrend } from '../../core/calc'
 import type {
   AiSummary,
   HandResult,
@@ -15,16 +15,15 @@ import type {
   TestDef
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
-import { displayUnitOf, measureOf, printedDecimals, refOf, toDisplay } from './history'
+import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, toDisplay } from './history'
 import { withLab } from './labs'
+import { deriveAll, type DerivedResult } from './derived'
+import { baselineChange, unusualOf, verdictInfo } from './insight'
 
 export { printedDecimals }
 
-export const EGFR_FORMULA = 'CKD-EPI 2021 (creatinine, age, sex; race-free)'
-export const EGFR_SOURCE = 'Inker LA et al., N Engl J Med 2021;385:1737-49 (National Kidney Foundation)'
-// eGFR is calculated, so no lab printed a range for it. `ref` holds only lab-printed ranges, so it stays null
-// and the row reads "None given" / "No lab range" rather than showing a guideline as if a lab had printed it.
-const EGFR_REF: RefRange | null = null
+// Calculated rows have no lab range: `ref` holds only lab-printed ranges, so the row reads "No lab range" rather
+// than showing a guideline as if a lab had printed it.
 
 function summary(r: StoredReport): ReportSummary {
   return {
@@ -115,9 +114,17 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
   // and the same assay method when both results record one.
   const history: HistoryPoint[] = []
   const comparable: ConfirmedResult[] = []
+  // A result with no unit is never compared (nothing says the numbers mean the same thing).
   const candidates =
-    measure && current.testId
-      ? all.filter((r) => r.testId === current.testId && r.value !== null && methodsCompatible(r.method, current.method))
+    measure && current.testId && measure.unit
+      ? all.filter(
+          (r) =>
+            r.testId === current.testId &&
+            r.value !== null &&
+            !!r.unit &&
+            methodsCompatible(r.method, current.method) &&
+            methodsCompatible(r.specimen, current.specimen)
+        )
       : all.filter((r) => r.id === current.id)
   for (const r of candidates) {
     const d = toDisplay(r, unit)
@@ -151,48 +158,20 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
     change: measure && previous ? change(measure, previous.measure) : null,
     rate: robustTrend(history.map((h) => ({ date: h.collectedAt, value: h.measure.value, comparator: h.measure.comparator }))),
     history,
-    sameLabAndMethod: sameLabAndMethod(comparable)
+    sameLabAndMethod: sameLabAndMethod(comparable),
+    verdict: measure && prevPoint && current.testId ? exactVerdict(current, comparable.find((r) => r.id === prevPoint.resultId), measure, prevPoint.measure, testInfo(tests, current).name) : null,
+    fromBaseline: measure ? baselineChange(history, current.id) : null,
+    unusual: measure ? unusualOf({ id: current.id, measure }, history.map((h) => ({ id: h.resultId, measure: h.measure }))) : null
   }
 }
 
-/** eGFR rows computed from creatinine in mg/dL (whole numbers, the lab convention). Adults only. */
-function egfrRow(creatinineRow: ResultRow, creatinineResults: ConfirmedResult[], profile: Profile, tests: Map<string, TestDef>): ResultRow | null {
-  if (!creatinineRow.measure || creatinineRow.measure.unit !== 'mg/dL' || creatinineRow.measure.comparator !== null) return null
-  const byId = new Map(creatinineResults.map((r) => [r.id, r]))
-  const history: HistoryPoint[] = []
-  for (const h of creatinineRow.history) {
-    if (h.measure.comparator !== null) continue
-    // A zero, negative or non-finite creatinine would give an infinite or meaningless eGFR.
-    if (!Number.isFinite(h.measure.value) || h.measure.value <= 0) continue
-    const age = ageOn(profile.dateOfBirth, h.collectedAt)
-    if (age < 18) continue
-    const raw = egfrCkdEpi2021(h.measure.value, age, profile.sex)
-    if (!Number.isFinite(raw)) continue
-    const value = Math.round(raw)
-    const measure: Measure = { value, comparator: null, unit: 'mL/min/1.73 m²' }
-    history.push({ resultId: h.resultId, collectedAt: h.collectedAt, measure, ref: EGFR_REF, status: rangeStatus(value, null, EGFR_REF), labName: h.labName })
-  }
-  const idx = history.findIndex((h) => h.resultId === creatinineRow.rowId)
-  if (idx < 0) return null
-  const current = history[idx]
-  const prev = idx > 0 ? history[idx - 1] : null
-  const t = tests.get('egfr')
-  return {
-    rowId: 'calc:egfr',
-    test: t ? { id: t.id, name: t.name, description: t.description, icon: t.icon, kind: t.kind } : { id: 'egfr', name: 'eGFR', description: null, icon: 'kidney', kind: 'quantitative' },
-    reportedName: 'eGFR',
-    measure: current.measure,
-    qualitative: null,
-    ref: EGFR_REF,
-    status: current.status,
-    labFlag: null,
-    calculated: { formula: EGFR_FORMULA, source: EGFR_SOURCE },
-    previous: prev ? { measure: prev.measure, collectedAt: prev.collectedAt } : null,
-    change: prev ? change(current.measure, prev.measure) : null,
-    rate: robustTrend(history.map((h) => ({ date: h.collectedAt, value: h.measure.value }))),
-    history,
-    sameLabAndMethod: sameLabAndMethod(history.map((h) => ({ labName: h.labName, method: byId.get(h.resultId)?.method ?? null })))
-  }
+/** The verdict from exact values in the shown unit, so switching units never changes it. */
+function exactVerdict(current: StoredResult, prev: StoredResult | undefined, shown: Measure, prevShown: Measure, name: string): ResultRow['verdict'] {
+  if (!prev || !current.testId) return null
+  const a = exactValue(prev, shown.unit)
+  const b = exactValue(current, shown.unit)
+  if (a === null || b === null) return null
+  return verdictInfo(current.testId, name, shown.unit, { ...prevShown, value: a }, { ...shown, value: b })
 }
 
 export function buildLatest(store: Store, profileId: string): LatestResponse {
@@ -216,16 +195,22 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
   const all = store.confirmedResults(profileId)
   const current = store.listReportResults(latest.id).filter((r) => r.status === 'confirmed')
 
+  // Calculated values (N-021): their own series, placed after the last lab row they were worked out from.
+  const derived = deriveAll(all, profile)
+  const ordered: ConfirmedResult[] | StoredResult[] = [...current, ...derived.filter((d) => d.reportId === latest.id)].sort((a, b) => a.position - b.position)
   const rows: ResultRow[] = []
-  for (const r of current) {
-    const row = rowFor(r, all, tests, unitFor(r.testId))
-    rows.push(row)
-    if (r.testId === 'creatinine') {
-      // eGFR needs creatinine in mg/dL whatever unit the row is shown in.
-      const inMgDl = row.measure?.unit === 'mg/dL' ? row : rowFor(r, all, tests, 'mg/dL')
-      const calc = egfrRow(inMgDl, all.filter((x) => x.testId === 'creatinine'), profile, tests)
-      if (calc) rows.push(calc)
+  for (const r of ordered) {
+    const d = 'calculated' in r ? (r as DerivedResult) : null
+    // A calculated row is shown in its formula's unit unless a verified rule converts it to the chosen unit.
+    // A calculated series has its own unit choice ("calc:<testId>"), else its formula's unit.
+    const row = d ? rowFor(d, derived, tests, saved.get(`calc:${d.testId}`) ?? d.unit) : rowFor(r, all, tests, unitFor(r.testId))
+    if (d) {
+      row.calculated = { formula: d.calculated.formula, source: d.calculated.source }
+      // Published variation is for measured tests; a calculated value carries its inputs' variation, so no verdict.
+      row.verdict = null
+      row.rowId = `calc:${d.testId}`
     }
+    rows.push(row)
   }
 
   const labRows = rows.filter((r) => !r.calculated)

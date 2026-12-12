@@ -10,7 +10,8 @@ import { CATALOGUE } from './db/catalogue'
 import { ensureDemoProfile } from './db/demo'
 import { Store } from './db/store'
 import { readOriginal } from './files'
-import { buildTestHistory, mergeOwnTest, setDisplayUnit } from './services/history'
+import { buildTestHistory, mergeOwnTest, setDisplayUnit, setTarget } from './services/history'
+import { buildAllResults, buildCompare } from './services/sheets'
 import { answerLab, renameLab } from './services/labs'
 import { answerDuplicate } from './services/duplicates'
 import { answerUnread } from './services/unread'
@@ -146,6 +147,11 @@ export function registerIpc(): void {
     buildTestHistory(s, text(profileId, 'Profile id'), text(testId, 'Test id'))
   )
   ipcMain.handle(IPC.historySetDisplayUnit, (_e, profileId: unknown, testId: unknown, unit: unknown) => setDisplayUnit(s, profileId, testId, unit))
+  ipcMain.handle(IPC.historySetTarget, (_e, profileId: unknown, testId: unknown, target: unknown) => setTarget(s, profileId, testId, target))
+  ipcMain.handle(IPC.allResultsGet, (_e, profileId: unknown) => buildAllResults(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.compareGet, (_e, profileId: unknown, a: unknown, b: unknown) =>
+    buildCompare(s, text(profileId, 'Profile id'), a === null || a === undefined ? null : text(a, 'Report id'), b === null || b === undefined ? null : text(b, 'Report id'))
+  )
   ipcMain.handle(IPC.historyMergeOwnTest, (_e, profileId: unknown, ownTestId: unknown, intoTestId: unknown) =>
     mergeOwnTest(s, text(profileId, 'Profile id'), text(ownTestId, 'Test id'), text(intoTestId, 'Test id'))
   )

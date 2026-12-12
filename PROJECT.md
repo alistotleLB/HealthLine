@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.5.1 committed (Ali: "Commit it", 2026-12-12): fixes the 8 problems Codex (Astra 6.3, medium) found in 0.5.0 (own-test join limited to one profile; AI-suggested test needs its own accept; renamed labs keep duplicate/amendment detection; negated fasting insulin; lab aliases checked against the report; bracketed hs; microscopy/unit checks; converted detection limits never round to 0). 0.5.0 committed after Ali's checklist. Stage 3 (N-020): catalogue 107 -> 305 tests, 301 with LOINC codes checked against NLM (3 old wrong codes fixed); a test HealthLine doesn't know is kept as its own test (never lost) and can be joined to a known test later from its history; when unsure, the AI suggests a test and Ali accepts or picks another (the answer is remembered per lab); lab names editable in place on Latest and Review, a close spelling asks once "same lab?"; more unit conversions (sourced in docs/CONVERSIONS.md) with plain refusals where no safe factor exists. t12 "Unknown lab" cause found and fixed (straightener cut off the coloured header band).
-Broken:  nothing failing. typecheck 0, unit 664 passed (29 opt-in skipped), e2e 19/19 on the built app.
-Limits:  blind test-name set (311 names, written by a helper that never saw the matcher): before tuning 243 right / 8 wrong; after 248 right / 0 wrong / rest asked. Real-AI t12 lab-name check not run (costs money; needs Ali's OK). Arabic out of scope (N-015).
-Next:    Fresh session: Gemini review after 15 Dec, then Stage 4.
-Waiting on Ali: "Add by hand" header button.
+Works:   0.6.0 (Stage 4) committed (Ali: "yes", 2026-12-12; checklist results not reported yet). All results sheet (newest report first, grouped by category, search), Compare two reports side by side (from the "Previous: date | Compare" chip on Latest), history with verdicts ("bigger than usual day-to-day variation"), change since your first result, an "unusual" mark for likely typing slips, a personal target band, filters, and calculated values (eGFR, non-HDL, LDL Friedewald, TG/HDL, HOMA-IR, AST/ALT, transferrin saturation, corrected calcium, anion gap) kept as their own series beside any printed by the lab (N-021). Codex review of the back end: 10 findings, all fixed.
+Broken:  nothing failing. typecheck 0, unit 703 (29 opt-in skipped), e2e 23/23 on the built app. One e2e click timeout seen once in 4 full runs, not reproduced in 69 later runs.
+Not checked: the "unusual" mark, "+1" and own-unit cells and history filters with real-looking data (demo data never triggers them); Compare's "Open source page"; 200% zoom of the history side column.
+Next:    Ali's 0.6.0 checklist; Codex + Gemini review after 15 Dec; then Stage 5.
+Waiting on Ali: 0.6.0 checklist results; "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -28,7 +28,7 @@ Version 1 as in BUILD.md sections 2-6. Out of scope for v1: encryption and priva
 1. First slice: import two reports, review, confirm, two units, source page from chart point, AI summary citing both  (done)
 2. Full import: batches, scans, photos, three languages, duplicates, amended reports, full review screen
 3. Test matching and unit conversion across the catalogue  (done, committed 0.5.0)
-4. History views, report comparison, calculations
+4. History views, report comparison, calculations  (built 0.6.0, not committed)
 5. Remaining AI features
 6. Timeline, document library, doctor-visit PDF, reminders
 7. Backup and restore, Windows installer, portable version
@@ -70,6 +70,13 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
 - Codex runs on gpt-6.3-astra at medium for every job, through the Codex desktop app's bundled CLI (the older CLI refuses 6.3). Why: Ali, 2026-12-12, "use Astra 6.3 on medium".
 - Joining an own test is per profile; the own test stays while another profile uses it. Why: Codex review: a join changed a family member's records.
 
+- Stage 4 calculated values (N-021): HealthLine's own value and the lab's printed one are both kept; ours is a separate series `calc:<test>` marked "Calculated" with its formula. Inputs come only from confirmed results on the same report, used unrounded; nothing is calculated if a test appears twice on the report, units are missing, or the formula's limits fail (Friedewald refused above TG 400 mg/dL / 4.5 mmol/L; HOMA-IR refused when not fasting; eGFR adults only). Formulas and sources in docs/CALCULATIONS.md. Why: a calculation must never look like a lab result or hide a doubtful input.
+- Corrected calcium uses Payne's original formula (calcium - albumin + 4.0, mg/dL and g/dL). Why: checked against the 1973 abstract on PubMed; the 0.8 version is a later variant.
+- Change verdicts (N-021 "Use published typical values"): reference change value from EFLM within-person variation (CVI), with lab imprecision assumed at 0.5 x CVI (Fraser's desirable level), log-normal limits (Fokkema 2006), 95% two-sided. Tests without an EFLM value get no verdict. Verdicts use unrounded values in the test's own unit, so the display unit never changes them.
+- Baseline = the earliest result that can be compared exactly. "Unusual" = a likely decimal slip (8 to 12 times, or 1/12 to 1/8 of, the median of at least 3 others) or an outlier (more than 3.5 robust SDs and at least 50% away). Why: catches typing slips without flagging real illness swings.
+- A known change of method or specimen breaks the history line into segments; the rate uses only the last segment; Compare marks such rows "not comparable" instead of giving a change.
+- Calculated series' display units live in their own table (calc_display_units, migration 10) because display_units points at the catalogue; personal targets in personal_targets.
+
 ## How to build and run
 Build: `npm run build`
 Run:   `npm.cmd start` (builds, then opens the app); `npm run dev` for development
@@ -89,12 +96,14 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 | Test | How to run | Target | Set by | Status |
 |------|------------|--------|--------|--------|
 | Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-12 |
-| Unit tests | `npm run test:unit` | all pass | Claude | PASS 664 (29 opt-in skipped) 2026-12-12 |
-| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 19/19 2026-12-12 |
+| Unit tests | `npm run test:unit` | all pass | Claude | PASS 703 (29 opt-in skipped) 2026-12-12 |
+| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 23/23 2026-12-12 (one click timeout once in 4 full runs, not reproduced) |
 | Conversion pairs (BUILD.md s3) | `npx vitest run tests/unit/units.test.ts` | all pass | Ali | PASS 2026-12-11 (conventional to SI exact; SI creatinine back shows 1.00) |
 | Extraction accuracy, text PDFs (BUILD.md s8) | `npx vitest run tests/unit/extract-accuracy.test.ts` | 0 missed, 0 unflagged wrong | Ali | PASS 2026-12-11: tune 9 reports/110 rows 0/0/2 sent to review needlessly/100%; holdout h01+h06 first blind run 0 missed, 12 unflagged wrong (merged header columns), after a general fix 0/0/2/100% (holdout no longer fully unseen) |
 | E2E Stage 1 slice (built app) | `npx playwright test tests/e2e/stage1.spec.ts` | pass | Claude | PASS 2026-12-11 |
 | E2E Stage 3 (built app) | `npx playwright test tests/e2e/stage3.spec.ts` | pass | Claude | PASS 2026-12-12 |
+| E2E Stage 4 (built app) | `npx playwright test tests/e2e/stage4-*.spec.ts` | pass | Claude | PASS 4/4 2026-12-12 |
+| Calculations and verdicts | `npx vitest run tests/unit/derived.test.ts tests/unit/variation.test.ts tests/unit/stage4.test.ts` | all pass, worked examples from the cited papers | Claude | PASS 2026-12-12 |
 | Test-name matching, blind set (311 names en/fr) | `npx vitest run tests/unit/match-blind.test.ts` | 0 wrong matches; >= 240 right | Claude | PASS 2026-12-12: first blind run 243 right / 8 wrong; after general fixes 248 / 0 (set no longer unseen) |
 | E2E Stage 2 (built app) | `npx playwright test tests/e2e/stage2.spec.ts` | pass | Claude | PASS 6/6 2026-12-11 |
 | AI-first import, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/ai-first-real.test.ts` (report in `.test-data/ai-first-measure/`) | 0 missed, 0 wrong added, no wrong collection date | Ali (N-018) | PASS 2026-12-12 (0.4.1): 13 samples, 121 rows, 0 missed, 0 wrong added, 53 added, 68 waiting (all right), 0 wrong dates, 4 asked (all truly ambiguous), $0.65 |
@@ -123,6 +132,14 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 - 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
 
 ### Ali's checklists
+0.6.0 Stage 4 (open with `npm.cmd start`, demo profile or your own test reports):
+1. On Latest, look at the rows marked "Calculated" (TG/HDL ratio, eGFR) -> each sits under its test, says "Calculated", and hovering shows the formula.
+2. Select Ferritin -> the side column says "Bigger than usual day-to-day variation for Ferritin" and "Since your first result ... -88 ng/mL (-70%)".
+3. Press "Compare" in the "Previous: 12 May 2026" chip -> the two reports sit side by side with the change for each test; rows that can't be compared say why.
+4. Press "All results" in the header -> one sheet of every test, newest report first; type "chol" in search to narrow it; double-click a row (or select it and press Enter) to open its history.
+5. Open Ferritin's history -> the Change column and verdicts show; press "Set target range", enter 50 to 150, press "Save target" -> a band appears on the chart.
+6. Tell me if you're happy for me to commit 0.6.0.
+
 0.4.1 AI reads report dates and lab names (open with `npm.cmd start`; your AI key must be set in Settings):
 1. Import `samples\holdout\h12-northgate-en-scan-panels.pdf`. It should no longer ask for a date: results are added at once, dated 20 Nov 2026, from "Northgate Example Clinical Laboratory".
 2. Import `samples\holdout\h11-glycines-fr-photo-cumul.png`: no date question; dated 14 Nov 2026, lab "Laboratoire Les Glycines (fictif)".
@@ -177,6 +194,8 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-017 | 2026-12-11 | After the four-approach test: "let's go with B" (PaddleOCR alone; word splitting, number re-read, dual engines and server models stay off, switchable) | done 2026-12-11 |
 | N-018 | 2026-12-11 | "Ideally, once I upload a lab report, I want a zero friction process, everything should be automatically added to the app." / "It looks like OCR is useless for my use case. Im thinking of sticking strictly to AI" / after the real-AI test: AI-first "Yes, build it"; "Commit Stage 2, then a fresh session" | done 0.4.0, Ali checked 2026-12-12 |
 | N-019 | 2026-12-11 | Questions on catalogue breadth, spellings/units, date and lab name; answers recorded in Handoff OPEN (unknown tests kept as their own series, ~300-test catalogue, editable/merged lab names) | done 0.5.0 (see N-020) |
+| N-021 | 2026-12-12 | Stage 4 answers: lab prints a calculated value (eGFR 88) and HealthLine's own gives 91: "Both 88 and 91"; change verdicts without the lab's own imprecision: "Use published typical values" | done 0.6.0 (not yet checked by Ali) |
+| N-022 | 2026-12-12 | Stage 4 mockups: All results "A · Cumulative sheet"; Compare two reports "C · Side by side reports" (docs/mockups/all-results-direction-a.png, compare-direction-c.png) | done 0.6.0 (not yet checked by Ali) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -185,13 +204,15 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 ## Lessons
 - 2026-12-11 Result/vs-previous columns looked misaligned to Ali while the e2e alignment test passed and the screenshot review said OK / cause: the test measured invisible sizing boxes, not the visible text, and the review looked only at a downscaled full-window screenshot / rule: alignment tests measure the visible text (Range over text nodes, plus gap/overlap checks); visual checks of dense columns use a 2x crop, never only the full screenshot.
 
+- 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
+
 ## Handoff                   (replaced each session)
-STATE     0.5.0 (Stage 3) committed after Ali's checklist ("Checklist passed, commit").
-CHANGED   catalogue 305 tests (+tools/catalogue/verify-loinc.mjs); migration 9 (tests.origin, lab_names, lab_pairs_distinct); core/labs.ts; core/match.ts (hs qualifier, insulin family, section/unit fit checks, near spellings, analyser codes like MONO%); ai/test-match.ts; services/labs.ts; own tests in store/review/history; LabName.tsx, Review test chooser, History "Same as" join; units/conversion rules v2; straighten addColouredPrint; value cell never breaks a number.
-TESTS     typecheck 0; unit 656 (29 skipped); e2e 19/19 built app; blind matcher 248 right / 0 wrong of 285 named.
-FINDINGS  t12 Unknown lab: the straightener cropped the dark teal header band. hs-CRP was matched to plain CRP because "high sensitivity" was a filler word.
-OPEN      Real-AI t12 check not run (~$0.65). Aliases a helper doubts but left: Microalbuminuria on urine-acr, bare French Lymphocytes/Monocytes on absolute counts, Cortisol AM, K, P; short new aliases CT, TT, BT, TS, AG, Se, Li, Cu, Zn. Haemoglobin g/dL<->mmol/L not added (no standards source). package-lock.json still says 0.2.0.
-NEXT      Fresh session: Codex + Gemini review after 15 Dec; then Stage 4.
+STATE     0.6.0 (Stage 4) built, tested and committed; waiting for Ali's checklist results.
+CHANGED   core: derived.ts (9 formulas), variation.ts (EFLM CVI table, change limits), unusual.ts; units exact mode. main: services/derived.ts, insight.ts, sheets.ts (All results, Compare); latest/history use derived values, verdicts, baseline, unusual, segments, targets; migration 10 (personal_targets, calc_display_units); catalogue tg-hdl-ratio, ast-alt-ratio. renderer: AllResultsScreen, CompareScreen, history target band/filters/Change column, Masthead Compare chip. docs/CALCULATIONS.md.
+TESTS     typecheck 0; unit 703 (29 skipped); e2e 23/23 built app (one one-off click timeout in 4 full runs).
+FINDINGS  EFLM CVI values checked on biologicalvariation.eu 2026-12-12 (needs a browser; plain fetch fails). Payne formula checked on PubMed 4758544. display_units has a foreign key to tests, so calculated series need their own table.
+OPEN      Unusual mark, own-unit cells and history filters not seen with real-looking data; Compare "Open source page" not looked at; 200% zoom of history side column not checked. Total ALP and NT-proBNP have no EFLM value, so no verdict.
+NEXT      Ali's 0.6.0 checklist results; fresh session for the Codex + Gemini UI review (after 15 Dec), then Stage 5.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -210,3 +231,5 @@ NEXT      Fresh session: Codex + Gemini review after 15 Dec; then Stage 4.
 - 2026-12-12 Ali: "Checklist passed, commit". 0.5.0 committed.
 - 2026-12-12 Codex (gpt-6.3-astra, medium) reviewed 0.5.0: 8 findings, all confirmed (6 reproduced, 2 by code), all fixed with tests as 0.5.1. Blind matcher still 248 right / 0 wrong. Tests: typecheck 0, unit 664 (29 skipped), e2e 19/19. Nothing committed.
 - 2026-12-12 Ali: "Commit it". 0.5.1 committed.
+- 2026-12-12 Stage 4 / 0.6.0 built by Claude + 3 helpers (All results, Compare, history UI). Ali chose N-021 and N-022. Codex (gpt-6.3-astra, medium) reviewed the back end: 10 findings (rounded inputs, Friedewald cutoff bypassed by conversion, display unit changing verdicts, missing units and different specimens compared, duplicates on one report, HOMA-IR when not fasting, calc series ignoring method changes, calc unit ignored on Latest), all fixed with tests. Tests: typecheck 0, unit 703 (29 skipped), e2e 23/23. Nothing committed.
+- 2026-12-12 Asked "Shall I commit 0.6.0 once the checklist passes?"; Ali: "yes". 0.6.0 committed; checklist results not yet reported.

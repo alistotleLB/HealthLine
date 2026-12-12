@@ -113,6 +113,12 @@ export interface ResultRow {
   rate: RateResult
   history: HistoryPoint[] // comparable confirmed results, oldest first
   sameLabAndMethod: boolean
+  /** Stage 4: is the change from the previous result bigger than usual day-to-day variation? null = no published data. */
+  verdict?: ChangeVerdictInfo | null
+  /** Stage 4: change from the person's own baseline (earliest comparable exact result). */
+  fromBaseline?: BaselineChange | null
+  /** Stage 4: possible outlier or data-entry error against the person's own history. */
+  unusual?: UnusualInfo | null
 }
 
 export interface AiSummary {
@@ -468,6 +474,18 @@ export interface HistoryPointDetail {
   note: string | null
   sourceFileId: string | null
   box: SourceBox | null
+  /** Stage 4: for filters and comparability. */
+  specimen?: string | null
+  method?: string | null
+  fasting?: boolean | null
+  /** Points with the same segment are joined by the line; a known method change starts a new segment. */
+  segment?: number
+  unusual?: UnusualInfo | null
+  /** Change from the previous point and its verdict (null on the first point or when not comparable). */
+  change?: { abs: number; pct: number | null } | null
+  verdict?: ChangeVerdictInfo | null
+  /** For a calculated series: the lab results it was worked out from. */
+  inputIds?: string[]
 }
 
 export interface TestHistoryView {
@@ -481,6 +499,12 @@ export interface TestHistoryView {
   /** Confirmed results left off the chart, each with the plain reason (no verified rule, missing information). */
   excluded: { resultId: string; collectedAt: string; text: string; unit: string | null; reason: string }[]
   rate: RateResult
+  /** Stage 4: set when this is HealthLine's calculated series (id "calc:<testId>"), N-021. */
+  calculated?: { formula: string; source: string } | null
+  /** Stage 4: the personal target range a doctor gave, in the display unit when it converts. */
+  target?: PersonalTarget | null
+  /** Stage 4: plain notes on comparability, e.g. "2 results use another method and are not joined to the line." */
+  comparability?: string[]
 }
 
 export type AiProvider = 'anthropic' | 'local' | 'none'
@@ -497,3 +521,107 @@ export type AiStatus =
   | { state: 'unavailable'; message: string } // offline, provider error, rate limit; the rest of the app works
 
 export type AiSummaryResult = { kind: 'ok'; summary: AiSummary } | { kind: 'failed'; status: AiStatus }
+
+// ---------------------------------------------------------------------------
+// Stage 4: history, comparison, calculations.
+// ---------------------------------------------------------------------------
+
+/** Change against usual day-to-day variation, from published typical values (Ali, N-021). */
+export interface ChangeVerdictInfo {
+  beyond: boolean
+  /** One plain sentence, e.g. "Bigger than usual day-to-day variation for ferritin." */
+  text: string
+  /** Where the limit comes from, e.g. "Typical values: changes beyond +49% or −33% (EFLM within-person variation 12.9%)". */
+  basis: string
+}
+
+export interface BaselineChange {
+  abs: number
+  pct: number | null
+  collectedAt: string // the baseline result's date
+  n: number // comparable results the comparison rests on (baseline to current, inclusive)
+  months: number
+}
+
+export interface UnusualInfo {
+  kind: 'decimal' | 'outlier'
+  /** Plain words, e.g. "About 10 times your usual level: check the source page for a decimal-point slip." */
+  text: string
+}
+
+export interface PersonalTarget {
+  low: number | null
+  high: number | null
+  unit: string
+  note: string | null // e.g. "Dr Haddad, 2026"
+  setAt: string
+}
+
+/** All results: the cumulative sheet (Ali, N-022: direction A). */
+export interface AllResultsColumn {
+  reportId: string
+  collectedAt: string
+  labName: string
+  sourceKind: ReportSummary['sourceKind']
+}
+
+export interface AllResultsCell {
+  resultId: string
+  measure: Measure | null // in the row's unit; in its own unit when it cannot be converted (ownUnit true)
+  qualitative: string | null
+  status: RangeStatus
+  ownUnit: boolean
+  unusual: UnusualInfo | null
+  /** A second result of the same test on the same report (shown as "+1"). */
+  more: number
+}
+
+export interface AllResultsRow {
+  /** Test id, or "calc:<testId>" for HealthLine's calculated series. Opens history with this id. */
+  key: string
+  test: Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind'>
+  calculated: { formula: string; source: string } | null
+  unit: string | null
+  cells: (AllResultsCell | null)[] // aligned with columns; null = not measured on that report
+}
+
+export interface AllResultsView {
+  profile: Profile
+  columns: AllResultsColumn[] // newest first
+  groups: { category: string; rows: AllResultsRow[] }[]
+}
+
+/** Compare two reports (Ali, N-022: direction C, side by side). */
+export interface CompareSide {
+  resultId: string
+  measure: Measure | null // in the row's unit
+  qualitative: string | null
+  ref: RefRange | null
+  status: RangeStatus
+  /** Set when the value was converted, e.g. "converted from 101 mg/dL". */
+  convertedFrom: string | null
+}
+
+export interface CompareRow {
+  key: string // test id or "calc:<testId>"
+  test: Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind'>
+  category: string
+  calculated: { formula: string; source: string } | null
+  unit: string | null
+  a: CompareSide | null // null = not measured on report A
+  b: CompareSide | null
+  /** Change from A to B (B minus A); null when not both exact numbers in one unit. */
+  change: { abs: number; pct: number | null } | null
+  verdict: ChangeVerdictInfo | null
+  /** Why two values are not compared, e.g. "Different methods" or "No verified rule from mmol/L to %". */
+  notComparable: string | null
+}
+
+export interface CompareView {
+  profile: Profile
+  reports: ReportSummary[] // every confirmed report of the profile, newest first (for the pickers)
+  a: ReportSummary // the earlier report by default
+  b: ReportSummary
+  rows: CompareRow[]
+  counts: { both: number; onlyA: number; onlyB: number; nowOutside: number }
+}

@@ -4,3 +4,4 @@ dist/
 test-results/
 .test-data/
 *.log
+out-*/

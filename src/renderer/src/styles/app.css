@@ -1908,13 +1908,15 @@ kbd {
   flex: 1 1 22em;
 }
 
-.unit-switch {
+.unit-switch,
+.history-filter {
   display: inline-flex;
   align-items: center;
   gap: var(--s2);
 }
 
-.unit-switch select {
+.unit-switch select,
+.history-filter select {
   min-height: var(--target);
   padding: 0 var(--s2);
   border: 1px solid var(--rule-strong);
@@ -2201,4 +2203,162 @@ button.by-hand-row:hover {
 .own-merge .input {
   flex: 0 1 320px;
   min-width: 0;
+}
+
+/* ---------- Stage 4: history and side column additions ---------- */
+
+.calc-line,
+.chart-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  margin-top: var(--s1);
+  font-size: var(--fs-caption);
+}
+
+.calc-line svg,
+.chart-note svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--icon-blue);
+}
+
+.chart-note {
+  margin-top: var(--s2);
+  color: var(--ink);
+}
+
+.target-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+  margin-bottom: var(--s4);
+  padding: var(--s2) var(--s4);
+  background: var(--panel);
+  border: 1.5px dashed var(--ink);
+  border-radius: var(--radius-sm);
+}
+
+.target-icon {
+  flex: none;
+}
+
+.target-text {
+  flex: 1 1 16em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.target-label {
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  fill: var(--ink);
+}
+
+.target-limits {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9em, 1fr));
+  gap: var(--s3);
+}
+
+.target-form .input {
+  min-height: var(--target);
+}
+
+.target-clear {
+  margin-right: auto;
+}
+
+.history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-bottom: var(--s3);
+}
+
+.filter-note {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.unusual-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: var(--s2);
+  padding: 1px 6px;
+  border: 1px dashed var(--ink);
+  border-radius: 999px;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  vertical-align: middle;
+  cursor: help;
+}
+
+.history-change {
+  align-items: flex-end;
+}
+
+.verdict-word {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  cursor: help;
+}
+
+.verdict-word.is-beyond {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.verdict-word.is-beyond::before {
+  content: '● ';
+  font-size: 0.7em;
+  vertical-align: 1px;
+}
+
+.side-verdict {
+  margin-top: var(--s2);
+  padding: var(--s2) 14px;
+  border-left: 3px solid var(--rule-strong);
+}
+
+.side-verdict.is-beyond {
+  border-left-color: var(--ink);
+}
+
+.side-verdict-text {
+  font-weight: 600;
+}
+
+.side-baseline {
+  margin-top: var(--s2);
+  font-size: var(--fs-caption);
+  color: var(--ink);
+}
+
+.side-unusual {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: var(--s2);
+  padding: var(--s2) 14px;
+  border: 1px dashed var(--ink);
+  border-radius: var(--radius-sm);
+  line-height: 1.4;
+}
+
+.side-unusual-icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+/* Labels stay readable where they cross the target band's dashed edge. */
+.target-label,
+.history-chart .trend-label:not(.trend-label-last) {
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 4px;
+  stroke-linejoin: round;
 }

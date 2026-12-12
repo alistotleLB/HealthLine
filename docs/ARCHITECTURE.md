@@ -221,6 +221,22 @@ each report's printed name in `extract.printedLabName`, and maps the old spellin
 never one lab: an edit changes that report only. `listLabAliases` also lists each lab's aliases under its other
 printed spellings, so the reader finds them whatever the report prints.
 
+## History, comparison and calculations (Stage 4)
+
+Formulas, sources and rules: `docs/CALCULATIONS.md`.
+- `src/core/derived.ts`: calculated values (eGFR, non-HDL, Friedewald LDL, TG/HDL, HOMA-IR, AST/ALT, transferrin
+  saturation, corrected calcium, anion gap), pure and unit-tested. `src/main/services/derived.ts` turns them into
+  result-shaped records per report (`calc:<testId>:<reportId>`) so Latest, history, All results, Compare and the AI
+  input treat them like results. Calculated series are kept apart from lab-printed ones (N-021); their history key
+  is `calc:<testId>`.
+- `src/core/variation.ts`: EFLM within-person variation and the log-normal change limit; `src/core/unusual.ts`:
+  baseline and decimal-slip/outlier checks. `src/main/services/insight.ts` turns them into sentences.
+- `src/main/services/sheets.ts`: All results (cumulative sheet) and Compare two reports view models.
+- `src/main/services/history.ts`: history points carry segment (a known method/specimen change breaks the line),
+  change, verdict and unusual; personal target ranges (migration 10, `personal_targets`) via `history.setTarget`.
+- e2e: `HEALTHLINE_APP_OUT=<folder>` runs the specs against a build in another folder
+  (`npx electron-vite build --outDir out-x`), so parallel work does not share `out/`.
+
 ## Database migrations (`src/main/db/database.ts`)
 
 | Version | What it adds |
@@ -233,6 +249,7 @@ printed spellings, so the reader finds them whatever the report prints.
 | 7 | None (manual entry saves a confirmed report with source kind `manual`); kept so versions stay in order. |
 | 8 | `report_unread_lines`: printed lines not read, with Ali's answer (dismissed or added, and the row made from it). |
 | 9 | `tests.origin` ('catalogue' or 'own'), `lab_names` (printed spelling -> lab), `lab_pairs_distinct` (labs Ali said differ). |
+| 10 | `personal_targets`: one target range per profile and test (or `calc:<testId>`), in its own unit, with an optional note; `calc_display_units`: unit choices for calculated series. |
 
 ## Packaging
 

@@ -7,6 +7,7 @@ const MOCKUP_ORDER = [
   'LDL cholesterol',
   'HDL cholesterol',
   'Triglycerides',
+  'TG/HDL ratio', // calculated (Stage 4)
   'Glucose, fasting',
   'HbA1c',
   'TSH',
@@ -39,7 +40,7 @@ test('demo profile matches the mockup masthead and rows', async () => {
   expect((await date.innerText()).replace(/\s+/g, ' ').trim().toUpperCase()).toBe('28 NOV 2026')
   const chips = page.locator('.masthead .chips')
   await expect(chips).toContainText('11 lab results')
-  await expect(chips).toContainText('1 calculated')
+  await expect(chips).toContainText('2 calculated')
   await expect(chips).toContainText('2 outside lab range')
   const names = await page.locator('table.results tbody .test-name').allInnerTexts()
   expect(names.map((n) => n.trim())).toEqual(MOCKUP_ORDER)
@@ -82,7 +83,7 @@ test('rulers are labelled and out-of-range rows say High or Low', async () => {
   const { page } = L
   await openDemo(page)
   const rulers = page.locator('table.results svg.ruler')
-  expect(await rulers.count()).toBe(12)
+  expect(await rulers.count()).toBe(13) // 11 lab rows + eGFR + TG/HDL ratio (Stage 4)
   for (const label of await rulers.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''))) {
     expect(label.length).toBeGreaterThan(10)
   }
@@ -153,13 +154,15 @@ test('result values end at one x, units start at one x, with a small even gap', 
       prevDate: ink(tr.querySelector('td.c-prev .caption'))
     }))
   })
-  expect(rows.length).toBe(12)
+  expect(rows.length).toBe(13)
   const spread = (xs: number[]) => Math.max(...xs) - Math.min(...xs)
-  const values = rows.map((r) => r.value!)
-  const units = rows.map((r) => r.unit!)
+  // A ratio has no unit (Stage 4), so its empty unit cell is left out of the unit checks.
+  const withUnit = rows.filter((r) => r.unit && r.unit.right > r.unit.left)
+  const values = withUnit.map((r) => r.value!)
+  const units = withUnit.map((r) => r.unit!)
   expect(spread(values.map((v) => v.right))).toBeLessThanOrEqual(1)
   expect(spread(units.map((u) => u.left))).toBeLessThanOrEqual(1)
-  for (let i = 0; i < rows.length; i++) {
+  for (let i = 0; i < withUnit.length; i++) {
     const gap = units[i].left - values[i].right
     expect(gap, `gap between value and unit in row ${i}`).toBeGreaterThanOrEqual(4)
     expect(gap, `gap between value and unit in row ${i}`).toBeLessThanOrEqual(14)
@@ -178,7 +181,7 @@ test('change arrows are coloured by whether the change is better or worse', asyn
   const ferritin = rows.filter({ hasText: 'Ferritin' }).locator('.change')
   await expect(ferritin).toHaveAttribute('data-quality', 'worse')
   await expect(ferritin).toHaveAttribute('title', 'Moving toward the edge of the lab range')
-  const trig = rows.filter({ hasText: 'Triglycerides' }).locator('.change')
+  const trig = rows.filter({ hasText: /^Triglycerides/ }).locator('.change')
   await expect(trig).toHaveAttribute('data-quality', 'better')
   expect(await trig.locator('.change-arrow').evaluate((el) => getComputedStyle(el).color)).toBe('rgb(30, 107, 58)')
 })

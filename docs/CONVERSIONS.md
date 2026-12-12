@@ -85,7 +85,7 @@ mol/L = (g/L) ÷ molar mass. For example, mg/dL → mmol/L = × 10 ÷ M.
 | urea-mw | urea | Urea CH4N2O | 60.056 | https://pubchem.ncbi.nlm.nih.gov/compound/1176 |
 | bun-n2 | bun | Urea nitrogen: 2 N per urea (N2) | 28.014 | https://pubchem.ncbi.nlm.nih.gov/compound/947 (with urea's formula from CID 1176) |
 | vitamin-d-25oh-mw | vitamin-d | 25-Hydroxyvitamin D3 C27H44O2 | 400.6 | https://pubchem.ncbi.nlm.nih.gov/compound/5283731 |
-| calcium-aw | calcium | Calcium | 40.08 | https://pubchem.ncbi.nlm.nih.gov/compound/5460341 |
+| calcium-aw | calcium, calcium-corrected | Calcium | 40.08 | https://pubchem.ncbi.nlm.nih.gov/compound/5460341 |
 | iron-aw | iron, tibc | Iron | 55.84 | https://pubchem.ncbi.nlm.nih.gov/compound/23925 |
 | magnesium-aw | magnesium | Magnesium | 24.305 | https://pubchem.ncbi.nlm.nih.gov/compound/5462224 |
 | phosphorus-aw | phosphorus | Phosphorus (as P) | 30.974 | https://pubchem.ncbi.nlm.nih.gov/compound/5462309 |

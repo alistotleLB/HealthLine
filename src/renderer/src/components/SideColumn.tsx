@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { ChevronRight, FileText, Info } from 'lucide-react'
+import { ChevronRight, FileText, Info, TriangleAlert } from 'lucide-react'
 import type { HistoryPoint, LatestView, RefRange, ReportSummary, ResultRow } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
-import { fmtDate, fmtNum, fmtValue, plural, rateBasis, sourceWords, unitLabel, rangeText } from '../lib/format'
+import { fmtDate, fmtNum, fmtPct, fmtSigned, fmtValue, plural, rateBasis, sourceWords, unitLabel, rangeText } from '../lib/format'
 import { AiPanel, type CitedResult } from './AiPanel'
 import { StatusPill } from './StatusPill'
 import { TestIcon } from './TestIcon'
@@ -71,6 +71,16 @@ export function trendSentence(row: ResultRow, points: HistoryPoint[]): string {
     }
   }
   return parts.join(' ')
+}
+
+/** "Since your first result on 14 Feb 2022: −88 ng/mL (−70%) · 5 results over 57 months". */
+export function baselineSentence(row: ResultRow): string | null {
+  const b = row.fromBaseline
+  if (!b || !row.measure) return null
+  const unit = unitLabel(row.measure.unit)
+  const pct = fmtPct(b.pct)
+  const change = b.abs === 0 ? 'no change' : `${fmtSigned(b.abs)} ${unit}${pct ? ` (${pct})` : ''}`
+  return `Since your first result on ${fmtDate(b.collectedAt)}: ${change} · ${plural(b.n, 'result', 'results')} over ${plural(b.months, 'month', 'months')}`
 }
 
 /** "Show in" unit switch for the selected test. Choices come from the test's history view (verified rules only). */
@@ -193,6 +203,21 @@ function SelectedTest({
             <Info aria-hidden="true" size={18} className="sentence-icon" />
             <span>{trendSentence(row, points)}</span>
           </p>
+          {row.verdict && (
+            <div className={row.verdict.beyond ? 'side-verdict is-beyond' : 'side-verdict'}>
+              <p className="side-verdict-text">{row.verdict.text}</p>
+              <p className="caption">{row.verdict.basis}</p>
+            </div>
+          )}
+          {baselineSentence(row) && <p className="side-baseline tnum">{baselineSentence(row)}</p>}
+          {row.unusual && (
+            <p className="side-unusual">
+              <TriangleAlert aria-hidden="true" size={18} className="side-unusual-icon" />
+              <span>
+                <strong>Check this value.</strong> {row.unusual.text}
+              </span>
+            </p>
+          )}
         </>
       )}
 

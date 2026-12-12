@@ -44,9 +44,9 @@ describe('demo Latest view reproduces the mockup', () => {
     expect(v.report).toMatchObject({ labName: 'Laboratoire Al-Manara', labLocation: 'Beirut', collectedAt: '2026-11-28T07:40:00', fasting: true, pages: 2, status: 'confirmed' })
     expect(v.report.confirmedAt?.startsWith('2026-11-29')).toBe(true)
     expect(v.previousReport?.collectedAt.startsWith('2026-05-12')).toBe(true)
-    expect(v.counts).toEqual({ labResults: 11, calculated: 1, outsideRange: 2 })
+    expect(v.counts).toEqual({ labResults: 11, calculated: 2, outsideRange: 2 })
     expect(v.rows.map((r) => r.test.id)).toEqual([
-      'ferritin', 'haemoglobin', 'ldl', 'hdl', 'triglycerides', 'glucose-fasting', 'hba1c', 'tsh', 'vitamin-d', 'creatinine', 'egfr', 'alt'
+      'ferritin', 'haemoglobin', 'ldl', 'hdl', 'triglycerides', 'tg-hdl-ratio', 'glucose-fasting', 'hba1c', 'tsh', 'vitamin-d', 'creatinine', 'egfr', 'alt'
     ])
     expect(v.pending.map((p) => [p.collectedAt.slice(0, 10), p.sourceKind, p.pendingNote])).toEqual([
       ['2023-09-03', 'scan', '3 fields uncertain'],

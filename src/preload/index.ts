@@ -13,6 +13,8 @@ const api: HealthlineApi = {
   },
   tests: { catalogue: () => call(IPC.testsCatalogue) },
   home: { latest: (profileId) => call(IPC.homeLatest, profileId) },
+  allResults: { get: (profileId) => call(IPC.allResultsGet, profileId) },
+  compare: { get: (profileId, reportA, reportB) => call(IPC.compareGet, profileId, reportA ?? null, reportB ?? null) },
   demo: { open: () => call(IPC.demoOpen) },
   import: {
     pickFiles: () => call(IPC.importPickFiles),
@@ -51,7 +53,8 @@ const api: HealthlineApi = {
   history: {
     test: (profileId, testId) => call(IPC.historyTest, profileId, testId),
     setDisplayUnit: (profileId, testId, unit) => call(IPC.historySetDisplayUnit, profileId, testId, unit),
-    mergeOwnTest: (profileId, ownTestId, intoTestId) => call(IPC.historyMergeOwnTest, profileId, ownTestId, intoTestId)
+    mergeOwnTest: (profileId, ownTestId, intoTestId) => call(IPC.historyMergeOwnTest, profileId, ownTestId, intoTestId),
+    setTarget: (profileId, testId, target) => call(IPC.historySetTarget, profileId, testId, target)
   },
   labs: {
     rename: (reportId, name) => call(IPC.labsRename, reportId, name),

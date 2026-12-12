@@ -2,6 +2,8 @@
 // range zones that step where the lab's range changed (each step drawn for the dates it applied to),
 // bounded values as brackets never joined by the line, out-of-range labels with arrow and word.
 // Every point is a keyboard stop (roving: Tab reaches the selected point, arrow keys move along the line).
+// Stage 4: the line joins only consecutive points of one comparability segment; a personal target range is drawn
+// as its own dashed band ("Your target"); a possibly unusual value gets a dashed ring and its text.
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { bracketPath, chartScale, lineRuns, trendMarkerKind, trendZoneStops } from '../../../core/chart'
 import { concernEdges, type ZoneTone } from '../../../core/concern'
@@ -34,7 +36,25 @@ export function rangeRuns(refs: (RefRange | null)[]): [number, number][] {
 
 export function pointLabel(p: Plotted, unit: string): string {
   const out = p.status === 'high' || p.status === 'low'
-  return `${fmtValue(p.measure)} ${unit}, ${fmtDate(p.collectedAt)}, ${p.labName}${out ? `, ${statusWords(p.status)}` : ''}`
+  const unusual = p.unusual ? `. Unusual value: ${p.unusual.text}` : ''
+  return `${fmtValue(p.measure)} ${unit}, ${fmtDate(p.collectedAt)}, ${p.labName}${out ? `, ${statusWords(p.status)}` : ''}${unusual}`
+}
+
+/** Splits line runs where the comparability segment changes, so different methods or sample types stay apart. */
+export function segmentRuns(runs: number[][], segments: (number | undefined)[]): number[][] {
+  const out: number[][] = []
+  for (const run of runs) {
+    let cur: number[] = []
+    for (const i of run) {
+      if (cur.length && segments[cur[cur.length - 1]] !== segments[i]) {
+        if (cur.length > 1) out.push(cur)
+        cur = []
+      }
+      cur.push(i)
+    }
+    if (cur.length > 1) out.push(cur)
+  }
+  return out
 }
 
 export function HistoryChart({
@@ -43,11 +63,14 @@ export function HistoryChart({
   testName,
   selectedId,
   onSelect,
-  onOpen
+  onOpen,
+  target = null
 }: {
   points: HistoryPointDetail[]
   unit: string
   testName: string
+  /** Personal target range in the chart's unit; drawn as its own dashed band. */
+  target?: { low: number | null; high: number | null } | null
   selectedId: string | null
   onSelect: (resultId: string) => void
   onOpen: (resultId: string) => void
@@ -72,8 +95,9 @@ export function HistoryChart({
 
   const lows = points.map((p) => p.ref?.low).filter((v): v is number => v != null)
   const highs = points.map((p) => p.ref?.high).filter((v): v is number => v != null)
+  const targetValues = target ? [target.low, target.high].filter((v): v is number => v !== null && Number.isFinite(v)) : []
   const { y0, y1, step, ticks } = chartScale(
-    points.map((p) => p.measure.value),
+    [...points.map((p) => p.measure.value), ...targetValues],
     lows.length ? Math.min(...lows) : null,
     highs.length ? Math.max(...highs) : null
   )
@@ -112,7 +136,10 @@ export function HistoryChart({
   }
   const labelAll = points.length <= 14
 
-  const line = lineRuns(points.map((p) => p.measure))
+  const line = segmentRuns(
+    lineRuns(points.map((p) => p.measure)),
+    points.map((p) => p.segment)
+  )
     .map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${xs[i].toFixed(1)} ${py(points[i].measure.value).toFixed(1)}`).join(' '))
     .join(' ')
 
@@ -171,6 +198,18 @@ export function HistoryChart({
           <line key={`step-${k}`} x1={s.left} x2={s.left} y1={M.top} y2={M.top + ih} stroke="var(--rule-strong)" strokeWidth={1} strokeDasharray="2 3" />
         ))}
         <line x1={M.left} x2={M.left} y1={M.top} y2={M.top + ih} stroke="var(--rule-strong)" strokeWidth={1} />
+        {target && targetValues.length > 0 && (() => {
+          const top = target.high !== null ? Math.max(M.top, py(target.high)) : M.top
+          const bottom = target.low !== null ? Math.min(M.top + ih, py(target.low)) : M.top + ih
+          return (
+            <g className="target-band" aria-hidden="true">
+              <rect x={M.left + 1} y={top} width={iw - 1} height={Math.max(2, bottom - top)} fill="var(--ink)" fillOpacity={0.05} stroke="var(--ink)" strokeWidth={1.5} strokeDasharray="6 4" />
+              <text x={M.left + 8} y={bottom - 5} textAnchor="start" className="target-label">
+                Your target
+              </text>
+            </g>
+          )
+        })()}
         {line && <path d={line} fill="none" stroke="var(--signal-edge)" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />}
         {points.map((p, i) => {
           const cx = xs[i]
@@ -208,6 +247,8 @@ export function HistoryChart({
                   {text}
                 </text>
               )}
+              {p.unusual && <circle className="unusual-ring" cx={cx} cy={cy} r={10} fill="none" stroke="var(--ink)" strokeWidth={1.5} strokeDasharray="3 2" />}
+              {p.unusual && <title>{`Unusual value: ${p.unusual.text}`}</title>}
               {marker === 'point' ? (
                 <circle cx={cx} cy={cy} r={sel ? 6 : 4.5} fill={sel ? 'var(--signal)' : '#fff'} stroke={sel ? 'var(--ink)' : stroke} strokeWidth={sel ? 2.25 : 2} />
               ) : (

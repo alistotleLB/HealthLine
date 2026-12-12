@@ -4,10 +4,11 @@
 // Every number in here comes from the lab or from src/core; the model is never asked to calculate.
 // Values are in the profile's display units, converted exactly as Latest and History convert them
 // (services/history toDisplay), so the summary, the eGFR and the screen always show the same numbers.
-import { ageOn, changeBetween, egfrCkdEpi2021, monthsBetween, rangeStatus, robustTrend } from '../../core/calc'
+import { ageOn, changeBetween, monthsBetween, rangeStatus, robustTrend } from '../../core/calc'
 import type { Comparator, ConversionInfo, RangeStatus, RateResult, Sex } from '../../shared/types'
 import type { ConfirmedResult, Store, StoredResult } from '../db/store'
 import { displayUnitOf, refOf, toDisplay } from '../services/history'
+import { deriveAll } from '../services/derived'
 
 export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
 /** 2: values, ranges and history in the profile's display units (as on screen), printed values kept beside. */
@@ -100,8 +101,6 @@ export interface SummaryInput {
 
 export type BuildInputResult = { kind: 'ok'; input: SummaryInput; resultIds: Set<string> } | { kind: 'error'; message: string }
 
-const EGFR_FORMULA = 'CKD-EPI 2021 (creatinine, age, sex; race-free)'
-const EGFR_SOURCE = 'Inker LA et al., N Engl J Med 2021;385:1737-49 (National Kidney Foundation)'
 
 /** Lab flags that mean "critical" or "urgent" on common reports. Kept prominent in every summary. */
 export function isCriticalFlag(flag: string | null): boolean {
@@ -267,13 +266,19 @@ export function buildSummaryInput(store: Store, profileId: string, reportId: str
 
   const ageYears = ageOn(profile.dateOfBirth, report.collectedAt)
   const calculated: InputCalculated[] = []
-  // Creatinine in mg/dL whatever unit it was printed in, converted exactly as Latest converts it for its eGFR row.
-  const creat = own.find((r) => r.testId === 'creatinine' && r.value !== null && r.comparator === null)
-  const creatMgDl = creat ? toDisplay(creat, 'mg/dL') : null
-  if (creat && creatMgDl && !('error' in creatMgDl) && creatMgDl.measure.comparator === null && creatMgDl.measure.value > 0 && ageYears >= 18) {
-    const v = egfrCkdEpi2021(creatMgDl.measure.value, ageYears, profile.sex)
-    if (Number.isFinite(v))
-      calculated.push({ id: 'egfr', name: 'eGFR', value: Math.round(v), unit: 'mL/min/1.73 m²', formula: EGFR_FORMULA, source: EGFR_SOURCE, basedOnResultIds: [creat.id] })
+  // Every value HealthLine calculates from this report (N-021), exactly as Latest shows them.
+  const testNames = new Map(store.listTests().map((t) => [t.id, t.name]))
+  for (const d of deriveAll(all, profile)) {
+    if (d.reportId !== reportId) continue
+    calculated.push({
+      id: d.testId!,
+      name: `${testNames.get(d.testId!) ?? d.testId} (calculated)`,
+      value: d.value!,
+      unit: d.unit ?? '',
+      formula: d.calculated.formula,
+      source: d.calculated.source,
+      basedOnResultIds: d.calculated.inputIds
+    })
   }
 
   const reportIds = new Set<string>([reportId])

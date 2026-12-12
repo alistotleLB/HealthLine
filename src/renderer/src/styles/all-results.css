@@ -1,0 +1,331 @@
+/* All results: the cumulative sheet (Ali, N-022 direction A). Tokens only from tokens.css. */
+
+.all-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s3);
+  min-width: 0;
+}
+
+.ar-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s2) var(--s4);
+}
+
+.ar-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3) var(--s5);
+}
+
+.ar-search {
+  position: relative;
+  flex: 0 1 380px;
+  min-width: min(260px, 100%);
+}
+
+.ar-search .input {
+  padding-left: 38px;
+}
+
+.ar-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.ar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.ar-chip {
+  min-height: var(--target);
+  padding: 4px 14px;
+  background: var(--panel);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ar-chip:hover {
+  background: var(--hover);
+}
+
+.ar-chip.is-on {
+  background: var(--signal);
+  border-color: var(--signal-edge);
+  font-weight: 600;
+}
+
+/* The sheet scrolls inside its own box both ways, so the header row and first column can stay put. */
+.ar-panel {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ar-scroll {
+  position: relative; /* contains the screen-reader-only text in the cells, so it cannot widen the page */
+  overflow: auto;
+  max-height: max(320px, calc(100vh - 250px)); /* refined from the box's real position in the screen */
+  overscroll-behavior: contain;
+}
+
+table.ar-sheet {
+  border-collapse: separate;
+  border-spacing: 0;
+  min-width: 100%;
+}
+
+.ar-sheet th,
+.ar-sheet td {
+  background: var(--panel);
+}
+
+.ar-sheet thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 12px 16px 10px;
+  border-bottom: 1px solid var(--rule-strong);
+  vertical-align: bottom;
+  font-weight: 600;
+}
+
+.ar-sheet thead .ar-corner {
+  z-index: 4;
+  text-align: left;
+  vertical-align: middle;
+}
+
+.ar-col {
+  min-width: 9.5em;
+  text-align: center;
+  border-left: 1px solid var(--rule);
+}
+
+.ar-col-date {
+  display: block;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  white-space: nowrap;
+  font-feature-settings: 'tnum' 1;
+}
+
+.ar-col-lab {
+  display: block;
+  max-width: 12em;
+  margin: 2px auto 0;
+  font-size: var(--fs-caption);
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+/* First column: icon, name (with "calculated" under it), unit. Sticky to the left edge of the box. */
+.ar-sheet .ar-test {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 1%;
+  min-width: 16em;
+  padding: 6px 12px 6px 16px;
+  border-right: 1px solid var(--rule-strong);
+  text-align: left;
+  font-weight: 400;
+}
+
+.ar-test-inner {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.ar-test-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.ar-test-name {
+  white-space: normal;
+}
+
+.ar-calc {
+  width: fit-content;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: help;
+}
+
+.ar-unit {
+  flex: none;
+  min-width: 5.5em;
+  white-space: nowrap;
+}
+
+/* Category headings */
+.ar-cat th {
+  padding: 6px 16px 4px;
+  background: var(--sunken);
+  border-top: 1px solid var(--rule-strong);
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  font-weight: 700;
+}
+
+.ar-cat-label {
+  position: sticky;
+  left: 16px;
+}
+
+/* Rows and cells */
+.ar-row {
+  cursor: pointer;
+}
+
+.ar-row > * {
+  border-bottom: 1px solid var(--rule);
+}
+
+.ar-cell {
+  padding: 6px 16px;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: middle;
+  border-left: 1px solid var(--rule);
+  font-feature-settings: 'tnum' 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ar-value-line {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.ar-value {
+  font-size: var(--fs-value);
+  font-weight: 700;
+}
+
+.ar-qual {
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.ar-arrow {
+  font-size: var(--fs-caption);
+}
+
+.ar-cell.is-out {
+  color: var(--alarm);
+}
+
+.ar-empty {
+  color: var(--muted);
+}
+
+.ar-own-unit {
+  align-self: baseline;
+}
+
+.ar-more {
+  padding: 0 5px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--ink);
+  cursor: help;
+}
+
+.ar-unusual {
+  display: inline-flex;
+  align-self: center;
+  color: var(--unread);
+  cursor: help;
+}
+
+.ar-row:hover > * {
+  background: var(--hover);
+}
+
+/* Selection: yellow fill with an edge drawn on the cells, so the sticky first column shows it too. */
+.ar-row.is-selected > * {
+  background: var(--signal-pale);
+  box-shadow:
+    inset 0 2px 0 var(--signal-edge),
+    inset 0 -2px 0 var(--signal-edge);
+}
+
+.ar-row.is-selected > :first-child {
+  box-shadow:
+    inset 2px 0 0 var(--signal-edge),
+    inset 0 2px 0 var(--signal-edge),
+    inset 0 -2px 0 var(--signal-edge);
+}
+
+.ar-row.is-selected > :last-child {
+  box-shadow:
+    inset -2px 0 0 var(--signal-edge),
+    inset 0 2px 0 var(--signal-edge),
+    inset 0 -2px 0 var(--signal-edge);
+}
+
+.ar-row.is-selected .unit,
+.ar-row.is-selected .caption,
+.ar-row.is-selected .ar-empty {
+  color: var(--muted-on-yellow);
+}
+
+.ar-row:focus-visible {
+  outline: none;
+}
+
+.ar-row:focus-visible > * {
+  box-shadow:
+    inset 0 2px 0 var(--focus),
+    inset 0 -2px 0 var(--focus);
+}
+
+.ar-row:focus-visible > :first-child {
+  box-shadow:
+    inset 2px 0 0 var(--focus),
+    inset 0 2px 0 var(--focus),
+    inset 0 -2px 0 var(--focus);
+}
+
+.ar-row:focus-visible > :last-child {
+  box-shadow:
+    inset -2px 0 0 var(--focus),
+    inset 0 2px 0 var(--focus),
+    inset 0 -2px 0 var(--focus);
+}
+
+.ar-hint {
+  margin-top: calc(-1 * var(--s1));
+}
+
+.ar-nomatch,
+.ar-none {
+  display: grid;
+  gap: var(--s3);
+  justify-items: start;
+  padding: var(--s6);
+}
+
+.ar-none {
+  display: flex;
+}

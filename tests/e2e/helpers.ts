@@ -18,7 +18,8 @@ export async function launch(name: string, extraEnv: Record<string, string> = {}
   const env = { ...process.env, ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
   delete env.ELECTRON_RENDERER_URL
   delete env.ELECTRON_RUN_AS_NODE
-  const app = await electron.launch({ args: [join(ROOT, 'out/main/index.js')], cwd: ROOT, env })
+  // HEALTHLINE_APP_OUT lets parallel work build to its own folder (npx electron-vite build --outDir out-x).
+  const app = await electron.launch({ args: [join(ROOT, process.env.HEALTHLINE_APP_OUT ?? 'out', 'main/index.js')], cwd: ROOT, env })
   const page = await app.firstWindow()
   const errors: string[] = []
   page.on('console', (m) => {

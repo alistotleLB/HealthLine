@@ -1,9 +1,9 @@
 // A test's full history: the chart with stepped lab ranges, the exact-value table under it, and an inspector
 // for the selected result (printed text, conversion and its source, range, lab, correction) with
 // "Open source page", which shows the original page with that row outlined.
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, FileSearch, FlaskConical, PencilLine, RefreshCw } from 'lucide-react'
-import type { HistoryPointDetail, Profile, TestHistoryView } from '../../../shared/types'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ArrowLeft, Calculator, FileSearch, FlaskConical, Info, PencilLine, RefreshCw, Target, TriangleAlert } from 'lucide-react'
+import type { ChangeVerdictInfo, HistoryPointDetail, PersonalTarget, Profile, TestHistoryView, UnusualInfo } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
 import { HistoryChart } from '../components/HistoryChart'
@@ -11,10 +11,181 @@ import { SourcePage } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
-import { fmtDate, fmtRate, fmtValue, measureDecimals, plural, rateBasis, unitLabel, rangeText } from '../lib/format'
+import { fmtDate, fmtNum, fmtPct, fmtRate, fmtSigned, fmtValue, measureDecimals, plural, rateBasis, unitLabel, rangeText } from '../lib/format'
 
 function factorText(f: number): string {
   return Number(f.toPrecision(6)).toString()
+}
+
+/** "30 to 150", "at least 30", "at most 150" (no unit). */
+export function targetText(t: Pick<PersonalTarget, 'low' | 'high'>): string {
+  if (t.low !== null && t.high !== null) return `${fmtNum(t.low)} to ${fmtNum(t.high)}`
+  if (t.low !== null) return `at least ${fmtNum(t.low)}`
+  return `at most ${fmtNum(t.high!)}`
+}
+
+/** A small visible "Check" mark for a possibly unusual value; the reason is in the tooltip and the accessible text. */
+export function UnusualMark({ unusual }: { unusual: UnusualInfo }) {
+  return (
+    <span className="unusual-mark" title={unusual.text}>
+      <TriangleAlert aria-hidden="true" size={14} />
+      <span aria-hidden="true">Check</span>
+      <span className="sr-only">Unusual value: {unusual.text}</span>
+    </span>
+  )
+}
+
+/** "Beyond usual variation" / "Within usual variation", with where the limit comes from as tooltip and description. */
+export function VerdictWord({ verdict }: { verdict: ChangeVerdictInfo }) {
+  return (
+    <span className={verdict.beyond ? 'verdict-word is-beyond' : 'verdict-word'} title={verdict.basis}>
+      {verdict.beyond ? 'Beyond usual variation' : 'Within usual variation'}
+      <span className="sr-only">. {verdict.basis}</span>
+    </span>
+  )
+}
+
+type FilterKey = 'lab' | 'specimen' | 'method' | 'fasting'
+const FILTER_LABEL: Record<FilterKey, string> = { lab: 'Lab', specimen: 'Sample', method: 'Method', fasting: 'Fasting' }
+const NOT_RECORDED = '__none__'
+
+function filterValue(p: HistoryPointDetail, k: FilterKey): string {
+  if (k === 'lab') return p.labName || NOT_RECORDED
+  if (k === 'fasting') return p.fasting === true ? 'yes' : p.fasting === false ? 'no' : NOT_RECORDED
+  const v = k === 'specimen' ? p.specimen : p.method
+  return v?.trim() ? v.trim() : NOT_RECORDED
+}
+
+function filterText(k: FilterKey, v: string): string {
+  if (v === NOT_RECORDED) return 'Not recorded'
+  if (k === 'fasting') return v === 'yes' ? 'Fasting' : 'Not fasting'
+  return v
+}
+
+function TargetDialog({
+  view,
+  profileId,
+  testKey,
+  onSaved,
+  onClose
+}: {
+  view: TestHistoryView
+  profileId: string
+  testKey: string
+  onSaved: (v: TestHistoryView) => void
+  onClose: () => void
+}) {
+  const t = view.target ?? null
+  const units = view.unitChoices.length ? view.unitChoices : [view.displayUnit ?? view.test.defaultUnit ?? ''].filter(Boolean)
+  const [low, setLow] = useState(t?.low !== null && t?.low !== undefined ? String(t.low) : '')
+  const [high, setHigh] = useState(t?.high !== null && t?.high !== undefined ? String(t.high) : '')
+  const [unit, setUnit] = useState(t?.unit ?? view.displayUnit ?? units[0] ?? '')
+  const [note, setNote] = useState(t?.note ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [bad, setBad] = useState<'low' | 'high' | null>(null)
+  const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
+
+  const parse = (text: string): number | null | undefined => {
+    const s = text.trim().replace(',', '.')
+    if (!s) return null
+    const n = Number(s)
+    return /^-?\d*\.?\d+$/.test(s) && Number.isFinite(n) ? n : undefined
+  }
+
+  const call = async (target: { low: number | null; high: number | null; unit: string; note: string | null } | null): Promise<void> => {
+    setBusy(true)
+    setError(null)
+    try {
+      const api = await getApi()
+      onSaved(await api.history.setTarget(profileId, testKey, target))
+    } catch (e) {
+      setError(`Couldn't save the target. ${errorText(e)}`)
+      setBusy(false)
+    }
+  }
+
+  const save = (): void => {
+    const l = parse(low)
+    const h = parse(high)
+    setBad(null)
+    if (l === undefined) {
+      setBad('low')
+      return setError('Type the lower limit as a number, like 30 or 4.5.')
+    }
+    if (h === undefined) {
+      setBad('high')
+      return setError('Type the upper limit as a number, like 150 or 6.2.')
+    }
+    if (l === null && h === null) return setError('Give a lower limit, an upper limit or both.')
+    if (l !== null && h !== null && l > h) {
+      setBad('low')
+      return setError('The lower limit must not be above the upper limit.')
+    }
+    void call({ low: l, high: h, unit, note: note.trim() || null })
+  }
+
+  return (
+    <Dialog
+      title={t ? 'Change your target range' : 'Set your target range'}
+      onClose={onClose}
+      actions={
+        <>
+          {t && (
+            <button type="button" className="btn btn-secondary target-clear" onClick={() => void call(null)} disabled={busy}>
+              Clear target
+            </button>
+          )}
+          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy} autoFocus>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" onClick={save} disabled={busy}>
+            Save target
+          </button>
+        </>
+      }
+    >
+      <p className="caption">A range your doctor gave you for {view.test.name}. It is drawn on the chart beside the lab range. Leave a limit empty when there is none.</p>
+      <form
+        className="form target-form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save()
+        }}
+      >
+        <div className="target-limits">
+          <label className="field-label" htmlFor={`${id}-low`}>
+            Lower limit
+            <input id={`${id}-low`} className="input tnum" inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} aria-invalid={bad === 'low'} />
+          </label>
+          <label className="field-label" htmlFor={`${id}-high`}>
+            Upper limit
+            <input id={`${id}-high`} className="input tnum" inputMode="decimal" value={high} onChange={(e) => setHigh(e.target.value)} aria-invalid={bad === 'high'} />
+          </label>
+          <label className="field-label" htmlFor={`${id}-unit`}>
+            Unit
+            <select id={`${id}-unit`} className="input" value={unit} onChange={(e) => setUnit(e.target.value)}>
+              {(units.includes(unit) ? units : [unit, ...units]).filter(Boolean).map((u) => (
+                <option key={u} value={u}>
+                  {unitLabel(u)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="field-label" htmlFor={`${id}-note`}>
+          Who gave it <span className="caption">(optional)</span>
+          <input id={`${id}-note`} className="input" value={note} maxLength={200} placeholder="For example: Dr Haddad, March 2026" onChange={(e) => setNote(e.target.value)} />
+        </label>
+        <button type="submit" hidden tabIndex={-1} aria-hidden="true" />
+      </form>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </Dialog>
+  )
 }
 
 export function PageViewerDialog({ point, onClose }: { point: HistoryPointDetail; onClose: () => void }) {
@@ -50,11 +221,15 @@ function Inspector({ point, unit, onOpenSource }: { point: HistoryPointDetail; u
         <p className="caption">{point.ref ? `Lab range that day: ${rangeText(point.ref)} ${unit}` : 'The lab gave no range that day.'}</p>
       </div>
       <dl className="facts">
-        <dt>Printed</dt>
-        <dd>
-          “{point.original.text}
-          {point.original.unit ? ` ${point.original.unit}` : ''}”{point.original.refText ? `, range “${point.original.refText}”` : ''}
-        </dd>
+        {!point.inputIds && (
+          <>
+            <dt>Printed</dt>
+            <dd>
+              “{point.original.text}
+              {point.original.unit ? ` ${point.original.unit}` : ''}”{point.original.refText ? `, range “${point.original.refText}”` : ''}
+            </dd>
+          </>
+        )}
         <dt>Shown as</dt>
         <dd>
           {c ? (
@@ -66,6 +241,35 @@ function Inspector({ point, unit, onOpenSource }: { point: HistoryPointDetail; u
             'In the unit the lab printed.'
           )}
         </dd>
+        {point.inputIds && (
+          <>
+            <dt>Worked out</dt>
+            <dd>By HealthLine from {plural(point.inputIds.length, 'lab result', 'lab results')} of that day.</dd>
+          </>
+        )}
+        {point.change && (
+          <>
+            <dt>Change</dt>
+            <dd>
+              {fmtSigned(point.change.abs)} {unit}
+              {fmtPct(point.change.pct) ? ` (${fmtPct(point.change.pct)})` : ''} from the result before.
+              {point.verdict && (
+                <span className="facts-source">
+                  {point.verdict.text} <span className="caption">{point.verdict.basis}</span>
+                </span>
+              )}
+            </dd>
+          </>
+        )}
+        {point.unusual && (
+          <>
+            <dt>Unusual</dt>
+            <dd className="facts-flag">
+              <TriangleAlert aria-hidden="true" size={16} />
+              {point.unusual.text}
+            </dd>
+          </>
+        )}
         <dt>Lab</dt>
         <dd>{point.labName}</dd>
         <dt>Collected</dt>
@@ -107,6 +311,9 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
   const [viewer, setViewer] = useState<HistoryPointDetail | null>(null)
   const [unitBusy, setUnitBusy] = useState(false)
   const [unitError, setUnitError] = useState<string | null>(null)
+  const [targetOpen, setTargetOpen] = useState(false)
+  const [filters, setFilters] = useState<Partial<Record<FilterKey, string>>>({})
+  useEffect(() => setFilters({}), [testId])
   const heading = useRef<HTMLHeadingElement>(null)
 
   const load = useCallback(async () => {
@@ -206,8 +413,16 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
     )
 
   const unit = unitLabel(view.displayUnit ?? view.test.defaultUnit ?? '')
+  const shownUnit = view.displayUnit ?? view.test.defaultUnit ?? ''
+  const filterChoices = (['lab', 'specimen', 'method', 'fasting'] as FilterKey[])
+    .map((k) => ({ key: k, values: [...new Set(view.points.map((p) => filterValue(p, k)))] }))
+    .filter((f) => f.values.length > 1)
+  const activeFilters = filterChoices.filter((f) => filters[f.key] && f.values.includes(filters[f.key]!))
+  const visible = view.points.filter((p) => activeFilters.every((f) => filterValue(p, f.key) === filters[f.key]))
   const point = view.points.find((p) => p.resultId === selectedId) ?? null
-  const newestFirst = [...view.points].reverse()
+  const newestFirst = [...visible].reverse()
+  const target = view.target ?? null
+  const targetDrawn = target && target.unit === shownUnit ? target : null
   const dec = Math.max(0, ...view.points.filter((p) => p.measure).map((p) => measureDecimals(p.measure!)))
   const rateText = view.rate.status === 'ok' ? `${fmtRate(view.rate.perYear, dec)} ${unit} per year` : 'Too few results for a rate per year'
 
@@ -227,6 +442,14 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
               <p className="caption">
                 {[view.test.description, plural(view.points.length, 'result', 'results'), `${rateText} (${rateBasis(view.rate)})`].filter(Boolean).join(' · ')}
               </p>
+              {view.calculated && (
+                <p className="calc-line">
+                  <Calculator aria-hidden="true" size={16} />
+                  <span>
+                    Calculated by HealthLine with {view.calculated.formula}, from {view.calculated.source}. Not printed by a lab.
+                  </span>
+                </p>
+              )}
             </div>
           </div>
           <label className="unit-switch">
@@ -249,6 +472,27 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
             {unitError}
           </p>
         )}
+        <div className="target-line">
+          <Target aria-hidden="true" size={18} className="target-icon" />
+          <p className="target-text">
+            {target ? (
+              <>
+                <strong>Your target:</strong>{' '}
+                <span className="tnum">
+                  {targetText(target)} {unitLabel(target.unit)}
+                </span>
+                {target.note && <span className="caption"> · from {target.note}</span>}
+                {!targetDrawn && <span className="caption"> · not drawn on the chart: it is in another unit</span>}
+              </>
+            ) : (
+              <span className="caption">No personal target range. Add one if your doctor gave you a range to aim for.</span>
+            )}
+          </p>
+          <button type="button" className="btn btn-secondary btn-small" onClick={() => setTargetOpen(true)}>
+            {target ? 'Change target' : 'Set target range'}
+          </button>
+        </div>
+
         {view.test.own && view.mergeChoices && (
           <div className="notice notice-ask own-test-note">
             <FlaskConical aria-hidden="true" size={20} className="notice-icon" />
@@ -287,9 +531,10 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
         )}
 
         <div className="panel history-chart-panel">
-          {view.points.length ? (
+          {visible.length ? (
             <HistoryChart
-              points={view.points}
+              points={visible}
+              target={targetDrawn}
               unit={unit}
               testName={view.test.name}
               selectedId={selectedId}
@@ -304,8 +549,43 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
           )}
           <p className="caption chart-key">
             Shaded bands show the lab range that applied on each date; a dashed vertical line marks where it changed. Results printed with &lt; or &gt; are drawn as brackets and never joined by the line.
+            {targetDrawn && ' The dashed outlined band is your own target range.'}
           </p>
+          {(view.comparability ?? []).map((n) => (
+            <p key={n} className="chart-note">
+              <Info aria-hidden="true" size={16} />
+              <span>{n}</span>
+            </p>
+          ))}
         </div>
+
+        {filterChoices.length > 0 && (
+          <div className="history-filters" role="group" aria-label="Filter results">
+            {filterChoices.map((f) => (
+              <label key={f.key} className="history-filter">
+                <span className="caption">{FILTER_LABEL[f.key]}</span>
+                <select value={filters[f.key] ?? ''} onChange={(e) => setFilters((prev) => ({ ...prev, [f.key]: e.target.value }))}>
+                  <option value="">All</option>
+                  {f.values.map((v) => (
+                    <option key={v} value={v}>
+                      {filterText(f.key, v)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            {activeFilters.length > 0 && (
+              <>
+                <span className="caption filter-note">
+                  Showing {visible.length} of {view.points.length} results. Rate per year uses all results.
+                </span>
+                <button type="button" className="btn btn-secondary btn-small" onClick={() => setFilters({})}>
+                  Show all
+                </button>
+              </>
+            )}
+          </div>
+        )}
 
         <div className="panel table-panel">
           <div className="table-scroll">
@@ -318,6 +598,9 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
                   </th>
                   <th scope="col">
                     <span className="sr-only">Unit</span>
+                  </th>
+                  <th scope="col" className="num">
+                    Change
                   </th>
                   <th scope="col" className="num">
                     Lab range
@@ -361,16 +644,34 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
                       </th>
                       <td className="c-result num">
                         <span className="value">{p.measure ? fmtValue(p.measure) : '—'}</span>
+                        {p.unusual && <UnusualMark unusual={p.unusual} />}
                       </td>
                       <td className="c-unit">
                         <span className="unit">{unitLabel(p.measure?.unit ?? '')}</span>
                       </td>
+                      <td className="c-change num">
+                        {p.change ? (
+                          <span className="stack history-change">
+                            <span>
+                              {p.change.abs === 0 ? 'No change' : `${fmtSigned(p.change.abs)} ${unit}`}
+                              {p.change.abs !== 0 && fmtPct(p.change.pct) && <span className="change-pct"> ({fmtPct(p.change.pct)})</span>}
+                            </span>
+                            {p.verdict && <VerdictWord verdict={p.verdict} />}
+                          </span>
+                        ) : (
+                          <span className="muted">—</span>
+                        )}
+                      </td>
                       <td className="c-range num">{p.ref ? rangeText(p.ref) : <span className="muted">None given</span>}</td>
                       <td>
-                        <span className="caption-ink">
-                          {p.original.text}
-                          {p.original.unit ? ` ${p.original.unit}` : ''}
-                        </span>
+                        {p.inputIds ? (
+                          <span className="caption-ink">Calculated</span>
+                        ) : (
+                          <span className="caption-ink">
+                            {p.original.text}
+                            {p.original.unit ? ` ${p.original.unit}` : ''}
+                          </span>
+                        )}
                         {p.corrected && <span className="caption"> · corrected</span>}
                       </td>
                       <td>{p.labName}</td>
@@ -407,6 +708,18 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
       </aside>
 
       {viewer && <PageViewerDialog point={viewer} onClose={() => setViewer(null)} />}
+      {targetOpen && (
+        <TargetDialog
+          view={view}
+          profileId={profile.id}
+          testKey={testId}
+          onClose={() => setTargetOpen(false)}
+          onSaved={(v) => {
+            setView(v)
+            setTargetOpen(false)
+          }}
+        />
+      )}
     </div>
   )
 }

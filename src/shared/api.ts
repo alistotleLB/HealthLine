@@ -20,7 +20,10 @@ import type {
   Profile,
   ReviewView,
   TestDef,
-  TestHistoryView
+  TestHistoryView,
+  AllResultsView,
+  CompareView,
+  PersonalTarget
 } from './types'
 
 export interface HealthlineApi {
@@ -33,6 +36,10 @@ export interface HealthlineApi {
   }
   tests: { catalogue(): Promise<TestDef[]> }
   home: { latest(profileId: string): Promise<LatestResponse> }
+  /** Stage 4: every confirmed result as a cumulative sheet (tests by category, reports newest first). */
+  allResults: { get(profileId: string): Promise<AllResultsView | null> }
+  /** Stage 4: two confirmed reports side by side. Without ids: the latest lab report and the one before it. Null with fewer than 2 reports. */
+  compare: { get(profileId: string, reportA?: string | null, reportB?: string | null): Promise<CompareView | null> }
   demo: { open(): Promise<Profile> } // creates the demo profile if missing, makes it active
   import: {
     /** Native open-file picker (the one allowed system dialog). Empty list when cancelled. */
@@ -86,6 +93,8 @@ export interface HealthlineApi {
     setDisplayUnit(profileId: string, testId: string, unit: string | null): Promise<void>
     /** N-020: an own test is a known test: its results join that test's series and each lab remembers the name. */
     mergeOwnTest(profileId: string, ownTestId: string, intoTestId: string): Promise<TestHistoryView>
+    /** Stage 4: the personal target range a doctor gave (in `target.unit`); null clears it. Returns the history again. */
+    setTarget(profileId: string, testId: string, target: { low: number | null; high: number | null; unit: string; note: string | null } | null): Promise<TestHistoryView>
   }
   labs: {
     /** N-020: corrects the name of the lab a report is filed under (every report of that lab follows). */
@@ -146,7 +155,10 @@ export const IPC = {
   aiSetKey: 'ai:setKey',
   aiClearKey: 'ai:clearKey',
   aiSummarize: 'ai:summarize',
-  aiLatestSummary: 'ai:latestSummary'
+  aiLatestSummary: 'ai:latestSummary',
+  allResultsGet: 'allResults:get',
+  compareGet: 'compare:get',
+  historySetTarget: 'history:setTarget'
 } as const
 
 declare global {

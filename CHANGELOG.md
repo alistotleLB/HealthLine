@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+- All results: every result you have in one sheet, tests down the side and report dates across, with search and categories.
+- Compare two reports: two reports side by side with what changed between them, and what's new or missing.
+- Calculated values: non-HDL and LDL cholesterol, ratios, HOMA-IR, transferrin saturation, corrected calcium and anion gap, each showing how it was worked out. If your lab printed one too, you see both.
+- Is this change normal? HealthLine says whether a change is bigger than usual day-to-day variation, using published figures, and flags results that look like a typing or reading slip.
+- Your target range: add the target your doctor gave you to any test's history.
+
 ## 0.5.1 (unreleased)
 
 - General performance and stability improvements.

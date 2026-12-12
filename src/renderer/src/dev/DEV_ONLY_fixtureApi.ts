@@ -883,8 +883,13 @@ export function createDevFixtureApi(): HealthlineApi {
         else displayUnits.set(testId, unit)
       },
       // Preview only: own tests do not exist in the fixture.
-      mergeOwnTest: async (_profileId, _ownTestId, intoTestId) => historyView(intoTestId)
+      mergeOwnTest: async (_profileId, _ownTestId, intoTestId) => historyView(intoTestId),
+      // Preview only: targets are not kept in the fixture.
+      setTarget: async (_profileId, testId) => historyView(testId)
     },
+    // Preview only: the Stage 4 screens are checked against the built app, not the fixture.
+    allResults: { get: async () => null },
+    compare: { get: async () => null },
     labs: {
       rename: async () => {},
       answer: async () => {}

@@ -143,7 +143,8 @@ const SUPERSCRIPT: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', 
 
 /** "10*3/uL" -> "10³/µL", "m[IU]/L" -> "mIU/L", "umol/L" -> "µmol/L". Display only; the stored code is unchanged. */
 export function unitLabel(code: string | null | undefined): string {
-  if (!code) return ''
+  // Ratios and scores (TG/HDL ratio, HOMA-IR) have no unit to show.
+  if (!code || code === '{ratio}' || code === '1') return ''
   let out = code
   for (const [re, to] of UNIT_LABELS) out = out.replace(re, to)
   return out.replace(/\^(\d+)/g, (_m, d: string) => [...d].map((c) => SUPERSCRIPT[c]).join(''))

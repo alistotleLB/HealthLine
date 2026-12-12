@@ -350,6 +350,30 @@ CREATE TABLE lab_pairs_distinct (
   PRIMARY KEY (a, b)
 );
 `
+   },
+  {
+    version: 10,
+    name: 'stage 4: personal target ranges and calculated-series units',
+    // Stage 4: a personal target range per profile and test (BUILD.md section 4, "if my doctor gave me one").
+    sql: `
+CREATE TABLE personal_targets (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  test_id TEXT NOT NULL,
+  low REAL,
+  high REAL,
+  unit TEXT NOT NULL,
+  note TEXT,
+  set_at TEXT NOT NULL,
+  PRIMARY KEY (profile_id, test_id)
+);
+-- Unit choices for HealthLine's calculated series ("calc:<testId>"); display_units only holds catalogue ids.
+CREATE TABLE calc_display_units (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  test_id TEXT NOT NULL,
+  unit TEXT NOT NULL,
+  PRIMARY KEY (profile_id, test_id)
+);
+`
   }
 ]
 

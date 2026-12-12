@@ -253,6 +253,7 @@ export const CATALOGUE: TestDef[] = [
   t('urine-culture', 'Urine culture', 'Grows any germs in the urine to identify them', 'Urinalysis', 'urine', QL, null, '630-4', 'beaker', [['Uroculture', 'fr'], ['Culture urinaire', 'fr'], ['Urine C/S', 'en']]),
 
   // ---- Liver and protein extras ----
+  t('ast-alt-ratio', 'AST/ALT ratio', 'AST divided by ALT (De Ritis ratio)', 'Liver', 'serum', Q, '{ratio}', null, 'liver', [['De Ritis ratio', 'en'], ['AST/ALT', 'en'], ['Rapport ASAT/ALAT', 'fr']]),
   t('globulin', 'Globulin', 'Proteins other than albumin, including antibodies', 'Liver', 'serum', Q, 'g/dL', '10834-0', 'liver', [['Globulins', 'en'], ['Globulines', 'fr']]),
   t('ag-ratio', 'Albumin/globulin ratio', 'Balance of the two main blood protein groups', 'Liver', 'serum', Q, '{ratio}', '1759-0', 'liver', [['A/G ratio', 'en'], ['Rapport albumine/globulines', 'fr'], ['Rapport A/G', 'fr']]),
   t('ammonia', 'Ammonia', 'Waste product the liver normally clears', 'Liver', 'plasma', Q, 'umol/L', '16362-6', 'liver', [['NH3', 'en'], ['Ammoniémie', 'fr'], ['Ammoniaque', 'fr']]),
@@ -275,6 +276,7 @@ export const CATALOGUE: TestDef[] = [
   t('apob-apoa1-ratio', 'ApoB/ApoA1 ratio', 'Balance of harmful to protective lipid particles', 'Lipids', 'serum', Q, '{ratio}', '1874-7', 'heart', [['Apo B/Apo A1', 'en'], ['Rapport ApoB/ApoA1', 'fr']]),
   t('chol-hdl-ratio', 'Total/HDL cholesterol ratio', 'Total cholesterol divided by HDL', 'Lipids', 'serum', Q, '{ratio}', '9830-1', 'heart', [['Cholesterol/HDL ratio', 'en'], ['TC/HDL', 'en'], ['Rapport CT/HDL', 'fr'], ['Rapport cholestérol total/HDL', 'fr']]),
   t('ldl-hdl-ratio', 'LDL/HDL ratio', 'LDL cholesterol divided by HDL', 'Lipids', 'serum', Q, '{ratio}', '11054-4', 'heart', [['LDL/HDL', 'en'], ['Rapport LDL/HDL', 'fr']]),
+  t('tg-hdl-ratio', 'TG/HDL ratio', 'Triglycerides divided by HDL cholesterol, both in mg/dL', 'Lipids', 'serum', Q, '{ratio}', null, 'heart', [['Triglyceride/HDL ratio', 'en'], ['TG/HDL', 'en'], ['TG/HDL-C ratio', 'en'], ['Rapport TG/HDL', 'fr']]),
 
   // ---- Iron extras ----
   t('uibc', 'UIBC', 'Spare iron-carrying room in the blood', 'Iron', 'serum', Q, 'ug/dL', '2501-5', 'droplet', [['Unsaturated iron binding capacity', 'en'], ['Capacité latente de fixation du fer', 'fr'], ['CLF', 'fr']]),

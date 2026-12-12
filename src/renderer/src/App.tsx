@@ -8,6 +8,8 @@ import { DropOverlay, ImportDialog, NewProfileDialog, useImports } from './compo
 import { errorText } from './lib/errors'
 import { fmtDate, plural } from './lib/format'
 import { HistoryScreen } from './screens/HistoryScreen'
+import { AllResultsScreen } from './screens/AllResultsScreen'
+import { CompareScreen } from './screens/CompareScreen'
 import { LatestScreen } from './screens/LatestScreen'
 import { EmptyFirstRun, LaterScreen, LoadError, Loading } from './screens/Placeholders'
 import { ReviewScreen } from './screens/ReviewScreen'
@@ -23,12 +25,17 @@ type Route =
   | { name: 'later'; section: string }
   | { name: 'style-tile' }
   | { name: 'manual' }
+  | { name: 'all-results' }
+  | { name: 'compare'; a: string | null; b: string | null }
 
 function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '')
   if (path === '/style-tile') return { name: 'style-tile' }
   if (path === '/manual') return { name: 'manual' }
   if (path === '/settings') return { name: 'settings' }
+  if (path === '/all-results') return { name: 'all-results' }
+  const compare = /^\/compare(?:\/([^/]+)\/([^/]+))?$/.exec(path)
+  if (compare) return { name: 'compare', a: compare[1] ? decodeURIComponent(compare[1]) : null, b: compare[2] ? decodeURIComponent(compare[2]) : null }
   const history = /^\/history\/(.+)$/.exec(path)
   if (history) return { name: 'history', testId: decodeURIComponent(history[1]) }
   const review = /^\/review\/(.+)$/.exec(path)
@@ -238,8 +245,10 @@ export function App() {
   )
 
   const nav: NavKey | null =
-    route.name === 'latest' || route.name === 'history'
+    route.name === 'latest' || route.name === 'history' || route.name === 'compare'
       ? 'latest'
+      : route.name === 'all-results'
+        ? 'all-results'
       : route.name === 'later'
         ? ((['all-results', 'timeline', 'documents', 'ask'] as NavKey[]).find((k) => k === route.section) ?? null)
         : null
@@ -279,6 +288,20 @@ export function App() {
   else if (load.state === 'loading') body = <Loading />
   else if (load.state === 'error') body = <LoadError message={load.message} onRetry={() => void reload()} />
   else if (route.name === 'history') body = <HistoryScreen key={route.testId} profile={profile} testId={route.testId} onBack={backToLatest} />
+  else if (route.name === 'all-results')
+    body = <AllResultsScreen profile={profile} onOpenHistory={(key) => go(`#/history/${encodeURIComponent(key)}`)} onImport={() => void pickAndImport()} />
+  else if (route.name === 'compare')
+    body = (
+      <CompareScreen
+        key={`${route.a}-${route.b}`}
+        profile={profile}
+        reportA={route.a}
+        reportB={route.b}
+        onPick={(a, b) => go(`#/compare/${encodeURIComponent(a)}/${encodeURIComponent(b)}`)}
+        onOpenHistory={(key) => go(`#/history/${encodeURIComponent(key)}`)}
+        onBack={backToLatest}
+      />
+    )
   else if (load.data.kind === 'empty')
     body = <EmptyFirstRun profile={load.data.profile ?? profile} pending={load.data.pending} onReview={openReview} onImport={() => void pickAndImport()} onAddByHand={openManual} onOpenDemo={() => void openDemo()} busy={demoBusy} />
   else {
@@ -290,7 +313,9 @@ export function App() {
         onSelect={setSelectedId}
         onOpenHistory={(rowId) => {
           setSelectedId(rowId)
-          const testId = view.rows.find((r) => r.rowId === rowId)?.test.id ?? rowId
+          // A calculated row opens HealthLine's calculated series ("calc:<testId>", N-021), a lab row the lab series.
+          const r = view.rows.find((x) => x.rowId === rowId)
+          const testId = r ? (r.calculated ? r.rowId : r.test.id) : rowId
           go(`#/history/${encodeURIComponent(testId)}`)
         }}
         onReview={openReview}
