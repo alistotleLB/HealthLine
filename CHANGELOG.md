@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0 (unreleased)
+
+- Timeline: see your lab reports, medicines, measurements, symptoms and illnesses on one picture of the years, with the dated list underneath. Click anything to jump to that day.
+- Medicines and supplements: record when you started, changed the dose and stopped, and see each dose as a bar on the timeline.
+- Measurements: type your weight, blood pressure, pulse or temperature, and see each on its own chart.
+- Doctor's notes, symptoms and illnesses: keep them on the timeline with their dates.
+- Show medicine changes and illnesses as lines on any test's history chart.
+
 ## 0.7.1 (unreleased)
 
 - Ask my records now says plainly when your records can't answer a question about a year or number you typed (for example "What was my potassium in 2015?"), instead of asking you to try again.

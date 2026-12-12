@@ -21,6 +21,22 @@ import { importFiles, retryBatch, type ImportDeps } from './services/import'
 import { buildLatest } from './services/latest'
 import { addQuestion, listQuestions, moveQuestion, removeQuestion, updateQuestion } from './services/questions'
 import { historyReview } from './ai/stage5-service'
+import {
+  addEvent,
+  addMeasurement,
+  addMedicine,
+  buildTimeline,
+  changeDose,
+  removeEvent,
+  removeLastSpan,
+  removeMeasurement,
+  removeMedicine,
+  stopMedicine,
+  updateEvent,
+  updateMeasurement,
+  updateMedicine,
+  updateSpan
+} from './services/timeline'
 import { readPageImage } from './services/pages'
 import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
@@ -193,4 +209,18 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.questionsUpdate, (_e, id: unknown, q: unknown) => updateQuestion(s, id, q))
   ipcMain.handle(IPC.questionsRemove, (_e, id: unknown) => removeQuestion(s, id))
   ipcMain.handle(IPC.questionsMove, (_e, id: unknown, by: unknown) => moveQuestion(s, id, by))
+  ipcMain.handle(IPC.timelineGet, (_e, profileId: unknown) => buildTimeline(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.timelineAddEvent, (_e, profileId: unknown, input: unknown) => addEvent(s, text(profileId, 'Profile id'), input))
+  ipcMain.handle(IPC.timelineUpdateEvent, (_e, id: unknown, input: unknown) => updateEvent(s, id, input))
+  ipcMain.handle(IPC.timelineRemoveEvent, (_e, id: unknown) => removeEvent(s, id))
+  ipcMain.handle(IPC.timelineAddMedicine, (_e, profileId: unknown, input: unknown) => addMedicine(s, text(profileId, 'Profile id'), input))
+  ipcMain.handle(IPC.timelineUpdateMedicine, (_e, id: unknown, input: unknown) => updateMedicine(s, id, input))
+  ipcMain.handle(IPC.timelineChangeDose, (_e, id: unknown, input: unknown) => changeDose(s, id, input))
+  ipcMain.handle(IPC.timelineStopMedicine, (_e, id: unknown, on: unknown) => stopMedicine(s, id, on))
+  ipcMain.handle(IPC.timelineUpdateSpan, (_e, id: unknown, input: unknown) => updateSpan(s, id, input))
+  ipcMain.handle(IPC.timelineRemoveLastSpan, (_e, id: unknown) => removeLastSpan(s, id))
+  ipcMain.handle(IPC.timelineRemoveMedicine, (_e, id: unknown) => removeMedicine(s, id))
+  ipcMain.handle(IPC.timelineAddMeasurement, (_e, profileId: unknown, input: unknown) => addMeasurement(s, text(profileId, 'Profile id'), input))
+  ipcMain.handle(IPC.timelineUpdateMeasurement, (_e, id: unknown, input: unknown) => updateMeasurement(s, id, input))
+  ipcMain.handle(IPC.timelineRemoveMeasurement, (_e, id: unknown) => removeMeasurement(s, id))
 }

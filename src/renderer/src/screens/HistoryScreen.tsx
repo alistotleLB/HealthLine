@@ -3,15 +3,70 @@
 // "Open source page", which shows the original page with that row outlined.
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, Calculator, FileSearch, FlaskConical, Info, PencilLine, RefreshCw, Target, TriangleAlert } from 'lucide-react'
-import type { ChangeVerdictInfo, HistoryPointDetail, PersonalTarget, Profile, TestHistoryView, UnusualInfo } from '../../../shared/types'
+import type { ChangeVerdictInfo, HistoryPointDetail, PersonalTarget, Profile, TestHistoryView, TimelineView, UnusualInfo } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
-import { HistoryChart } from '../components/HistoryChart'
+import { HistoryChart, type ChartEvent } from '../components/HistoryChart'
 import { SourcePage } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
-import { fmtDate, fmtNum, fmtPct, fmtRate, fmtSigned, fmtValue, measureDecimals, plural, rateBasis, unitLabel, rangeText } from '../lib/format'
+import { fmtDate, fmtNum, fmtPct, fmtRate, fmtSigned, fmtValue, isoTime, measureDecimals, plural, rateBasis, unitLabel, rangeText } from '../lib/format'
+import '../styles/measurement.css'
+
+/** Which timeline events the history chart shows (Stage 6). Remembered in localStorage. */
+export interface ChartEventChoice {
+  medicines: boolean
+  illnesses: boolean
+}
+
+const EVENTS_KEY = 'healthline.chartEvents'
+
+function readEventChoice(): ChartEventChoice {
+  try {
+    const v = JSON.parse(localStorage.getItem(EVENTS_KEY) ?? 'null') as Partial<ChartEventChoice> | null
+    return { medicines: v?.medicines === true, illnesses: v?.illnesses === true }
+  } catch {
+    return { medicines: false, illnesses: false }
+  }
+}
+
+function saveEventChoice(c: ChartEventChoice): void {
+  try {
+    localStorage.setItem(EVENTS_KEY, JSON.stringify(c))
+  } catch {
+    // Storage unavailable: the choice lasts until the screen closes.
+  }
+}
+
+const DAY = 24 * 60 * 60 * 1000
+
+/**
+ * Chart events from the timeline: for each medicine, one at every span start ("Atorvastatin 10 mg", then
+ * "Atorvastatin 20 mg" at a dose change) and "Atorvastatin stopped" where taking it ended (the last span's end,
+ * or a gap before it was started again); one per illness or symptom (notes are left out).
+ */
+export function timelineChartEvents(view: TimelineView, choice: ChartEventChoice): ChartEvent[] {
+  const out: ChartEvent[] = []
+  if (choice.medicines)
+    for (const m of view.medicines) {
+      m.spans.forEach((sp, i) => {
+        const prev = m.spans[i - 1]
+        const restart = prev?.endsOn ? isoTime(sp.startsOn) - isoTime(prev.endsOn) > DAY : false
+        const dose = `${sp.dose}${sp.frequency ? ` ${sp.frequency}` : ''}`
+        out.push({ key: `med-${m.id}-${sp.id}`, date: sp.startsOn, label: `${m.name} ${dose}${restart ? ' (restarted)' : ''}`.trim(), kind: 'medicine' })
+        const next = m.spans[i + 1]
+        if (sp.endsOn && (!next || isoTime(next.startsOn) - isoTime(sp.endsOn) > DAY))
+          out.push({ key: `med-${m.id}-${sp.id}-stop`, date: sp.endsOn, label: `${m.name} stopped`, kind: 'medicine' })
+      })
+    }
+  if (choice.illnesses)
+    for (const e of view.events) {
+      if (e.kind === 'note') continue
+      out.push({ key: `ev-${e.id}`, date: e.startsOn, label: e.title, kind: e.kind, endDate: e.endsOn ?? view.today }) // ongoing: to today
+    }
+  return out
+}
 
 function factorText(f: number): string {
   return Number(f.toPrecision(6)).toString()
@@ -315,6 +370,39 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
   const [filters, setFilters] = useState<Partial<Record<FilterKey, string>>>({})
   useEffect(() => setFilters({}), [testId])
   const heading = useRef<HTMLHeadingElement>(null)
+  const [eventChoice, setEventChoice] = useState<ChartEventChoice>(readEventChoice)
+  const [timeline, setTimeline] = useState<TimelineView | null>(null)
+  const [timelineError, setTimelineError] = useState<string | null>(null)
+  const [timelineBusy, setTimelineBusy] = useState(false)
+  const wantEvents = eventChoice.medicines || eventChoice.illnesses
+  const profileId = profile?.id ?? null
+  useEffect(() => {
+    setTimeline(null)
+    setTimelineError(null)
+  }, [profileId])
+
+  const loadTimeline = useCallback(async () => {
+    if (!profileId) return
+    setTimelineBusy(true)
+    setTimelineError(null)
+    try {
+      const api = await getApi()
+      setTimeline(await api.timeline.get(profileId))
+    } catch (e) {
+      setTimelineError(errorText(e))
+    } finally {
+      setTimelineBusy(false)
+    }
+  }, [profileId])
+
+  useEffect(() => {
+    if (wantEvents && !timeline && !timelineError && !timelineBusy) void loadTimeline()
+  }, [wantEvents, timeline, timelineError, timelineBusy, loadTimeline])
+
+  const chooseEvents = (c: ChartEventChoice): void => {
+    setEventChoice(c)
+    saveEventChoice(c)
+  }
 
   const load = useCallback(async () => {
     if (!profile) return
@@ -424,6 +512,7 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
   const target = view.target ?? null
   const targetDrawn = target && target.unit === shownUnit ? target : null
   const dec = Math.max(0, ...view.points.filter((p) => p.measure).map((p) => measureDecimals(p.measure!)))
+  const chartEvents = timeline && wantEvents ? timelineChartEvents(timeline, eventChoice) : undefined
   const rateText = view.rate.status === 'ok' ? `${fmtRate(view.rate.perYear, dec)} ${unit} per year` : 'Too few results for a rate per year'
 
   return (
@@ -535,6 +624,7 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
             <HistoryChart
               points={visible}
               target={targetDrawn}
+              events={chartEvents}
               unit={unit}
               testName={view.test.name}
               selectedId={selectedId}
@@ -551,6 +641,35 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
             Shaded bands show the lab range that applied on each date; a dashed vertical line marks where it changed. Results printed with &lt; or &gt; are drawn as brackets and never joined by the line.
             {targetDrawn && ' The dashed outlined band is your own target range.'}
           </p>
+          <div className="chart-events-choice" role="group" aria-labelledby="chart-events-label">
+            <span id="chart-events-label" className="caption">
+              Show events:
+            </span>
+            <label className="check-label">
+              <input type="checkbox" checked={eventChoice.medicines} onChange={(e) => chooseEvents({ ...eventChoice, medicines: e.target.checked })} />
+              Medicines
+            </label>
+            <label className="check-label">
+              <input type="checkbox" checked={eventChoice.illnesses} onChange={(e) => chooseEvents({ ...eventChoice, illnesses: e.target.checked })} />
+              Illnesses and symptoms
+            </label>
+            {wantEvents && timelineBusy && !timeline && (
+              <span className="caption" role="status">
+                Loading your timeline…
+              </span>
+            )}
+            {wantEvents && timelineError && (
+              <span className="chart-events-error" role="alert">
+                <span className="field-error" title={timelineError}>
+                  Couldn't load your timeline events.
+                </span>
+                <button type="button" className="btn btn-secondary btn-small" onClick={() => void loadTimeline()} disabled={timelineBusy}>
+                  <RefreshCw aria-hidden="true" size={16} />
+                  Retry
+                </button>
+              </span>
+            )}
+          </div>
           {(view.comparability ?? []).map((n) => (
             <p key={n} className="chart-note">
               <Info aria-hidden="true" size={16} />

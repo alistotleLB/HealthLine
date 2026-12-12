@@ -57,6 +57,87 @@ export function segmentRuns(runs: number[][], segments: (number | undefined)[]):
   return out
 }
 
+/** A dated event drawn over the chart (Stage 6): a medicine start, dose change or stop, an illness or a symptom. */
+export interface ChartEvent {
+  key: string
+  date: string // yyyy-mm-dd
+  label: string // e.g. "Atorvastatin 20 mg", "Flu"
+  kind: 'medicine' | 'illness' | 'symptom'
+  /** Last day, for an illness or symptom that lasted several days; drawn as a pale hatched band. */
+  endDate?: string | null
+}
+
+const EV_ROW = 18 // height of one row of event labels
+const EV_CHAR = 9.5 // rough width of one capital at 13 px with letter-spacing
+const EV_GAP = 10
+const EV_MAX = 220
+
+/** "4 to 9 Jan 2026", "28 Dec 2025 to 3 Jan 2026". */
+export function spanWords(from: string, to: string): string {
+  const a = isoParts(from)
+  const b = isoParts(to)
+  if (a.y === b.y && a.m === b.m) return `${a.d} to ${fmtDate(to)}`
+  if (a.y === b.y) return `${a.d} ${monthShort(from)} to ${fmtDate(to)}`
+  return `${fmtDate(from)} to ${fmtDate(to)}`
+}
+
+/** One event in words for the chart's accessible description and tooltip. */
+export function eventWords(e: ChartEvent): string {
+  if (e.kind === 'medicine') return / stopped$/.test(e.label) ? `${e.label} ${fmtDate(e.date)}` : `${e.label} started ${fmtDate(e.date)}`
+  if (e.endDate && e.endDate !== e.date) return `${e.label} ${spanWords(e.date, e.endDate)}`
+  return `${e.label} on ${fmtDate(e.date)}`
+}
+
+export interface EventLabelLayout {
+  row: 0 | 1
+  anchor: 'start' | 'end'
+  x: number
+  text: string
+  truncated: boolean
+}
+
+/**
+ * Places event labels at the top of the chart: each starts just right of its rule (or ends just left of it near the
+ * right edge), on the first of two rows where it fits; when neither row has room, the row with more room is used and
+ * labels are cut with "…" so they never overlap.
+ */
+export function layoutEventLabels(xs: number[], labels: string[], width: number): EventLabelLayout[] {
+  const order = xs.map((_, i) => i).sort((a, b) => xs[a] - xs[b])
+  const rowOf: (0 | 1)[] = new Array(xs.length).fill(0)
+  const lastEnd = [-Infinity, -Infinity]
+  for (const i of order) {
+    const w = Math.min(EV_MAX, labels[i].length * EV_CHAR)
+    const left = xs[i] + 4
+    const free = ([0, 1] as const).find((r) => lastEnd[r] + EV_GAP <= left)
+    const row = free ?? (lastEnd[0] <= lastEnd[1] ? 0 : 1)
+    rowOf[i] = row
+    lastEnd[row] = Math.max(lastEnd[row], left + w)
+  }
+  // Every rule runs from its own label row down, so a row-1 label is crossed by any later rule; a row-0 label only by
+  // later row-0 rules. Each label is cut to end before the next rule that would cross it.
+  const out: EventLabelLayout[] = new Array(xs.length)
+  for (const row of [0, 1] as const) {
+    let prevEnd = -Infinity
+    order.forEach((i, k) => {
+      if (rowOf[i] !== row) return
+      const later = order.slice(k + 1).filter((j) => row === 1 || rowOf[j] === 0)
+      const nextX = later.length ? xs[later[0]] : Infinity
+      const full = labels[i].length * EV_CHAR
+      const right = Math.min(nextX - EV_GAP, width - 2) - (xs[i] + 4)
+      const leftRoom = xs[i] - 4 - Math.max(prevEnd + EV_GAP, 2)
+      const useEnd = right < Math.min(full, EV_MAX) && leftRoom > right
+      const room = Math.min(EV_MAX, Math.max(0, useEnd ? leftRoom : right))
+      const fits = Math.floor(room / EV_CHAR)
+      const truncated = fits < labels[i].length
+      const text = truncated ? `${labels[i].slice(0, Math.max(1, fits - 1)).trimEnd()}…` : labels[i]
+      const shownW = Math.min(full, room)
+      out[i] = { row, anchor: useEnd ? 'end' : 'start', x: useEnd ? xs[i] - 4 : xs[i] + 4, text, truncated }
+      prevEnd = useEnd ? xs[i] : xs[i] + 4 + shownW
+    })
+  }
+  return out
+}
+
 export function HistoryChart({
   points: all,
   unit,
@@ -64,11 +145,14 @@ export function HistoryChart({
   selectedId,
   onSelect,
   onOpen,
-  target = null
+  target = null,
+  events = []
 }: {
   points: HistoryPointDetail[]
   unit: string
   testName: string
+  /** Stage 6: events drawn as thin vertical rules (or pale bands) with small-capital labels. Never change the scale. */
+  events?: ChartEvent[]
   /** Personal target range in the chart's unit; drawn as its own dashed band. */
   target?: { low: number | null; high: number | null } | null
   selectedId: string | null
@@ -106,9 +190,19 @@ export function HistoryChart({
   const times = points.map((p) => isoTime(p.collectedAt))
   const t0 = Math.min(...times)
   const t1 = Math.max(...times)
+  // Events inside the chart's dates (a band may start before or end after them). They add a label strip above the plot.
+  const shown = events
+    .map((e) => ({ e, a: isoTime(e.date), b: e.endDate ? Math.max(isoTime(e.date), isoTime(e.endDate)) : isoTime(e.date) }))
+    .filter(({ a, b }) => Number.isFinite(a) && b >= t0 && a <= t1)
+    .sort((p, q) => p.a - q.a)
+  const evH = shown.length ? EV_ROW * 2 + 8 : 0
+  const T = M.top + evH
   const px = (t: number): number => (t1 === t0 ? M.left + iw / 2 : M.left + ((t - t0) / (t1 - t0)) * iw)
-  const py = (v: number): number => M.top + (1 - (v - y0) / (y1 - y0)) * ih
+  const py = (v: number): number => T + (1 - (v - y0) / (y1 - y0)) * ih
   const xs = times.map(px)
+  const evX = shown.map(({ a }) => Math.round(px(Math.max(a, t0))) + 0.5)
+  const evLayout = layoutEventLabels(evX, shown.map(({ e }) => e.label), width)
+  const evDesc = shown.length ? `Events: ${shown.map(({ e }) => eventWords(e)).join('; ')}.` : ''
 
   // Range steps: each run of one range spans from halfway after the previous run to halfway before the next.
   const runs = rangeRuns(points.map((p) => p.ref))
@@ -164,11 +258,25 @@ export function HistoryChart({
 
   return (
     <div ref={box} className="trend-box">
-      <svg className="trend history-chart" width={width} height={H} role="group" aria-label={`${testName} results over time, in ${unit}. Use the arrow keys to move between results.`}>
+      <svg
+        className="trend history-chart"
+        width={width}
+        height={H + evH}
+        role="group"
+        aria-label={`${testName} results over time, in ${unit}. Use the arrow keys to move between results.`}
+        aria-describedby={evDesc ? `${uid}ev` : undefined}
+      >
+        {evDesc && <desc id={`${uid}ev`}>{evDesc}</desc>}
         <defs>
+          {shown.length > 0 && (
+            <pattern id={`${uid}hatch`} patternUnits="userSpaceOnUse" width={6} height={6} patternTransform="rotate(45)">
+              <rect width={6} height={6} fill="var(--ink)" fillOpacity={0.03} />
+              <line x1={0} y1={0} x2={0} y2={6} stroke="var(--ink)" strokeOpacity={0.14} strokeWidth={1.5} />
+            </pattern>
+          )}
           {segments.map((s, k) =>
             s.zones ? (
-              <linearGradient key={k} id={`${uid}z${k}`} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={M.top + ih} y2={M.top}>
+              <linearGradient key={k} id={`${uid}z${k}`} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={T + ih} y2={T}>
                 {s.zones.map((z, j) => (
                   <stop key={j} offset={z.at} style={{ stopColor: CHART_TONE[z.tone] }} data-tone={z.tone} />
                 ))}
@@ -177,7 +285,7 @@ export function HistoryChart({
           )}
         </defs>
         {segments.map((s, k) =>
-          s.zones ? <rect key={k} className="trend-zones" x={s.left} y={M.top} width={Math.max(1, s.right - s.left)} height={ih} fill={`url(#${uid}z${k})`} data-range={s.ref?.text} /> : null
+          s.zones ? <rect key={k} className="trend-zones" x={s.left} y={T} width={Math.max(1, s.right - s.left)} height={ih} fill={`url(#${uid}z${k})`} data-range={s.ref?.text} /> : null
         )}
         {ticks.map((t) => (
           <g key={t}>
@@ -195,12 +303,33 @@ export function HistoryChart({
             ))
         )}
         {segments.slice(1).map((s, k) => (
-          <line key={`step-${k}`} x1={s.left} x2={s.left} y1={M.top} y2={M.top + ih} stroke="var(--rule-strong)" strokeWidth={1} strokeDasharray="2 3" />
+          <line key={`step-${k}`} x1={s.left} x2={s.left} y1={T} y2={T + ih} stroke="var(--rule-strong)" strokeWidth={1} strokeDasharray="2 3" />
         ))}
-        <line x1={M.left} x2={M.left} y1={M.top} y2={M.top + ih} stroke="var(--rule-strong)" strokeWidth={1} />
+        <line x1={M.left} x2={M.left} y1={T} y2={T + ih} stroke="var(--rule-strong)" strokeWidth={1} />
+        {shown.map(({ e, a, b }, k) => {
+          const x = evX[k]
+          const l = evLayout[k]
+          const x2 = e.kind !== 'medicine' && b > a ? Math.round(px(Math.min(b, t1))) + 0.5 : x
+          return (
+            <g key={e.key} className="chart-event" data-event-kind={e.kind}>
+              {x2 - x >= 1 && <rect x={x} y={T} width={x2 - x} height={ih} fill={`url(#${uid}hatch)`} pointerEvents="none" />}
+              <line x1={x} x2={x} y1={l.row * EV_ROW + 4} y2={T + ih} stroke="var(--muted)" strokeWidth={1} pointerEvents="none" />
+              <text
+                x={l.x}
+                y={l.row * EV_ROW + 15}
+                textAnchor={l.anchor}
+                style={{ fontSize: 'var(--fs-caption)', fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', fill: 'var(--ink)' }}
+                aria-hidden="true"
+              >
+                {l.text}
+                <title>{eventWords(e)}</title>
+              </text>
+            </g>
+          )
+        })}
         {target && targetValues.length > 0 && (() => {
-          const top = target.high !== null ? Math.max(M.top, py(target.high)) : M.top
-          const bottom = target.low !== null ? Math.min(M.top + ih, py(target.low)) : M.top + ih
+          const top = target.high !== null ? Math.max(T, py(target.high)) : T
+          const bottom = target.low !== null ? Math.min(T + ih, py(target.low)) : T + ih
           return (
             <g className="target-band" aria-hidden="true">
               <rect x={M.left + 1} y={top} width={iw - 1} height={Math.max(2, bottom - top)} fill="var(--ink)" fillOpacity={0.05} stroke="var(--ink)" strokeWidth={1.5} strokeDasharray="6 4" />
@@ -255,7 +384,7 @@ export function HistoryChart({
                 <path className="trend-bracket" d={bracketPath(marker, cx, cy)} fill="none" stroke={sel ? 'var(--ink)' : stroke} strokeWidth={sel ? 2.5 : 2} strokeLinejoin="round" strokeLinecap="round" />
               )}
               {dateShown.has(i) && (
-                <text x={dateX} y={M.top + ih + 18} textAnchor="middle" className="trend-date" aria-hidden="true">
+                <text x={dateX} y={T + ih + 18} textAnchor="middle" className="trend-date" aria-hidden="true">
                   <tspan x={dateX}>{`${parts.d} ${monthShort(p.collectedAt)}`}</tspan>
                   <tspan x={dateX} dy="1.25em">
                     {parts.y}

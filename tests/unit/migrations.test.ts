@@ -29,9 +29,9 @@ describe('stage 2 migrations', () => {
   it('a fresh database ends at the latest version with versions 1..latest in order', () => {
     const db = new DatabaseSync(':memory:')
     expect(migrate(db)).toBe(LATEST_SCHEMA_VERSION)
-    expect(LATEST_SCHEMA_VERSION).toBe(11)
+    expect(LATEST_SCHEMA_VERSION).toBe(12)
     const versions = (db.prepare('SELECT version FROM schema_version ORDER BY version').all() as { version: number }[]).map((r) => r.version)
-    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+    expect(versions).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])
     expect(tables(db)).toEqual(expect.arrayContaining(STAGE2_TABLES))
     db.close()
   })

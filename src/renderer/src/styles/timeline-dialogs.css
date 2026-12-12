@@ -1,0 +1,151 @@
+/* Timeline dialogs (Stage 6): add an entry, see and change one. Tokens only; forms reuse .form, .field-label, .input, .field-error. */
+
+.tld-form {
+  gap: var(--s4);
+}
+
+.tld-field {
+  display: grid;
+  gap: var(--s1);
+}
+
+.tld-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+
+.tld-hint {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.tld-textarea {
+  min-height: 88px;
+  padding: var(--s2) 10px;
+  font: inherit;
+  line-height: var(--lh-body);
+  resize: vertical;
+}
+
+.tld-value-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.tld-value-row .input {
+  max-width: 160px;
+}
+
+/* Kind choice: radio buttons drawn as a row of toggles. The selected one is ink, so yellow stays the primary action. */
+.tld-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tld-kinds legend {
+  margin-bottom: var(--s2);
+  font-weight: 600;
+}
+
+.tld-kind {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tld-kind input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+}
+
+.tld-kind:hover {
+  background: var(--hover);
+}
+
+.tld-kind:has(input:checked) {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--panel);
+}
+
+.tld-kind:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Item details */
+.tld-sub {
+  margin-bottom: var(--s4);
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.tld-alarm {
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+.tld-alarm + .tld-alarm {
+  margin-left: var(--s3);
+}
+
+.tld-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin-top: var(--s5);
+}
+
+.tld-spans {
+  width: 100%;
+  margin-top: var(--s4);
+  border-collapse: collapse;
+}
+
+.tld-spans th {
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid var(--rule-strong);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+  text-align: left;
+}
+
+.tld-spans td {
+  padding: var(--s2);
+  border-bottom: 1px solid var(--rule);
+  vertical-align: middle;
+}
+
+.tld-spans tr.is-entry > td {
+  background: var(--sunken);
+}
+
+.tld-spans .tld-span-edit {
+  text-align: right;
+}
+
+.tld-problem {
+  font-size: var(--fs-body);
+}
+
+.tld-details {
+  white-space: pre-wrap;
+}

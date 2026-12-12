@@ -258,6 +258,29 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   `VisitScreen.tsx` (`#/visit`, findings + questions). Styles in `styles/ask.css`.
 - The stand-in model (`providers.ts standInStage5`) answers all three deterministically for tests.
 
+## Timeline (Stage 6, direction B "Lanes")
+
+- Dates are whole days (`yyyy-mm-dd`) in the person's own calendar; `src/core/days.ts` does all day arithmetic in
+  UTC on the strings, so no time zone can move a day. Lab reports join the timeline on the day part of
+  `collected_at` as written.
+- Medicines and supplements (`medicines` + `medicine_spans`): one span per dose. A dose change ends the open span
+  the day before and opens a new one; `ends_on` is the last day taken, NULL = still taking. Spans never overlap
+  (checked in `services/timeline.ts`, never trusted from the renderer).
+- Typed measurements (`measurements`, N-024): weight kg, blood pressure mmHg (two values), pulse beats/min,
+  temperature °C. One fixed unit each, so nothing is converted. `src/core/measurements.ts` parses what was typed
+  (decimal comma allowed) and refuses values outside wide typing-slip bounds; they are not clinical ranges and
+  never flag anything.
+- Symptoms, illnesses and doctor's notes use `timeline_events` (migration 1); a note has no end date.
+- `services/timeline.ts buildTimeline` makes the whole `TimelineView` (entries newest first, lanes data, axis
+  range); every change returns it again. Lab report counts use confirmed results only, with `rangeStatus`.
+- Screens: `TimelineScreen.tsx` (`#/timeline`: lanes SVG with a yellow cursor + list; selecting in either moves
+  both), `MeasurementScreen.tsx` via `MeasurementPage` (`#/measurement/<kind>`), dialogs in
+  `components/TimelineDialogs.tsx`. Test history charts can show medicine and illness events
+  (`HistoryChart` `events`, choice kept in localStorage `healthline.chartEvents`).
+- Demo profile: `db/demo.ts addDemoTimeline` adds invented entries once per demo profile (setting
+  `demo_timeline_v1:<id>`), also to demo profiles made before Stage 6.
+- Not yet: documents on the timeline (Documents library), timeline events in the AI input, reminders.
+
 ## Database migrations (`src/main/db/database.ts`)
 
 | Version | What it adds |
@@ -272,6 +295,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 | 9 | `tests.origin` ('catalogue' or 'own'), `lab_names` (printed spelling -> lab), `lab_pairs_distinct` (labs Ali said differ). |
 | 10 | `personal_targets`: one target range per profile and test (or `calc:<testId>`), in its own unit, with an optional note; `calc_display_units`: unit choices for calculated series. |
 | 11 | `doctor_questions`: Questions for my doctor, per profile, ordered, with source (ai draft or person), the finding it came from and the AI output that drafted it. |
+| 12 | Timeline: `medicines`, `medicine_spans` (one row per dose, `ends_on` = last day taken), `measurements` (fixed unit per kind); index on `timeline_events`. |
 
 ## Packaging
 

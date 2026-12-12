@@ -80,6 +80,22 @@ const api: HealthlineApi = {
     update: (id, text) => call(IPC.questionsUpdate, id, text),
     remove: (id) => call(IPC.questionsRemove, id),
     move: (id, by) => call(IPC.questionsMove, id, by)
+  },
+  timeline: {
+    get: (profileId) => call(IPC.timelineGet, profileId),
+    addEvent: (profileId, input) => call(IPC.timelineAddEvent, profileId, input),
+    updateEvent: (id, input) => call(IPC.timelineUpdateEvent, id, input),
+    removeEvent: (id) => call(IPC.timelineRemoveEvent, id),
+    addMedicine: (profileId, input) => call(IPC.timelineAddMedicine, profileId, input),
+    updateMedicine: (id, input) => call(IPC.timelineUpdateMedicine, id, input),
+    changeDose: (medicineId, input) => call(IPC.timelineChangeDose, medicineId, input),
+    stopMedicine: (medicineId, on) => call(IPC.timelineStopMedicine, medicineId, on),
+    updateSpan: (spanId, input) => call(IPC.timelineUpdateSpan, spanId, input),
+    removeLastSpan: (medicineId) => call(IPC.timelineRemoveLastSpan, medicineId),
+    removeMedicine: (id) => call(IPC.timelineRemoveMedicine, id),
+    addMeasurement: (profileId, input) => call(IPC.timelineAddMeasurement, profileId, input),
+    updateMeasurement: (id, input) => call(IPC.timelineUpdateMeasurement, id, input),
+    removeMeasurement: (id) => call(IPC.timelineRemoveMeasurement, id)
   }
 }
 

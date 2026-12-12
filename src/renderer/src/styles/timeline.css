@@ -1,0 +1,475 @@
+/* Timeline, direction B "Lanes" (docs/mockups/stage6-timeline-b.png). Tokens only from tokens.css.
+   Yellow = the selected entry (cursor, list row, lane mark). Red only with a word, for out-of-range lab results. */
+
+.timeline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.tl-top {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tl-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s3) var(--s6);
+  padding: var(--s5) var(--s6);
+}
+
+.tl-title .caption {
+  margin-top: 2px;
+}
+
+.tl-tools {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.tl-search {
+  position: relative;
+  flex: 0 1 300px;
+  min-width: min(220px, 100%);
+}
+
+.tl-search .input {
+  padding-left: 38px;
+}
+
+.tl-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.tl-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.tl-filter select {
+  color: var(--ink);
+  font-size: var(--fs-body);
+}
+
+/* ---------- lanes ---------- */
+
+.tl-lanes-wrap {
+  position: relative;
+  display: flex;
+  border-top: 1px solid var(--rule-strong);
+  min-width: 0;
+}
+
+.tl-lane-labels {
+  position: relative;
+  flex: 0 0 196px;
+  border-right: 1px solid var(--rule);
+}
+
+.tl-lane-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  padding: 12px var(--s4) 0 var(--s6);
+  border-top: 1px solid var(--rule);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.tl-lane-label svg {
+  flex: none;
+  color: var(--muted);
+}
+
+.tl-lane-label.tl-kind-head {
+  align-items: flex-end;
+  padding-bottom: 10px;
+  border-top: 0;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+
+.tl-lane-label.is-dim {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.tl-plot {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.tl-plot:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.tl-svg {
+  display: block;
+  font-family: var(--font-text);
+}
+
+.tl-hit {
+  fill: transparent;
+}
+
+.tl-year-rule {
+  stroke: var(--rule-strong);
+  stroke-width: 1;
+}
+
+.tl-month-rule {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.tl-year {
+  font-size: var(--fs-value);
+  font-weight: 700;
+  fill: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-month {
+  font-size: var(--fs-caption);
+  fill: var(--muted);
+}
+
+.tl-lane-rule {
+  stroke: var(--rule);
+}
+
+.tl-none {
+  font-size: var(--fs-caption);
+  fill: var(--muted);
+}
+
+.is-dim {
+  opacity: 0.35;
+}
+
+/* invisible, larger click areas around small marks */
+.tl-target {
+  fill: transparent;
+}
+
+/* medicines: teal bars, supplements: blue bars; a dose change is an ink step line */
+.tl-bar rect {
+  fill: #cfe7e3;
+  stroke: var(--icon-teal);
+  stroke-width: 1;
+}
+
+.tl-med-supplement .tl-bar rect {
+  fill: #dbe6f7;
+  stroke: var(--icon-blue);
+}
+
+.tl-step {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.tl-bar-text {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  fill: var(--ink);
+  pointer-events: none;
+}
+
+.tl-bar.is-selected rect,
+.tl-ill.is-selected rect {
+  fill: var(--signal-pale);
+  stroke: var(--signal-edge);
+  stroke-width: 2;
+}
+
+/* lab reports: ink ticks; a small arrow when results were outside the lab range */
+.tl-tickmark {
+  fill: var(--ink);
+}
+
+.tl-out-mark {
+  font-size: 11px;
+  fill: var(--alarm);
+}
+
+.tl-report-date {
+  font-size: var(--fs-caption);
+  fill: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-report.is-selected .tl-target {
+  fill: var(--signal);
+}
+
+/* measurement line */
+.tl-mline {
+  fill: none;
+  stroke: var(--icon-blue);
+  stroke-width: 2;
+}
+
+.tl-dot {
+  fill: var(--panel);
+  stroke: var(--icon-blue);
+  stroke-width: 2;
+}
+
+.tl-mpoint.is-selected .tl-dot {
+  fill: var(--signal);
+  stroke: var(--ink);
+}
+
+.tl-mlabel {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  fill: var(--ink);
+  font-variant-numeric: tabular-nums;
+  paint-order: stroke;
+  stroke: var(--panel);
+  stroke-width: 3px;
+}
+
+.tl-mkind {
+  position: absolute;
+  left: var(--s6);
+  max-width: 156px;
+}
+
+.tl-mkind-text {
+  font-size: var(--fs-caption);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.tl-mkind-select {
+  max-width: 156px;
+  min-height: 28px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  font-size: var(--fs-caption);
+  cursor: pointer;
+}
+
+/* symptoms and illnesses: purple pills, outlined for symptoms, filled for illnesses */
+.tl-ill rect {
+  fill: var(--panel);
+  stroke: var(--icon-purple);
+  stroke-width: 1.5;
+}
+
+.tl-ill-illness rect {
+  fill: #e6dcf7;
+}
+
+/* the cursor */
+.tl-cursor line {
+  stroke: var(--signal-edge);
+  stroke-width: 3;
+}
+
+.tl-cursor rect {
+  fill: var(--signal);
+}
+
+.tl-cursor text {
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  fill: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- list ---------- */
+
+.tl-list {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tl-list-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s4) var(--s6) var(--s3);
+}
+
+.tl-list-title {
+  font-size: var(--fs-title);
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.tl-scroll {
+  position: relative;
+  overflow: auto;
+  max-height: 420px;
+  overscroll-behavior: contain;
+}
+
+.tl-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tl-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--s2) var(--s3);
+  background: var(--sunken);
+  border-bottom: 1px solid var(--rule-strong);
+  text-align: left;
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.tl-table th:first-child,
+.tl-table td:first-child {
+  padding-left: var(--s6);
+}
+
+.tl-table td {
+  padding: 10px var(--s3);
+  border-bottom: 1px solid var(--rule);
+  vertical-align: baseline;
+}
+
+.tl-table tbody tr {
+  cursor: pointer;
+}
+
+.tl-table tbody tr:hover > * {
+  background: var(--hover);
+}
+
+.tl-table tbody tr.is-selected > * {
+  background: var(--signal-pale);
+}
+
+.tl-table tbody tr.is-selected {
+  outline: 2px solid var(--signal-edge);
+  outline-offset: -2px;
+}
+
+.tl-table tbody tr:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.tl-date {
+  white-space: nowrap;
+  font-size: var(--fs-value);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-kind {
+  white-space: nowrap;
+}
+
+.tl-icon {
+  margin-right: var(--s2);
+  vertical-align: -3px;
+}
+
+.tl-icon-lab_report {
+  color: var(--ink);
+}
+.tl-icon-medicine {
+  color: var(--icon-teal);
+}
+.tl-icon-supplement {
+  color: var(--icon-blue);
+}
+.tl-icon-measurement {
+  color: var(--icon-blue);
+}
+.tl-icon-symptom,
+.tl-icon-illness {
+  color: var(--icon-purple);
+}
+.tl-icon-note {
+  color: var(--muted);
+}
+
+.tl-entry {
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.tl-detail {
+  color: var(--muted);
+  overflow-wrap: break-word;
+}
+
+.tl-table tr.is-selected .tl-detail {
+  color: var(--muted-on-yellow);
+}
+
+.tl-alarm {
+  color: var(--alarm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tl-table tr.is-selected .tl-alarm {
+  color: var(--alarm);
+}
+
+.tl-open {
+  text-align: right;
+  white-space: nowrap;
+  padding-right: var(--s6) !important;
+}
+
+.tl-nothing {
+  display: grid;
+  gap: var(--s3);
+  justify-items: start;
+  padding: var(--s4) var(--s6) var(--s6);
+}
+
+@media (max-width: 760px) {
+  .tl-lane-labels {
+    flex-basis: 132px;
+  }
+  .tl-mkind,
+  .tl-mkind-select {
+    left: var(--s3);
+    max-width: 112px;
+  }
+  .tl-lane-label {
+    padding-left: var(--s3);
+  }
+}

@@ -29,7 +29,11 @@ import type {
   TestHistoryView,
   AllResultsView,
   CompareView,
-  PersonalTarget
+  PersonalTarget,
+  TimelineView,
+  TimelineEventInput,
+  MedicineInput,
+  MeasurementInput
 } from './types'
 
 export interface HealthlineApi {
@@ -137,6 +141,30 @@ export interface HealthlineApi {
     remove(id: string): Promise<DoctorQuestion[]>
     move(id: string, by: -1 | 1): Promise<DoctorQuestion[]>
   }
+  /** Stage 6: Timeline. Every change returns the whole view again. Dates are yyyy-mm-dd and never in the future. */
+  timeline: {
+    get(profileId: string): Promise<TimelineView>
+    addEvent(profileId: string, input: TimelineEventInput): Promise<TimelineView>
+    updateEvent(id: string, input: TimelineEventInput): Promise<TimelineView>
+    removeEvent(id: string): Promise<TimelineView>
+    /** A medicine or supplement with its first dose. */
+    addMedicine(profileId: string, input: MedicineInput): Promise<TimelineView>
+    /** Name, kind and note only; doses and dates change through the span calls. */
+    updateMedicine(id: string, input: { kind: MedicineInput['kind']; name: string; note: string | null }): Promise<TimelineView>
+    /** From `on`, the new dose: the open span ends the day before and a new one starts on `on`. */
+    changeDose(medicineId: string, input: { dose: string; frequency: string | null; on: string }): Promise<TimelineView>
+    /** `on` is the last day taken. */
+    stopMedicine(medicineId: string, on: string): Promise<TimelineView>
+    /** Corrects one span's dose, frequency or dates; refused when it would overlap a neighbour. */
+    updateSpan(spanId: string, input: { dose: string; frequency: string | null; startsOn: string; endsOn: string | null }): Promise<TimelineView>
+    /** Undoes the last dose change (the last span goes; the one before takes its end). Refused for the only span. */
+    removeLastSpan(medicineId: string): Promise<TimelineView>
+    /** Removes the medicine and all its doses. */
+    removeMedicine(id: string): Promise<TimelineView>
+    addMeasurement(profileId: string, input: MeasurementInput): Promise<TimelineView>
+    updateMeasurement(id: string, input: MeasurementInput): Promise<TimelineView>
+    removeMeasurement(id: string): Promise<TimelineView>
+  }
 }
 
 export const IPC = {
@@ -192,7 +220,21 @@ export const IPC = {
   questionsAdd: 'questions:add',
   questionsUpdate: 'questions:update',
   questionsRemove: 'questions:remove',
-  questionsMove: 'questions:move'
+  questionsMove: 'questions:move',
+  timelineGet: 'timeline:get',
+  timelineAddEvent: 'timeline:addEvent',
+  timelineUpdateEvent: 'timeline:updateEvent',
+  timelineRemoveEvent: 'timeline:removeEvent',
+  timelineAddMedicine: 'timeline:addMedicine',
+  timelineUpdateMedicine: 'timeline:updateMedicine',
+  timelineChangeDose: 'timeline:changeDose',
+  timelineStopMedicine: 'timeline:stopMedicine',
+  timelineUpdateSpan: 'timeline:updateSpan',
+  timelineRemoveLastSpan: 'timeline:removeLastSpan',
+  timelineRemoveMedicine: 'timeline:removeMedicine',
+  timelineAddMeasurement: 'timeline:addMeasurement',
+  timelineUpdateMeasurement: 'timeline:updateMeasurement',
+  timelineRemoveMeasurement: 'timeline:removeMeasurement'
 } as const
 
 declare global {

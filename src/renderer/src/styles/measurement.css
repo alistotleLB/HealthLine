@@ -1,0 +1,97 @@
+/* Stage 6: the measurement chart screen, and the "Show events" choice under the test-history chart. Tokens only. */
+
+/* ---------- Measurement screen ---------- */
+
+.measure-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  display: grid;
+  gap: var(--s4);
+}
+
+.measure-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3) var(--s5);
+}
+
+.measure-title {
+  flex: 1 1 12em;
+  outline-offset: 4px;
+}
+
+.measure-unit {
+  font-size: var(--fs-body);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.measure-chart-panel {
+  padding: var(--s4) var(--s4) var(--s3);
+}
+
+.measure-note {
+  margin-top: var(--s2);
+}
+
+.measure-series {
+  font-size: var(--fs-caption);
+  font-weight: 600;
+  fill: var(--ink);
+}
+
+.measure-series-bottom {
+  fill: var(--muted);
+}
+
+.measure-table .measure-date {
+  white-space: nowrap;
+}
+
+.measure-table .measure-value {
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.measure-table .measure-note-cell {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.measure-hint {
+  padding: var(--s2) 6px var(--s1);
+}
+
+/* ---------- "Show events" under the test-history chart ---------- */
+
+.chart-events-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  margin-top: var(--s3);
+}
+
+.check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: var(--target);
+  cursor: pointer;
+}
+
+.check-label input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ink);
+  cursor: pointer;
+}
+
+.chart-events-error {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}

@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.7.1 committed 2026-12-12 (Ali: "Commit"): the Ask my records number-guard fix found by the first real-API run of the Stage 5 prompts (all 8 answers sensible; medicine question sent to the doctor; nothing made up).
-Broken:  nothing failing: typecheck 0, unit 729 (37 opt-in skipped), e2e 25/25 on the built app.
-Not checked: 200% zoom of #/ask and #/visit; Stage 4 items listed under OPEN.
-Next:    Stage 6 mockups: Astra hit its usage limit (resets 20:55, 2026-12-12); brief ready in docs/mockups/stage6-brief.txt (Timeline, three directions A departures board / B lanes / C chart with events). Then Ali chooses, then build.
-Waiting on Ali: 0.6.0 and 0.7.0 checklist results; "Add by hand" header button.
+Works:   0.8.0 Stage 6 part 1, the Timeline (direction B "Lanes", Ali: "Lets build B"), committed 2026-12-12 (Ali: "commit 0.8"): lanes + list with a yellow cursor, medicines with dose spans, typed measurements with their own charts, symptoms, illnesses, doctor's notes, event lines on test history charts, demo timeline.
+Broken:  nothing failing: typecheck 0, unit 742 (37 opt-in skipped), e2e 27/27 on the built app.
+Not checked: 200% zoom of #/timeline, #/ask and #/visit; screen reader on the lanes; Stage 4 items listed under OPEN.
+Next:    Stage 6 part 2 (Ali: "start the next tasks in a new session"): Documents library and search (documents also join the timeline), then visit PDF, in-app reminders, timeline events in the AI input.
+Waiting on Ali: 0.8.0, 0.7.0 and 0.6.0 checklist results; "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -147,6 +147,14 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 - 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
 
 ### Ali's checklists
+0.8.0 Timeline (open with `npm.cmd start`, demo profile):
+1. Press "Timeline" in the header -> the years across the top with lanes for medicines, lab reports, weight, and symptoms and illnesses; the list underneath starts at 3 Dec 2026, painted yellow, with a yellow line on that day in the lanes.
+2. Click the "Flu" mark in the lanes -> the list jumps to 4 Jan 2026. Click the lanes, then press the Left and Right arrow keys -> the selection steps through the entries.
+3. Press "Add entry", choose Medicine, type Atorvastatin, 10 mg, daily, started 3 Feb 2026, and press "Add medicine" -> a new bar appears. Open it with "View details", press "Change dose…", type 20 mg from 1 Dec 2026 -> the bar shows the step.
+4. Press "See chart" on a weight row -> the weight chart and its values. Add one with "Add measurement".
+5. Open Vitamin D's history (from Latest) and tick "Medicines" under the chart -> lines mark when vitamin D3 started and when the dose changed.
+6. Tell me if you're happy for me to commit 0.8.0.
+
 0.6.0 Stage 4 (open with `npm.cmd start`, demo profile or your own test reports):
 1. On Latest, look at the rows marked "Calculated" (TG/HDL ratio, eGFR) -> each sits under its test, says "Calculated", and hovering shows the formula.
 2. Select Ferritin -> the side column says "Bigger than usual day-to-day variation for Ferritin" and "Since your first result ... -88 ng/mL (-70%)".
@@ -212,7 +220,8 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-021 | 2026-12-12 | Stage 4 answers: lab prints a calculated value (eGFR 88) and HealthLine's own gives 91: "Both 88 and 91"; change verdicts without the lab's own imprecision: "Use published typical values" | done 0.6.0 (not yet checked by Ali) |
 | N-022 | 2026-12-12 | Stage 4 mockups: All results "A · Cumulative sheet"; Compare two reports "C · Side by side reports" (docs/mockups/all-results-direction-a.png, compare-direction-c.png) | done 0.6.0 (not yet checked by Ali) |
 | N-023 | 2026-12-12 | Stage 5 mockups (A ledger / B ask first / C visit briefing): "Ask my records should be a simpler chat-like interface." Then, where findings and doctor questions go: "Own page (Recommended)" (a separate "Before your visit" page like mockup C parts 1-2; Ask my records is only the chat); chat mockups: "Build A" | done 0.7.0 (not yet checked by Ali) |
-| N-024 | 2026-12-12 | Stage 6 answers: reminders "Inside the app only"; medicines "Structured (Recommended)"; typed measurements "Yes, own charts (Recommended)"; real-API run of Stage 5 prompts "Yes, run it" | open (Stage 6 plan) |
+| N-024 | 2026-12-12 | Stage 6 answers: reminders "Inside the app only"; medicines "Structured (Recommended)"; typed measurements "Yes, own charts (Recommended)"; real-API run of Stage 5 prompts "Yes, run it" | medicines and measurements done 0.8.0 (not checked by Ali); reminders open |
+| N-025 | 2026-12-12 | Timeline mockups (A departures board / B lanes / C chart with events): "Lets build B" | done 0.8.0 (not yet checked by Ali) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -224,12 +233,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.7.1 (guard fix) committed.
-CHANGED   src/main/ai/stage5.ts checkAnswer: cited sentences use only record numbers (question excluded); "can't answer" sentences may use only the question's numbers. New opt-in tests/unit/stage5-real.test.ts. Ali's Stage 6 answers recorded (N-024).
-TESTS     typecheck 0; unit 729 (37 skipped); e2e 25/25; real API Stage 5: 9 calls, $0.47 in total.
-OPEN      Stage 6 mockups not made (Codex limit). Stage 4 OPEN items unchanged (unusual mark, own-unit cells, filters with real-looking data; Compare "Open source page"; 200% zoom of history side column).
-FINDINGS  Real model output on the demo profile (.test-data/stage5-real/stage5-real.md): no sentence needed dropping for made-up numbers; the only loss was the guard's own over-strictness.
-NEXT      After 20:55 run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.claude\bin\ask-codex.ps1" -PromptFile docs\mockups\stage6-brief.txt -Hard -Write -Dir docs\mockups -Image docs\mockups\approved-home.webp,docs\screenshots\stage5-visit-1440.png ; look at the three images, show Ali. Stage 6 scope: timeline (structured medicines, own-chart measurements), documents library + search, visit PDF, in-app reminders only (N-024).
+STATE     0.8.0 Timeline committed (Ali: "commit 0.8"); his checklist comes later ("I'll check all those later").
+CHANGED   Migration 12 (medicines, medicine_spans, measurements); src/core/days.ts, measurements.ts; services/timeline.ts; timeline API + IPC; TimelineScreen.tsx (#/timeline, lanes + list, MeasurementPage #/measurement/<kind>), MeasurementScreen.tsx, components/TimelineDialogs.tsx (built by a helper), HistoryChart events + HistoryScreen "Show events" (helper); demo timeline; docs/ARCHITECTURE.md "Timeline".
+TESTS     typecheck 0; unit 742 (37 skipped); e2e 27/27; screenshots docs/screenshots/stage6-*.png looked at (1440 and 900 wide).
+OPEN      Documents on the timeline wait for the Documents library. Timeline events are not yet in the AI input (BUILD.md: "the timeline events it needs"; Ask "which tests since starting this medication?"). Weight shows "83 kg" for a typed 83.0 (REAL storage drops the trailing zero). Stage 4 OPEN items unchanged.
+FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.8.0: 10 findings, all confirmed and fixed (add from a chart used the wrong kind; undo after a gap closed the gap; missing end date read as still taking; 2.5-step ticks rounded; low-only reports drew a high arrow; gaps shown as dose changes; ongoing illness one day on charts; frequency missing from chart labels; background click rounding; edited kind left open on the wrong chart).
+NEXT      Stage 6 part 2 in a new session: Documents library + search (BUILD.md section 2 last line, section 4 "Search covers every result, note, timeline entry and document text").
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -254,3 +263,6 @@ NEXT      After 20:55 run: powershell -NoProfile -ExecutionPolicy Bypass -File "
 - 2026-12-12 Stage 5 screens (0.7.0): Ali N-023 "Ask my records should be a simpler chat-like interface", "Own page (Recommended)", "Build A". Built AskScreen (chat, follow-ups with up to 3 earlier exchanges, chips, value tables, add to doctor questions, AI-off state) and VisitScreen (findings, AI rewording, questions list: add, edit, move, remove via own dialog). Explain this report input v3 with EFLM verdicts. Fixed visit-page column overlap after the screenshot look. Full suite: typecheck 0, unit 728 (29 skipped), e2e 25/25. Not committed; real-API run and 200% zoom not done.
 - 2026-12-12 Stage 6 questions answered (N-024). Real-API run of Stage 5 (demo profile): Explain this report, Review my history, 3 questions drafted, 5 Ask questions; 8 calls, $0.43. Found the guard dropping a correct "no reports from 2015" answer, and that question numbers counted as evidence; fixed (0.7.1) and re-run ($0.04). Astra mockups failed: usage limit until 20:55. Tests: typecheck 0, unit 729 (37 skipped), e2e 25/25. Nothing committed.
 - 2026-12-12 Ali: "Commit the working tree changes with a sensible message." 0.7.1 committed (238b688).
+- 2026-12-12 Stage 6 Timeline mockups made by Astra (gpt-6.3-astra, medium): stage6-timeline-a.png departures board, -b lanes, -c chart with events, all 1440x1000 and in the approved header look. Shown to Ali; no choice yet. Nothing committed.
+- 2026-12-12 Ali: "Lets build B" (N-025). Built the Timeline as 0.8.0: back end and lanes screen by Claude; entry dialogs, chart event lines and measurement chart by two helpers (Opus, medium). Codex review: 10 findings, all fixed with tests. Tests: typecheck 0, unit 742 (37 skipped), e2e 27/27. Nothing committed.
+- 2026-12-12 Ali: "I'll check all those later. commit 0.8, and start the next tasts in a new session". 0.8.0 committed; Stage 6 part 2 handed to a new session.

@@ -18,7 +18,14 @@ import type {
   Sex,
   SourceBox,
   TestCandidate,
-  TestDef
+  TestDef,
+  Measurement,
+  MeasurementKind,
+  Medicine,
+  MedicineKind,
+  MedicineSpan,
+  TimelineEvent,
+  TimelineEventKind
 } from '../../shared/types'
 import { labKey } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
@@ -1451,6 +1458,150 @@ export class Store {
       .prepare('INSERT INTO timeline_events (id, profile_id, kind, title, starts_at, ends_at, details, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(id, input.profileId, input.kind, input.title, input.startsAt, input.endsAt ?? null, input.details ?? null, now())
     return id
+  }
+
+  // ---------- Stage 6: timeline (migration 12) ----------
+  // Plain storage. Checks (dates, overlaps, numbers) live in services/timeline.ts.
+
+  listMedicines(profileId: string): Medicine[] {
+    const meds = this.db.prepare('SELECT * FROM medicines WHERE profile_id = ? ORDER BY created_at, rowid').all(profileId) as Row[]
+    const spans = this.db
+      .prepare('SELECT s.* FROM medicine_spans s JOIN medicines m ON m.id = s.medicine_id WHERE m.profile_id = ? ORDER BY s.starts_on, s.rowid')
+      .all(profileId) as Row[]
+    const by = new Map<string, MedicineSpan[]>()
+    for (const r of spans) {
+      const list = by.get(String(r.medicine_id)) ?? []
+      list.push({ id: String(r.id), dose: String(r.dose), frequency: str(r.frequency), startsOn: String(r.starts_on), endsOn: str(r.ends_on) })
+      by.set(String(r.medicine_id), list)
+    }
+    return meds
+      .map((r) => {
+        const list = by.get(String(r.id)) ?? []
+        return {
+          id: String(r.id),
+          kind: String(r.kind) === 'supplement' ? 'supplement' : 'medicine',
+          name: String(r.name),
+          note: str(r.note),
+          spans: list,
+          current: list.length > 0 && list[list.length - 1].endsOn === null
+        } as Medicine
+      })
+      .filter((m) => m.spans.length > 0)
+      .sort((a, b) => (a.spans[0].startsOn < b.spans[0].startsOn ? -1 : a.spans[0].startsOn > b.spans[0].startsOn ? 1 : 0))
+  }
+
+  getMedicine(id: string): (Medicine & { profileId: string }) | null {
+    const row = this.db.prepare('SELECT profile_id FROM medicines WHERE id = ?').get(id) as { profile_id: string } | undefined
+    if (!row) return null
+    const m = this.listMedicines(row.profile_id).find((x) => x.id === id)
+    return m ? { ...m, profileId: row.profile_id } : null
+  }
+
+  /** The medicine a span belongs to. */
+  spanMedicineId(spanId: string): string | null {
+    const row = this.db.prepare('SELECT medicine_id FROM medicine_spans WHERE id = ?').get(spanId) as { medicine_id: string } | undefined
+    return row ? row.medicine_id : null
+  }
+
+  addMedicine(profileId: string, input: { kind: MedicineKind; name: string; note: string | null }, span: Omit<MedicineSpan, 'id'>): string {
+    const id = randomUUID()
+    this.transaction(() => {
+      this.db.prepare('INSERT INTO medicines (id, profile_id, kind, name, note, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, profileId, input.kind, input.name, input.note, now())
+      this.addSpan(id, span)
+    })
+    return id
+  }
+
+  updateMedicine(id: string, input: { kind: MedicineKind; name: string; note: string | null }): void {
+    this.db.prepare('UPDATE medicines SET kind = ?, name = ?, note = ? WHERE id = ?').run(input.kind, input.name, input.note, id)
+  }
+
+  addSpan(medicineId: string, span: Omit<MedicineSpan, 'id'>): string {
+    const id = randomUUID()
+    this.db
+      .prepare('INSERT INTO medicine_spans (id, medicine_id, dose, frequency, starts_on, ends_on, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, medicineId, span.dose, span.frequency, span.startsOn, span.endsOn, now())
+    return id
+  }
+
+  updateSpan(spanId: string, span: Omit<MedicineSpan, 'id'>): void {
+    this.db
+      .prepare('UPDATE medicine_spans SET dose = ?, frequency = ?, starts_on = ?, ends_on = ? WHERE id = ?')
+      .run(span.dose, span.frequency, span.startsOn, span.endsOn, spanId)
+  }
+
+  deleteSpan(spanId: string): void {
+    this.db.prepare('DELETE FROM medicine_spans WHERE id = ?').run(spanId)
+  }
+
+  deleteMedicine(id: string): void {
+    this.db.prepare('DELETE FROM medicines WHERE id = ?').run(id)
+  }
+
+  listMeasurements(profileId: string): Measurement[] {
+    const rows = this.db.prepare('SELECT * FROM measurements WHERE profile_id = ? ORDER BY measured_on, rowid').all(profileId) as Row[]
+    return rows.map((r) => ({
+      id: String(r.id),
+      kind: String(r.kind) as MeasurementKind,
+      value: Number(r.value),
+      value2: r.value2 === null || r.value2 === undefined ? null : Number(r.value2),
+      unit: String(r.unit),
+      measuredOn: String(r.measured_on),
+      note: str(r.note)
+    }))
+  }
+
+  measurementProfile(id: string): string | null {
+    const row = this.db.prepare('SELECT profile_id FROM measurements WHERE id = ?').get(id) as { profile_id: string } | undefined
+    return row ? row.profile_id : null
+  }
+
+  addMeasurement(profileId: string, m: Omit<Measurement, 'id'>): string {
+    const id = randomUUID()
+    this.db
+      .prepare('INSERT INTO measurements (id, profile_id, kind, value, value2, unit, measured_on, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, profileId, m.kind, m.value, m.value2, m.unit, m.measuredOn, m.note, now())
+    return id
+  }
+
+  updateMeasurement(id: string, m: Omit<Measurement, 'id'>): void {
+    this.db
+      .prepare('UPDATE measurements SET kind = ?, value = ?, value2 = ?, unit = ?, measured_on = ?, note = ? WHERE id = ?')
+      .run(m.kind, m.value, m.value2, m.unit, m.measuredOn, m.note, id)
+  }
+
+  deleteMeasurement(id: string): void {
+    this.db.prepare('DELETE FROM measurements WHERE id = ?').run(id)
+  }
+
+  /** Symptoms, illnesses and doctor's notes, oldest first. */
+  listTimelineEvents(profileId: string): TimelineEvent[] {
+    const rows = this.db
+      .prepare("SELECT * FROM timeline_events WHERE profile_id = ? AND kind IN ('symptom','illness','note') ORDER BY starts_at, rowid")
+      .all(profileId) as Row[]
+    return rows.map((r) => ({
+      id: String(r.id),
+      kind: String(r.kind) as TimelineEventKind,
+      title: String(r.title),
+      startsOn: String(r.starts_at),
+      endsOn: str(r.ends_at),
+      details: str(r.details)
+    }))
+  }
+
+  timelineEventProfile(id: string): string | null {
+    const row = this.db.prepare('SELECT profile_id FROM timeline_events WHERE id = ?').get(id) as { profile_id: string } | undefined
+    return row ? row.profile_id : null
+  }
+
+  updateTimelineEvent(id: string, e: Omit<TimelineEvent, 'id'>): void {
+    this.db
+      .prepare('UPDATE timeline_events SET kind = ?, title = ?, starts_at = ?, ends_at = ?, details = ? WHERE id = ?')
+      .run(e.kind, e.title, e.startsOn, e.endsOn, e.details, id)
+  }
+
+  deleteTimelineEvent(id: string): void {
+    this.db.prepare('DELETE FROM timeline_events WHERE id = ?').run(id)
   }
 
   // ---------- Stage 2: duplicates and amendments (migration 5) ----------

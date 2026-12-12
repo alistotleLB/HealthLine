@@ -700,3 +700,120 @@ export interface AskAnswer {
 }
 
 export type AskResult = { kind: 'ok'; answer: AskAnswer } | { kind: 'failed'; status: AiStatus }
+
+// ---------- Stage 6: Timeline (direction B "Lanes", Ali 2026-12-12) ----------
+// Dates on the timeline are whole days, yyyy-mm-dd, in the person's own calendar.
+
+export type TimelineEventKind = 'symptom' | 'illness' | 'note'
+export type MedicineKind = 'medicine' | 'supplement'
+/** Typed measurements (N-024: they get their own charts). One fixed unit each, so nothing is ever converted. */
+export type MeasurementKind = 'weight' | 'blood_pressure' | 'pulse' | 'temperature'
+export type TimelineEntryKind = 'lab_report' | MedicineKind | 'measurement' | TimelineEventKind
+
+/** One stretch at one dose. endsOn is the last day taken at this dose; null = still taking. */
+export interface MedicineSpan {
+  id: string
+  dose: string // as typed, e.g. "20 mg"
+  frequency: string | null // as typed, e.g. "daily"
+  startsOn: string
+  endsOn: string | null
+}
+
+export interface Medicine {
+  id: string
+  kind: MedicineKind
+  name: string
+  note: string | null
+  /** Oldest first. Spans never overlap; only the last may be open. A dose change closes one span and opens the next. */
+  spans: MedicineSpan[]
+  /** True while the last span is open. */
+  current: boolean
+}
+
+export interface Measurement {
+  id: string
+  kind: MeasurementKind
+  value: number // weight kg, systolic mmHg, pulse beats/min, temperature °C
+  value2: number | null // diastolic mmHg for blood pressure, else null
+  unit: string // the kind's fixed unit (src/core/measurements.ts)
+  measuredOn: string
+  note: string | null
+}
+
+/** Symptoms, illnesses and doctor's notes. A note has no end date. */
+export interface TimelineEvent {
+  id: string
+  kind: TimelineEventKind
+  title: string // symptom or illness name; for a note, who wrote it ("Dr Saliba")
+  startsOn: string
+  endsOn: string | null
+  details: string | null
+}
+
+/** One dated row of the list under the lanes. Built by HealthLine from the stored items. */
+export interface TimelineEntry {
+  key: string // unique within the view
+  kind: TimelineEntryKind
+  date: string
+  title: string
+  detail: string | null
+  /** Lab reports only: out-of-range words for alarm red, e.g. "2 high" or "1 high, 1 low". Null when none. */
+  alarm: string | null
+  ref:
+    | { type: 'report'; reportId: string }
+    | { type: 'medicine'; medicineId: string; spanId: string; change: 'start' | 'dose' | 'stop' }
+    | { type: 'measurement'; measurementId: string; measurementKind: MeasurementKind }
+    | { type: 'event'; eventId: string }
+}
+
+export interface TimelineReport {
+  reportId: string
+  date: string
+  labName: string
+  results: number
+  high: number
+  low: number
+}
+
+export interface TimelineView {
+  profileId: string
+  today: string
+  /** The axis: first day of the earliest item's month to the last day of the latest month (today or a later end). Null when empty. */
+  range: { from: string; to: string } | null
+  /** Newest first. */
+  entries: TimelineEntry[]
+  /** By first start date, oldest first. */
+  medicines: Medicine[]
+  /** Confirmed lab reports, oldest first. */
+  reports: TimelineReport[]
+  /** Oldest first. */
+  measurements: Measurement[]
+  /** Symptoms, illnesses and notes, oldest first. */
+  events: TimelineEvent[]
+}
+
+export interface MedicineInput {
+  kind: MedicineKind
+  name: string
+  dose: string
+  frequency: string | null
+  startsOn: string
+  endsOn: string | null // null = still taking
+  note: string | null
+}
+
+export interface MeasurementInput {
+  kind: MeasurementKind
+  value: string // as typed; HealthLine parses it (decimal comma allowed)
+  value2: string | null // diastolic for blood pressure
+  measuredOn: string
+  note: string | null
+}
+
+export interface TimelineEventInput {
+  kind: TimelineEventKind
+  title: string
+  startsOn: string
+  endsOn: string | null
+  details: string | null
+}

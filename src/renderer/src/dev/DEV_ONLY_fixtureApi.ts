@@ -34,8 +34,7 @@ import type {
   ReviewRow,
   ReviewView,
   TestDef,
-  TestHistoryView
-} from '../../../shared/types'
+  TestHistoryView, TimelineView } from '../../../shared/types'
 import { changeBetween, parseRefRange, rangeStatus, robustTrend } from '../../../core'
 import { SAMPLE_DATES, SAMPLE_PROFILE as PROFILE, SAMPLE_SEEDS as SEEDS, buildSampleRow, buildSampleView as buildView } from '../samples/syntheticResults'
 import { layoutReport, pdfBytes, type FixtureReport } from './fixturePdf'
@@ -896,6 +895,29 @@ export function createDevFixtureApi(): HealthlineApi {
       remove: async () => [],
       move: async () => []
     },
+    // Preview only: the Timeline is checked against the built app, not the fixture.
+    timeline: (() => {
+      const empty = async (): Promise<TimelineView> => ({ profileId: PROFILE.id, today: '2026-12-12', range: null, entries: [], medicines: [], reports: [], measurements: [], events: [] })
+      const no = async (): Promise<TimelineView> => {
+        throw new Error('Not in the preview.')
+      }
+      return {
+        get: empty,
+        addEvent: no,
+        updateEvent: no,
+        removeEvent: no,
+        addMedicine: no,
+        updateMedicine: no,
+        changeDose: no,
+        stopMedicine: no,
+        updateSpan: no,
+        removeLastSpan: no,
+        removeMedicine: no,
+        addMeasurement: no,
+        updateMeasurement: no,
+        removeMeasurement: no
+      }
+    })(),
     // Preview only: the Stage 4 screens are checked against the built app, not the fixture.
     allResults: { get: async () => null },
     compare: { get: async () => null },

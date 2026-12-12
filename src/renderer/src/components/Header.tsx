@@ -8,7 +8,7 @@ export type NavKey = 'latest' | 'all-results' | 'timeline' | 'documents' | 'ask'
 export const NAV: { key: NavKey; label: string; href: string; Icon: typeof TestTube }[] = [
   { key: 'latest', label: 'Latest', href: '#/', Icon: TestTube },
   { key: 'all-results', label: 'All results', href: '#/all-results', Icon: LayoutList },
-  { key: 'timeline', label: 'Timeline', href: '#/later/timeline', Icon: TrendingUp },
+  { key: 'timeline', label: 'Timeline', href: '#/timeline', Icon: TrendingUp },
   { key: 'documents', label: 'Documents', href: '#/later/documents', Icon: Folder },
   { key: 'ask', label: 'Ask my records', href: '#/ask', Icon: MessageSquareText }
 ]

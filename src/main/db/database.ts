@@ -394,6 +394,50 @@ CREATE TABLE doctor_questions (
 );
 CREATE INDEX idx_doctor_questions_profile ON doctor_questions(profile_id, position);
 `
+  },
+  {
+    version: 12,
+    name: 'stage 6: timeline medicines, measurements and events',
+    // Stage 6 Timeline. Dates are whole days (yyyy-mm-dd). A medicine's dose history is its spans; ends_on is the last
+    // day taken at that dose, NULL = still taking. timeline_events (migration 1, unused until now) holds symptoms,
+    // illnesses and doctor's notes; its starts_at/ends_at now hold days.
+    sql: `
+CREATE TABLE medicines (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('medicine','supplement')),
+  name TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_medicines_profile ON medicines(profile_id);
+
+CREATE TABLE medicine_spans (
+  id TEXT PRIMARY KEY,
+  medicine_id TEXT NOT NULL REFERENCES medicines(id) ON DELETE CASCADE,
+  dose TEXT NOT NULL,
+  frequency TEXT,
+  starts_on TEXT NOT NULL,
+  ends_on TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_medicine_spans_medicine ON medicine_spans(medicine_id, starts_on);
+
+CREATE TABLE measurements (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('weight','blood_pressure','pulse','temperature')),
+  value REAL NOT NULL,
+  value2 REAL,
+  unit TEXT NOT NULL,
+  measured_on TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_measurements_profile ON measurements(profile_id, kind, measured_on);
+
+CREATE INDEX idx_timeline_events_profile ON timeline_events(profile_id, starts_at);
+`
   }
 ]
 

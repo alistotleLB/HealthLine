@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import type { ImportFile, LatestResponse, NewProfile, Profile } from '../../shared/types'
+import type { ImportFile, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
 import { getApi } from './api'
 import { Dialog } from './components/Dialog'
 import { Header, type NavKey } from './components/Header'
@@ -18,6 +18,8 @@ import { StyleTile } from './screens/StyleTile'
 import { ManualEntryScreen } from './screens/ManualEntryScreen'
 import { AskScreen } from './screens/AskScreen'
 import { VisitScreen } from './screens/VisitScreen'
+import { MeasurementPage, TimelineScreen } from './screens/TimelineScreen'
+import { isMeasurementKind } from '../../core/measurements'
 
 type Route =
   | { name: 'latest' }
@@ -31,11 +33,16 @@ type Route =
   | { name: 'compare'; a: string | null; b: string | null }
   | { name: 'ask' }
   | { name: 'visit' }
+  | { name: 'timeline' }
+  | { name: 'measurement'; kind: MeasurementKind }
 
 function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '')
   if (path === '/ask' || path === '/later/ask') return { name: 'ask' }
   if (path === '/visit') return { name: 'visit' }
+  if (path === '/timeline' || path === '/later/timeline') return { name: 'timeline' }
+  const measurement = /^\/measurement\/([a-z_]+)$/.exec(path)
+  if (measurement && isMeasurementKind(measurement[1])) return { name: 'measurement', kind: measurement[1] }
   if (path === '/style-tile') return { name: 'style-tile' }
   if (path === '/manual') return { name: 'manual' }
   if (path === '/settings') return { name: 'settings' }
@@ -257,6 +264,8 @@ export function App() {
         ? 'all-results'
       : route.name === 'ask' || route.name === 'visit'
         ? 'ask'
+      : route.name === 'timeline' || route.name === 'measurement'
+        ? 'timeline'
       : route.name === 'later'
         ? ((['all-results', 'timeline', 'documents', 'ask'] as NavKey[]).find((k) => k === route.section) ?? null)
         : null
@@ -276,6 +285,18 @@ export function App() {
     )
   else if (route.name === 'later') body = <LaterScreen section={route.section} onBack={backToLatest} />
   else if (route.name === 'settings') body = <SettingsScreen onBack={backToLatest} />
+  else if (route.name === 'timeline')
+    body = (
+      <TimelineScreen
+        key={profile?.id ?? 'none'}
+        profile={profile}
+        onOpenReport={(id) => go(`#/review/${encodeURIComponent(id)}`)}
+        onOpenMeasurement={(k) => go(`#/measurement/${k}`)}
+        onImport={() => void pickAndImport()}
+      />
+    )
+  else if (route.name === 'measurement')
+    body = <MeasurementPage key={`${profile?.id ?? 'none'}-${route.kind}`} profile={profile} kind={route.kind} onBack={() => go('#/timeline')} />
   else if (route.name === 'ask')
     body = <AskScreen key={profile?.id ?? 'none'} profile={profile} onOpenVisit={() => go('#/visit')} onOpenSettings={() => go('#/settings')} />
   else if (route.name === 'visit')

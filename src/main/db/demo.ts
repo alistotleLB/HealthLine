@@ -173,11 +173,45 @@ export function createDemoProfile(store: Store): Profile {
     })
 
     store.addRetestReminder({ profileId: profile.id, testId: 'vitamin-d', dueDate: '2027-02-28', note: 'Recheck vitamin D in 3 months (invented).' })
+    addDemoTimeline(store, profile.id)
     return profile
+  })
+}
+
+const DEMO_TIMELINE_KEY = 'demo_timeline_v1:'
+
+/** Stage 6: invented medicines, measurements, symptoms, an illness and doctor's notes for the demo profile.
+ *  Added once per demo profile (demo profiles made before Stage 6 get them on their next open). */
+export function addDemoTimeline(store: Store, profileId: string): void {
+  if (store.getSetting(DEMO_TIMELINE_KEY + profileId)) return
+  store.transaction(() => {
+    const vitD = store.addMedicine(profileId, { kind: 'supplement', name: 'Vitamin D3', note: 'Invented demo entry.' }, { dose: '1000 IU', frequency: 'daily', startsOn: '2025-11-27', endsOn: '2026-05-19' })
+    store.addSpan(vitD, { dose: '2000 IU', frequency: 'daily', startsOn: '2026-05-20', endsOn: null })
+    store.addMedicine(profileId, { kind: 'medicine', name: 'Omeprazole', note: 'Invented demo entry.' }, { dose: '20 mg', frequency: 'daily', startsOn: '2024-09-02', endsOn: '2024-11-30' })
+    const weights: [string, number][] = [
+      ['2024-03-10', 84.2], ['2024-08-15', 83.6], ['2025-01-20', 83.9], ['2025-06-02', 83.0],
+      ['2025-11-20', 82.7], ['2026-03-15', 82.9], ['2026-08-01', 82.1], ['2026-12-01', 82.4]
+    ]
+    for (const [day, kg] of weights) store.addMeasurement(profileId, { kind: 'weight', value: kg, value2: null, unit: 'kg', measuredOn: day, note: null })
+    const bp: [string, number, number][] = [['2025-11-20', 128, 84], ['2026-05-12', 126, 82], ['2026-11-28', 124, 80]]
+    for (const [day, a, b] of bp) store.addMeasurement(profileId, { kind: 'blood_pressure', value: a, value2: b, unit: 'mmHg', measuredOn: day, note: null })
+    const ev = (kind: string, title: string, startsAt: string, endsAt: string | null, details: string | null): void => {
+      store.addTimelineEvent({ profileId, kind, title, startsAt, endsAt, details })
+    }
+    ev('symptom', 'Heartburn', '2024-08-20', '2024-11-15', 'After meals (invented).')
+    ev('note', 'Dr Saliba', '2025-11-24', null, 'Vitamin D low. Start vitamin D3 1000 IU daily and recheck at the next blood test (invented).')
+    ev('illness', 'Flu', '2026-01-04', '2026-01-09', null)
+    ev('note', 'Dr Saliba', '2026-05-18', null, 'Vitamin D still low: raise to 2000 IU daily. LDL above range: diet changes first, recheck lipids at the next test (invented).')
+    ev('symptom', 'Tiredness', '2026-10-20', '2026-11-03', null)
+    ev('note', 'Dr Saliba', '2026-12-03', null, 'Ferritin lower at each test. Recheck iron studies with the next blood test (invented).')
+    store.setSetting(DEMO_TIMELINE_KEY + profileId, new Date().toISOString())
   })
 }
 
 /** Returns the demo profile, creating it if missing. */
 export function ensureDemoProfile(store: Store): Profile {
-  return store.findDemoProfile() ?? createDemoProfile(store)
+  const found = store.findDemoProfile()
+  if (!found) return createDemoProfile(store)
+  addDemoTimeline(store, found.id)
+  return found
 }
