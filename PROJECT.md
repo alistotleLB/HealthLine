@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.7.0 (Stage 5) committed. 0.7.1 built and tested, NOT committed: the Ask my records number-guard fix found by the first real-API run of the Stage 5 prompts (all 8 answers sensible; medicine question sent to the doctor; nothing made up).
+Works:   0.7.1 committed 2026-12-12 (Ali: "Commit"): the Ask my records number-guard fix found by the first real-API run of the Stage 5 prompts (all 8 answers sensible; medicine question sent to the doctor; nothing made up).
 Broken:  nothing failing: typecheck 0, unit 729 (37 opt-in skipped), e2e 25/25 on the built app.
 Not checked: 200% zoom of #/ask and #/visit; Stage 4 items listed under OPEN.
 Next:    Stage 6 mockups: Astra hit its usage limit (resets 20:55, 2026-12-12); brief ready in docs/mockups/stage6-brief.txt (Timeline, three directions A departures board / B lanes / C chart with events). Then Ali chooses, then build.
-Waiting on Ali: yes to commit 0.7.1; 0.6.0 and 0.7.0 checklist results; "Add by hand" header button.
+Waiting on Ali: 0.6.0 and 0.7.0 checklist results; "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -224,7 +224,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.7.0 committed; 0.7.1 (guard fix) built, tested, waiting for Ali's yes to commit.
+STATE     0.7.1 (guard fix) committed.
 CHANGED   src/main/ai/stage5.ts checkAnswer: cited sentences use only record numbers (question excluded); "can't answer" sentences may use only the question's numbers. New opt-in tests/unit/stage5-real.test.ts. Ali's Stage 6 answers recorded (N-024).
 TESTS     typecheck 0; unit 729 (37 skipped); e2e 25/25; real API Stage 5: 9 calls, $0.47 in total.
 OPEN      Stage 6 mockups not made (Codex limit). Stage 4 OPEN items unchanged (unusual mark, own-unit cells, filters with real-looking data; Compare "Open source page"; 200% zoom of history side column).
@@ -253,3 +253,4 @@ NEXT      After 20:55 run: powershell -NoProfile -ExecutionPolicy Bypass -File "
 - 2026-12-12 Stage 5 started (Ali: "Start Stage 5"). Back end by Claude: src/core/findings.ts (repeated out of range, sustained change, change from first result, one unusual result), services/findings.ts (HealthLine's own wording), ai/guard.ts (numbers must be in the input; also applied to Explain this report), ai/stage5.ts + stage5-service.ts (review wording, doctor-question drafts, Ask my records with app-built tables), services/questions.ts, migration 11 doctor_questions, API + IPC + preload. Demo profile gives 3 findings (LDL high 3 in a row, vitamin D low 3 in a row, ferritin falling 126 -> 38 over 29 months). Tests: typecheck 0, unit 727 (29 skipped). Astra mockups failed: Codex usage limit until 15:53; re-queued. Nothing committed.
 - 2026-12-12 Stage 5 screens (0.7.0): Ali N-023 "Ask my records should be a simpler chat-like interface", "Own page (Recommended)", "Build A". Built AskScreen (chat, follow-ups with up to 3 earlier exchanges, chips, value tables, add to doctor questions, AI-off state) and VisitScreen (findings, AI rewording, questions list: add, edit, move, remove via own dialog). Explain this report input v3 with EFLM verdicts. Fixed visit-page column overlap after the screenshot look. Full suite: typecheck 0, unit 728 (29 skipped), e2e 25/25. Not committed; real-API run and 200% zoom not done.
 - 2026-12-12 Stage 6 questions answered (N-024). Real-API run of Stage 5 (demo profile): Explain this report, Review my history, 3 questions drafted, 5 Ask questions; 8 calls, $0.43. Found the guard dropping a correct "no reports from 2015" answer, and that question numbers counted as evidence; fixed (0.7.1) and re-run ($0.04). Astra mockups failed: usage limit until 20:55. Tests: typecheck 0, unit 729 (37 skipped), e2e 25/25. Nothing committed.
+- 2026-12-12 Ali: "Commit the working tree changes with a sensible message." 0.7.1 committed (238b688).
