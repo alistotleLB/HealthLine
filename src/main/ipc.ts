@@ -10,7 +10,8 @@ import { CATALOGUE } from './db/catalogue'
 import { ensureDemoProfile } from './db/demo'
 import { Store } from './db/store'
 import { readOriginal } from './files'
-import { buildTestHistory, setDisplayUnit } from './services/history'
+import { buildTestHistory, mergeOwnTest, setDisplayUnit } from './services/history'
+import { answerLab, renameLab } from './services/labs'
 import { answerDuplicate } from './services/duplicates'
 import { answerUnread } from './services/unread'
 import { dismissBatch, recoverBatches, unfinishedBatches } from './services/batch'
@@ -145,6 +146,13 @@ export function registerIpc(): void {
     buildTestHistory(s, text(profileId, 'Profile id'), text(testId, 'Test id'))
   )
   ipcMain.handle(IPC.historySetDisplayUnit, (_e, profileId: unknown, testId: unknown, unit: unknown) => setDisplayUnit(s, profileId, testId, unit))
+  ipcMain.handle(IPC.historyMergeOwnTest, (_e, profileId: unknown, ownTestId: unknown, intoTestId: unknown) =>
+    mergeOwnTest(s, text(profileId, 'Profile id'), text(ownTestId, 'Test id'), text(intoTestId, 'Test id'))
+  )
+
+  // Lab names (N-020)
+  ipcMain.handle(IPC.labsRename, (_e, reportId: unknown, name: unknown) => renameLab(s, reportId, name))
+  ipcMain.handle(IPC.labsAnswer, (_e, reportId: unknown, same: unknown) => answerLab(s, reportId, same))
 
   // AI (the service checks its own inputs too)
   ipcMain.handle(IPC.aiStatus, () => ai.status())

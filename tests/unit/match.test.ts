@@ -72,8 +72,10 @@ describe('matchTest', () => {
   })
 
   it('returns candidates, not a guess, for unknown labels', () => {
-    const r = matchTest('Troponin I, high sensitivity', CATALOGUE)
-    expect(r.testId).toBeNull()
+    // Stage 3: "high sensitivity" is read as hs, so this is the hs troponin; bare "Troponin I" stays a question.
+    expect(matchTest('Troponin I, high sensitivity', CATALOGUE).testId).toBe('troponin-i-hs')
+    expect(matchTest('C-reactive protein, high sensitivity', CATALOGUE).testId).not.toBe('crp')
+    expect(matchTest('Troponin I', CATALOGUE).testId).toBeNull()
     expect(matchTest('Zzzz', CATALOGUE)).toEqual({ testId: null, candidates: [], via: 'none' })
   })
 })

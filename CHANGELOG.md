@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- About 300 tests recognised: blood counts, hormones, infections, tumour markers, vitamins and more, in English and French.
+- New tests are never lost: a test HealthLine doesn't know is added under the lab's own name, with its own history. You can later say which known test it is.
+- AI suggestions: when HealthLine isn't sure which test a line is, the AI's guess is already selected on Review, so one click confirms it, and that lab is remembered.
+- One lab, one name: correct a lab's name in place on Latest or Review, and HealthLine asks once when a new spelling looks like a lab you already have.
+- More units: hormones, thyroid, vitamin B12, folate and enzyme results convert between unit systems. Where a conversion would depend on the lab's test kit, HealthLine says why it won't convert.
+
 ## 0.4.1 (unreleased)
 
 - Fewer date questions: the AI also reads each scanned or photographed report's collection date, report date and lab name, so reports written like "Nov 20, 2026" or "14 novembre 2026" no longer wait for a date.

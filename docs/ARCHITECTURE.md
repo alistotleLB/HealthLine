@@ -25,7 +25,9 @@ file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or 
 Pure JS, in the main process, no native module. `decode.ts` decodes the picture; `scan.ts` fits it within 3200 px;
 `straighten.ts` turns it the right way up (quarter turns), removes the small skew and, for photos of a sheet,
 corrects the perspective from the page's four corners. The paper is told from the darker background by one threshold
-and each side is fitted to its outline between rough corners. When a fitted side does not follow its outline (a
+(`findPaper`); in colour pictures, dark printed areas whose colour clearly differs from the table's colour measured on
+the frame's border (a teal header band, a coloured stripe) are added back to the paper unless they reach the frame's
+edge (`addColouredPrint`, 0.5.0; shadows keep the table's colour and stay cut). Each side is fitted to its outline between rough corners. When a fitted side does not follow its outline (a
 shadow that cuts off a corner, h11), each side is instead the straight line through most of its outline points
 (sides within about 30 degrees of the frame) and the corners are where the sides meet. The sideways test
 (`looksSideways`, text lines against columns) can be fooled by a table's columns, so a page it turns is also read by
@@ -174,6 +176,51 @@ Checked on every scanned and photographed sample, h11 sideways and tilted includ
 (`tests/unit/vision-redaction.test.ts`): OCR of the image actually sent finds no name or birth date, and no truth
 value is painted over.
 
+## Tests, units and labs (Stage 3)
+
+### Catalogue (`src/main/db/catalogue.ts`)
+
+About 300 blood and urine tests, one identity each, English and French aliases. Seeded at every start
+(`store.seedCatalogue`: tests upserted, aliases only added, never moved or removed, so an alias must never move from
+one test to another in the file). A LOINC code is stored only when `tools/catalogue/verify-loinc.mjs` found it in
+LOINC (NLM Clinical Table Search Service) with a long common name matching the test; then `loincVerified` is true.
+
+### Matching a printed name (`src/core/match.ts`, `ai/test-match.ts`, `services/import.ts`)
+
+1. `matchTest` decides only when certain (lab alias, exact name, printed qualifier, same words); otherwise it returns
+   candidates. Fasting vs random glucose is decided only by the printed qualifier or the report's fasting marker.
+2. No candidate at all: the row becomes the lab's **own test** (N-020) at save time (`store.ensureOwnTest`: tests row
+   with `origin = 'own'`, category "Other tests", named as printed; one per printed name, case and accents aside, so
+   the same name from any lab joins one series). Own-test rows are clear and are added automatically like any other.
+3. Candidates, AI on: `withTestSuggestions` sends only the printed names, units and section headings (no values or
+   patient details) with the catalogue's ids and names in one call (`suggestTests`). The answer is a suggestion:
+   the row is saved with that test pre-selected and an `unknown_test` check ("Probably X (suggested by AI)"), so it
+   waits for Ali's accept; accepting and adding it teaches the lab the alias (`learnsAlias`). The model saying no
+   test fits makes an own test. Glucose fasting/random is never asked of the model, and a pick of either is dropped.
+   The stand-in answers HealthLine's first candidate. AI off or failing: rows wait with HealthLine's candidates.
+4. Review's test list: suggestion and candidates, "Keep as its own test" (`OWN_TEST`), then every test by category.
+   History of an own test offers "Same as" a known test: `store.mergeOwnTest` moves its results, display unit and
+   aliases, teaches each lab its printed name, and removes the own test. Own tests no result uses are pruned when a
+   row or a report is removed.
+
+### Units (`src/core/units.ts`, `conversion-rules.ts`, `docs/CONVERSIONS.md`)
+
+Rule table version 2: plain scaling, mass-molar rules (PubChem masses), valence rules for mEq/L, the HbA1c
+equations, enzyme IU/L = U/L and U/L to ukat/L for the tests in `ENZYME_TESTS` only, and documented refusals
+(`NO_RULES`: Lp(a), prolactin, insulin) whose error says why. Every rule cites its source in the rule and in
+CONVERSIONS.md.
+
+### Lab names (N-020, `core/labs.ts`, `services/labs.ts`)
+
+A report is filed under `store.labFor(printed)`: a spelling Ali edited or merged (`lab_names`), else a known lab with
+the same key (`labKey`: case, accents, punctuation aside), else the printed name. A new name close to a known lab
+(`closeLab`: shares its distinctive words, generic words like "laboratory" or "medical" ignored) stores
+`extract.labQuestion`; Review and Latest ask "Is X the same lab as Y?" once (`answerLab`; "different" is kept in
+`lab_pairs_distinct`). Editing the name (`renameLab`) renames the lab on every report, its aliases and layouts, keeps
+each report's printed name in `extract.printedLabName`, and maps the old spelling to the new name. "Unknown lab" is
+never one lab: an edit changes that report only. `listLabAliases` also lists each lab's aliases under its other
+printed spellings, so the reader finds them whatever the report prints.
+
 ## Database migrations (`src/main/db/database.ts`)
 
 | Version | What it adds |
@@ -185,6 +232,7 @@ value is painted over.
 | 6 | `import_batches` and `import_batch_files`: batches with each original stored at the start, so Retry and interrupted batches can read files again. |
 | 7 | None (manual entry saves a confirmed report with source kind `manual`); kept so versions stay in order. |
 | 8 | `report_unread_lines`: printed lines not read, with Ali's answer (dismissed or added, and the row made from it). |
+| 9 | `tests.origin` ('catalogue' or 'own'), `lab_names` (printed spelling -> lab), `lab_pairs_distinct` (labs Ali said differ). |
 
 ## Packaging
 

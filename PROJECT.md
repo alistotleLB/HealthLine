@@ -7,10 +7,10 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.4.1 (committed after Ali's yes, 2026-12-12): the AI also reads each scan/photo's collection date, report date and lab name in the same call; HealthLine's own date parser settles them against OCR (agree -> OCR's reading, so ambiguous stays ambiguous; only one found -> that one; disagree -> a question naming both readings). Blanking leaves a report-date column beside the patient visible (name and birth date still painted). 0.4.0 AI-first import and automatic adding unchanged; no key -> Stage 2 OCR path.
-Broken:  nothing failing. typecheck 0, unit 559 passed (29 opt-in skipped), e2e 18/18 on the built app.
-Limits:  real AI (13 samples, 121 rows): 0 missed, 0 wrong added, 53 added automatically (was 46), every stored collection date right. Held for a date: 4, all truly ambiguous dd/mm (t03, t12, h03, h08; the lab's format is remembered after one answer). t12 lab name not read ("Unknown lab"); h03 lab name in capitals as printed. ~11-24 s per report. Arabic out of scope (N-015).
-Next:    Fresh session. Codex + Gemini review after 15 Dec; then Stage 3. Small follow-up: why t12's lab name is not read.
+Works:   0.5.0 committed after Ali's checklist ("Checklist passed, commit", 2026-12-12). Stage 3 (N-020): catalogue 107 -> 305 tests, 301 with LOINC codes checked against NLM (3 old wrong codes fixed); a test HealthLine doesn't know is kept as its own test (never lost) and can be joined to a known test later from its history; when unsure, the AI suggests a test and Ali accepts or picks another (the answer is remembered per lab); lab names editable in place on Latest and Review, a close spelling asks once "same lab?"; more unit conversions (sourced in docs/CONVERSIONS.md) with plain refusals where no safe factor exists. t12 "Unknown lab" cause found and fixed (straightener cut off the coloured header band).
+Broken:  nothing failing. typecheck 0, unit 656 passed (29 opt-in skipped), e2e 19/19 on the built app.
+Limits:  blind test-name set (311 names, written by a helper that never saw the matcher): before tuning 243 right / 8 wrong; after 248 right / 0 wrong / rest asked. Real-AI t12 lab-name check not run (costs money; needs Ali's OK). Arabic out of scope (N-015).
+Next:    Fresh session. Codex + Gemini review after 15 Dec; then Stage 4.
 Waiting on Ali: "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
@@ -25,9 +25,9 @@ Version 1 as in BUILD.md sections 2-6. Out of scope for v1: encryption and priva
 
 ## Stages (BUILD.md section 7; wait for Ali's go-ahead between stages)
 0. Foundation and style tile  (done, committed)
-1. First slice: import two reports, review, confirm, two units, source page from chart point, AI summary citing both  <- current
+1. First slice: import two reports, review, confirm, two units, source page from chart point, AI summary citing both  (done)
 2. Full import: batches, scans, photos, three languages, duplicates, amended reports, full review screen
-3. Test matching and unit conversion across the catalogue
+3. Test matching and unit conversion across the catalogue  (done, committed 0.5.0)
 4. History views, report comparison, calculations
 5. Remaining AI features
 6. Timeline, document library, doctor-visit PDF, reminders
@@ -62,6 +62,11 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
 - Concerning edges: both edges of a closed range; only the upper edge of "< x"; only the lower edge of "> x" (src/core/concern.ts).
 - Rate concern rule (N-008), Claude's guess for Ali to confirm: a rate is red only with a real trend (>= 4 results over >= 12 months), an exact current value and a yearly change of at least 10% of the range width (5% of the edge for one-sided ranges, so lab noise is not flagged), when it heads toward a concerning edge by at least 25% of the distance still left per year, or moves further out when already outside. The reason is plain words ("Falling quickly toward the lower limit..."), never a date or projection (BUILD.md). A lower edge of 0 in a closed range ("0 - 5") is not concerning. On the demo this marks 4 of 12 rates (Ferritin, LDL, HDL, ALT).
 
+- Stage 3 (N-020): unknown tests become "own" tests (id own-<name>, category Other tests) rather than waiting rows. Why: Ali chose "Add it automatically"; nothing is lost, and joining later moves the results and teaches the lab's name.
+- AI test suggestions only pre-select; the row still needs Accept, and the alias is learned only after Accept + Confirm. Glucose fasting/random and insulin are never decided by the AI or by a bare name. Why: N-020 "AI suggests, I confirm"; fasting state changes the meaning.
+- The matcher asks rather than guesses when the report's section (urine, electrophoresis) or the printed unit doesn't fit the test, and offers near spellings without deciding. Why: the blind set showed 8 silent wrong matches, all of this kind.
+- LOINC codes are shown only when checked against NLM Clinical Tables (loincVerified). Why: N-020 "Checked codes only".
+
 ## How to build and run
 Build: `npm run build`
 Run:   `npm.cmd start` (builds, then opens the app); `npm run dev` for development
@@ -80,12 +85,14 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 ## Tests and targets         (targets set before the work; change only under Target changes)
 | Test | How to run | Target | Set by | Status |
 |------|------------|--------|--------|--------|
-| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-11 |
-| Unit tests | `npm run test:unit` | all pass | Claude | PASS 545 (29 opt-in skipped) 2026-12-11 |
-| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 18/18 2026-12-11 |
+| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-12 |
+| Unit tests | `npm run test:unit` | all pass | Claude | PASS 656 (29 opt-in skipped) 2026-12-12 |
+| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 19/19 2026-12-12 |
 | Conversion pairs (BUILD.md s3) | `npx vitest run tests/unit/units.test.ts` | all pass | Ali | PASS 2026-12-11 (conventional to SI exact; SI creatinine back shows 1.00) |
 | Extraction accuracy, text PDFs (BUILD.md s8) | `npx vitest run tests/unit/extract-accuracy.test.ts` | 0 missed, 0 unflagged wrong | Ali | PASS 2026-12-11: tune 9 reports/110 rows 0/0/2 sent to review needlessly/100%; holdout h01+h06 first blind run 0 missed, 12 unflagged wrong (merged header columns), after a general fix 0/0/2/100% (holdout no longer fully unseen) |
 | E2E Stage 1 slice (built app) | `npx playwright test tests/e2e/stage1.spec.ts` | pass | Claude | PASS 2026-12-11 |
+| E2E Stage 3 (built app) | `npx playwright test tests/e2e/stage3.spec.ts` | pass | Claude | PASS 2026-12-12 |
+| Test-name matching, blind set (311 names en/fr) | `npx vitest run tests/unit/match-blind.test.ts` | 0 wrong matches; >= 240 right | Claude | PASS 2026-12-12: first blind run 243 right / 8 wrong; after general fixes 248 / 0 (set no longer unseen) |
 | E2E Stage 2 (built app) | `npx playwright test tests/e2e/stage2.spec.ts` | pass | Claude | PASS 6/6 2026-12-11 |
 | AI-first import, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/ai-first-real.test.ts` (report in `.test-data/ai-first-measure/`) | 0 missed, 0 wrong added, no wrong collection date | Ali (N-018) | PASS 2026-12-12 (0.4.1): 13 samples, 121 rows, 0 missed, 0 wrong added, 53 added, 68 waiting (all right), 0 wrong dates, 4 asked (all truly ambiguous), $0.65 |
 | Blanking of name/birth date | `npx vitest run tests/unit/vision-redaction.test.ts` | OCR of the image sent finds none; no result value painted | Ali (N-018) | PASS 2026-12-11 (h11 sideways and tilted included) |
@@ -107,7 +114,7 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 
 ### Known failures
 - OCR alone misses rows on unfamiliar layouts (table above). Not silent: unread lines and "no results table" are shown on Review. Planned fix: AI vision reading with Ali's key.
-- With AI: a lab name is sometimes not read (t12 "Unknown lab"). Without a key the OCR-alone limits above still apply.
+- With AI: t12 "Unknown lab" cause fixed in 0.5.0 (header band kept by straightening); not re-measured with the real AI yet.
 
 ### Target changes          (old target stays written here)
 - 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
@@ -166,7 +173,8 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-016 | 2026-12-11 | OCR engine: "lets test 4" (PaddleOCR models in the app via onnxruntime-web); after the test, make PaddleOCR the main engine: "yes .. is there a way to improve paddleocr?"; "can you test the different approaches?1, 2 and 3 and 4" | done 2026-12-11 (PaddleOCR PP-OCRv5 mobile is the default; four approaches measured, see N-017) |
 | N-017 | 2026-12-11 | After the four-approach test: "let's go with B" (PaddleOCR alone; word splitting, number re-read, dual engines and server models stay off, switchable) | done 2026-12-11 |
 | N-018 | 2026-12-11 | "Ideally, once I upload a lab report, I want a zero friction process, everything should be automatically added to the app." / "It looks like OCR is useless for my use case. Im thinking of sticking strictly to AI" / after the real-AI test: AI-first "Yes, build it"; "Commit Stage 2, then a fresh session" | done 0.4.0, Ali checked 2026-12-12 |
-| N-019 | 2026-12-11 | Questions on catalogue breadth, spellings/units, date and lab name; answers recorded in Handoff OPEN (unknown tests kept as their own series, ~300-test catalogue, editable/merged lab names) | open (Stage 3 candidates) |
+| N-019 | 2026-12-11 | Questions on catalogue breadth, spellings/units, date and lab name; answers recorded in Handoff OPEN (unknown tests kept as their own series, ~300-test catalogue, editable/merged lab names) | done 0.5.0 (see N-020) |
+| N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
 - 2026-12-11 "looks good .. some notes:": the Stage 0 look (docs/screenshots/stage0-*.png, Inter font, omitted sparkle/star/print/more buttons, sentence case), with notes N-006 to N-010 applied on top.
@@ -175,12 +183,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-11 Result/vs-previous columns looked misaligned to Ali while the e2e alignment test passed and the screenshot review said OK / cause: the test measured invisible sizing boxes, not the visible text, and the review looked only at a downscaled full-window screenshot / rule: alignment tests measure the visible text (Range over text nodes, plus gap/overlap checks); visual checks of dense columns use a 2x crop, never only the full screenshot.
 
 ## Handoff                   (replaced each session)
-STATE     0.4.1 committed (Ali: "commit, and continue work in a new session", 2026-12-12). 0.4.0 committed (24a9e3b).
-CHANGED   ai/vision-rows.ts: rows prompt + schema ask for details (lab_name, collected, reported, as printed), parseDetailsJson; services/airead.ts: mergeDetails/mergeDate/mergeLabName/aiPrintedDate/ambiguousDatesOn; extract/types.ts PrintedDate.disputed; import.ts resolveDate (disputed always asks; options carry the reading); review.ts (disputed wording, no format learned); ReviewScreen disputed wording; ai/vision.ts reportDatePhrase (report-date column left visible when the birth date is known); shared/types DateQuestion option `printed?`. Tests: ai-details.test.ts (new), ai-first.test.ts (+3), ai-first-real.test.ts (collected/lab columns). Docs: ARCHITECTURE AI-first (report details), blanking (report-date columns); CHANGELOG 0.4.1.
-TESTS     typecheck 0; unit 559 (29 opt-in skipped); e2e 18/18 built app; real AI 13 samples 0 missed 0 wrong added, 53 added, 0 wrong dates ($0.65 final run; ~$1.5 this session with diagnosis runs).
-FINDINGS  h12's dates sat on the same printed line as the patient's name and birth date, so line blanking hid them from the model; fixed generally (date-only columns spared). h03 in 0.4.0 silently took the report date (13 Jan) as collection date; the AI now reads the ambiguous "12/01/2025" so it is asked.
-OPEN      t12 lab name not read (not investigated). Earlier OPEN items unchanged (catalogue 107 tests, lab name not editable, installer not built). package-lock.json still says 0.2.0 (pre-existing).
-NEXT      Fresh session: Codex + Gemini review after 15 Dec; then Stage 3.
+STATE     0.5.0 (Stage 3) committed after Ali's checklist ("Checklist passed, commit").
+CHANGED   catalogue 305 tests (+tools/catalogue/verify-loinc.mjs); migration 9 (tests.origin, lab_names, lab_pairs_distinct); core/labs.ts; core/match.ts (hs qualifier, insulin family, section/unit fit checks, near spellings, analyser codes like MONO%); ai/test-match.ts; services/labs.ts; own tests in store/review/history; LabName.tsx, Review test chooser, History "Same as" join; units/conversion rules v2; straighten addColouredPrint; value cell never breaks a number.
+TESTS     typecheck 0; unit 656 (29 skipped); e2e 19/19 built app; blind matcher 248 right / 0 wrong of 285 named.
+FINDINGS  t12 Unknown lab: the straightener cropped the dark teal header band. hs-CRP was matched to plain CRP because "high sensitivity" was a filler word.
+OPEN      Real-AI t12 check not run (~$0.65). Aliases a helper doubts but left: Microalbuminuria on urine-acr, bare French Lymphocytes/Monocytes on absolute counts, Cortisol AM, K, P; short new aliases CT, TT, BT, TS, AG, Se, Li, Cu, Zn. Haemoglobin g/dL<->mmol/L not added (no standards source). package-lock.json still says 0.2.0.
+NEXT      Fresh session: Codex + Gemini review after 15 Dec; then Stage 4.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -195,3 +203,5 @@ NEXT      Fresh session: Codex + Gemini review after 15 Dec; then Stage 3.
 - 2026-12-12 Ali checked 0.4.0: "looks good commit and continue building in a new session". Committed.
 - 2026-12-12 0.4.1: AI reads report details (dates, lab name) in the same call; merged by HealthLine's date parser; report-date columns spared by blanking. Real API 13 samples: 0 missed, 0 wrong added, 53 added (was 46), held for a date 4 (all truly ambiguous; was 5 incl. h11, h12), 0 wrong collection dates, $0.65 (session ~$1.5). Tests: typecheck 0, unit 559, e2e 18/18. Nothing committed.
 - 2026-12-12 Ali: "commit, and continue work in a new session". 0.4.1 committed.
+- 2026-12-12 Stage 3 / 0.5.0 built (Claude + 4 helpers: catalogue+LOINC, units, straightening, blind name set). Blind matcher 243/8 wrong -> 248/0. Tests: typecheck 0, unit 656 (29 skipped), e2e 19/19. Nothing committed.
+- 2026-12-12 Ali: "Checklist passed, commit". 0.5.0 committed.

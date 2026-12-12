@@ -84,6 +84,14 @@ export interface HealthlineApi {
     test(profileId: string, testId: string): Promise<TestHistoryView>
     /** null = the test's default unit. Applies to Latest and history at once. */
     setDisplayUnit(profileId: string, testId: string, unit: string | null): Promise<void>
+    /** N-020: an own test is a known test: its results join that test's series and each lab remembers the name. */
+    mergeOwnTest(profileId: string, ownTestId: string, intoTestId: string): Promise<TestHistoryView>
+  }
+  labs: {
+    /** N-020: corrects the name of the lab a report is filed under (every report of that lab follows). */
+    rename(reportId: string, name: string): Promise<void>
+    /** N-020: answers "Is this the same lab as …?" for a report. Same: its lab joins the known lab. */
+    answer(reportId: string, same: boolean): Promise<void>
   }
   ai: {
     status(): Promise<AiStatus>
@@ -129,6 +137,9 @@ export const IPC = {
   filesOriginal: 'files:original',
   historyTest: 'history:test',
   historySetDisplayUnit: 'history:setDisplayUnit',
+  historyMergeOwnTest: 'history:mergeOwnTest',
+  labsRename: 'labs:rename',
+  labsAnswer: 'labs:answer',
   aiStatus: 'ai:status',
   aiSettings: 'ai:settings',
   aiSetSettings: 'ai:setSettings',

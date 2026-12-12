@@ -19,6 +19,9 @@ import type {
   TestCandidate,
   TestDef
 } from '../../shared/types'
+import { labKey } from '../../core/labs'
+import { normalizeLabel } from '../../core/match'
+import { normaliseUnit } from '../../core/units'
 import { currentSchemaVersion, openDatabase } from './database'
 
 export type SourceKind = ReportSummary['sourceKind']
@@ -73,6 +76,10 @@ export interface ReportExtract {
   aiFirst?: boolean
   /** Rows HealthLine added automatically when the report was imported (N-018), when it did. */
   autoAdded?: number
+  /** The lab name exactly as printed (N-020), when the report is filed under another spelling or an edited name. */
+  printedLabName?: string | null
+  /** A known lab this report's lab name looks like (N-020): Ali is asked once whether they are the same lab. */
+  labQuestion?: { sameAs: string } | null
 }
 
 export interface StoredReport extends ReportSummary {
@@ -94,6 +101,8 @@ export interface ReviewState {
   issues: ReviewIssue[]
   fieldBoxes: Partial<Record<ReviewField, SourceBox>>
   candidates: TestCandidate[]
+  /** The AI's suggested test (N-020), pre-selected; learned as the lab's alias once Ali accepts it. */
+  aiSuggested?: string | null
   box: SourceBox | null
 }
 
@@ -518,7 +527,8 @@ export class Store {
       loinc: str(t.loinc),
       loincVerified: Number(t.loinc_verified) === 1,
       aliases: byTest.get(String(t.id)) ?? [],
-      icon: String(t.icon)
+      icon: String(t.icon),
+      ...(String(t.origin) === 'own' ? { own: true } : {})
     }))
   }
 
@@ -538,6 +548,121 @@ export class Store {
         .prepare('INSERT OR IGNORE INTO test_aliases (id, test_id, text, lang, lab_name) VALUES (?, ?, ?, ?, ?)')
         .run(randomUUID(), testId, text, lang, labName)
     })
+  }
+
+  // ---------- own tests (N-019/N-020) ----------
+
+  /**
+   * The lab's own test for a printed name no catalogue test fits, made on first use. One own test per printed name
+   * (case, accents and punctuation aside), so the same name from any lab joins one series.
+   */
+  ensureOwnTest(printedName: string, unit: string | null, kind: TestDef['kind']): string {
+    const name = printedName.replace(/\s+/g, ' ').trim()
+    const key = normalizeLabel(name)
+    if (!key) throw new Error('A test needs a name.')
+    const own = this.db.prepare("SELECT id, name FROM tests WHERE origin = 'own'").all() as Row[]
+    const found = own.find((r) => normalizeLabel(String(r.name)) === key)
+    if (found) return String(found.id)
+    const base = `own-${key.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'test'}`
+    let id = base
+    for (let n = 2; this.db.prepare('SELECT 1 FROM tests WHERE id = ?').get(id); n++) id = `${base}-${n}`
+    const order = (this.db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM tests').get() as Row).m
+    this.db
+      .prepare(
+        `INSERT INTO tests (id, name, description, category, specimen, kind, default_unit, loinc, loinc_verified, icon, sort_order, origin)
+         VALUES (?, ?, NULL, 'Other tests', 'other', ?, ?, NULL, 0, 'flask', ?, 'own')`
+      )
+      .run(id, name, kind, unit ? (normaliseUnit(unit) ?? unit.trim()) : null, Number(order) + 1)
+    return id
+  }
+
+  /**
+   * Ali says an own test is a known test: its results, display unit and lab aliases move to that test, each lab's
+   * printed name is remembered as that lab's alias, and the own test is removed. Returns how many results moved.
+   */
+  mergeOwnTest(ownId: string, testId: string, lang: Lang = 'en'): number {
+    const own = this.db.prepare("SELECT id FROM tests WHERE id = ? AND origin = 'own'").get(ownId)
+    if (!own) throw new Error('That test is not one of your own tests.')
+    if (!this.db.prepare('SELECT 1 FROM tests WHERE id = ?').get(testId) || ownId === testId) throw new Error('Choose a test from the list.')
+    return this.transaction(() => {
+      const printed = this.db
+        .prepare('SELECT DISTINCT p.lab_name AS lab, r.reported_name AS name FROM results r JOIN reports p ON p.id = r.report_id WHERE r.test_id = ?')
+        .all(ownId) as Row[]
+      const moved = Number(this.db.prepare('UPDATE results SET test_id = ? WHERE test_id = ?').run(testId, ownId).changes)
+      this.db.prepare('UPDATE OR IGNORE display_units SET test_id = ? WHERE test_id = ?').run(testId, ownId)
+      this.db.prepare('UPDATE OR IGNORE test_aliases SET test_id = ? WHERE test_id = ?').run(testId, ownId)
+      this.db.prepare('UPDATE retest_reminders SET test_id = ? WHERE test_id = ?').run(testId, ownId)
+      for (const p of printed) this.addLabAlias(testId, String(p.name), lang, String(p.lab))
+      this.db.prepare('DELETE FROM display_units WHERE test_id = ?').run(ownId)
+      this.db.prepare('DELETE FROM tests WHERE id = ?').run(ownId)
+      const profiles = this.db.prepare('SELECT DISTINCT profile_id FROM results WHERE test_id = ?').all(testId) as Row[]
+      for (const p of profiles) this.markAiOutdated(String(p.profile_id))
+      return moved
+    })
+  }
+
+  /** Removes own tests no result uses any more (their report was discarded or the row removed). */
+  pruneOwnTests(): void {
+    this.db.exec(`DELETE FROM tests WHERE origin = 'own'
+      AND id NOT IN (SELECT test_id FROM results WHERE test_id IS NOT NULL)
+      AND id NOT IN (SELECT test_id FROM retest_reminders)`)
+  }
+
+  // ---------- lab names (N-020) ----------
+
+  /** Every lab name reports are filed under, most used first. */
+  listLabNames(): string[] {
+    const rows = this.db.prepare('SELECT lab_name, COUNT(*) AS n FROM reports GROUP BY lab_name ORDER BY n DESC, lab_name').all() as Row[]
+    return rows.map((r) => String(r.lab_name)).filter((n) => n && n !== 'Unknown lab')
+  }
+
+  /**
+   * The lab a printed name is filed under: a spelling Ali edited or merged before, else a known lab with the same
+   * key (case and punctuation aside), else the printed name itself.
+   */
+  labFor(printed: string): string {
+    const name = printed.replace(/\s+/g, ' ').trim()
+    if (!name) return name
+    const mapped = this.db.prepare('SELECT lab_name FROM lab_names WHERE printed = ?').get(name) as Row | undefined
+    if (mapped) return String(mapped.lab_name)
+    const key = labKey(name)
+    return this.listLabNames().find((l) => labKey(l) === key) ?? name
+  }
+
+  /**
+   * Files every report of lab `from` under `to` (an edit of the lab's name, or two spellings of one lab merged):
+   * reports, the lab's aliases and layouts follow, and `from` is remembered so later reports printing it go to `to`.
+   */
+  renameLab(from: string, to: string): void {
+    const target = to.replace(/\s+/g, ' ').trim()
+    if (!target) throw new Error('Type the lab name.')
+    if (target.length > 120) throw new Error('A lab name is at most 120 characters.')
+    if (from === target) return
+    this.transaction(() => {
+      // The name each report printed stays beside it (reported text is never lost).
+      this.db
+        .prepare(`UPDATE reports SET extract_json = json_set(COALESCE(extract_json, '{}'), '$.printedLabName', lab_name)
+          WHERE lab_name = ? AND json_extract(COALESCE(extract_json, '{}'), '$.printedLabName') IS NULL`)
+        .run(from)
+      this.db.prepare('UPDATE reports SET lab_name = ? WHERE lab_name = ?').run(target, from)
+      this.db.prepare("UPDATE OR IGNORE test_aliases SET lab_name = ? WHERE lab_name = ? AND lab_name <> ''").run(target, from)
+      this.db.prepare("DELETE FROM test_aliases WHERE lab_name = ? AND lab_name <> ''").run(from)
+      this.db.prepare('UPDATE lab_layouts SET lab_name = ? WHERE lab_name = ?').run(target, from)
+      this.db.prepare('UPDATE lab_names SET lab_name = ? WHERE lab_name = ?').run(target, from)
+      this.db.prepare('INSERT INTO lab_names (printed, lab_name) VALUES (?, ?) ON CONFLICT(printed) DO UPDATE SET lab_name = excluded.lab_name').run(from, target)
+      this.db.prepare('DELETE FROM lab_names WHERE printed = ? COLLATE NOCASE AND lab_name = ?').run(target, target)
+    })
+  }
+
+  /** Ali said two names are different labs: never asked again. */
+  markLabsDistinct(a: string, b: string): void {
+    const [x, y] = [a, b].sort()
+    this.db.prepare('INSERT OR IGNORE INTO lab_pairs_distinct (a, b) VALUES (?, ?)').run(x, y)
+  }
+
+  labsDistinct(a: string, b: string): boolean {
+    const [x, y] = [a, b].sort()
+    return !!this.db.prepare('SELECT 1 FROM lab_pairs_distinct WHERE a = ? AND b = ?').get(x, y)
   }
 
   // ---------- source files ----------
@@ -1034,7 +1159,11 @@ export class Store {
   /** Aliases confirmed for one lab (lab_name set), for the reader. */
   listLabAliases(): { text: string; testId: string; labName: string }[] {
     const rows = this.db.prepare("SELECT text, test_id, lab_name FROM test_aliases WHERE lab_name <> '' ORDER BY rowid").all() as Row[]
-    return rows.map((r) => ({ text: String(r.text), testId: String(r.test_id), labName: String(r.lab_name) }))
+    const out = rows.map((r) => ({ text: String(r.text), testId: String(r.test_id), labName: String(r.lab_name) }))
+    // A lab's other printed spellings (N-020) read with the lab's aliases too.
+    const spellings = this.db.prepare('SELECT printed, lab_name FROM lab_names').all() as Row[]
+    for (const sp of spellings) for (const a of out.filter((x) => x.labName === String(sp.lab_name))) out.push({ ...a, labName: String(sp.printed) })
+    return out
   }
 
   // ---------- display units ----------

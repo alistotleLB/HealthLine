@@ -4,6 +4,7 @@
 // glucose, absolute vs % differentials) are only chosen when the report says which one it is;
 // otherwise the caller gets candidates and testId null.
 import type { TestCandidate, TestDef } from '../shared/types'
+import { convertMeasure, normaliseUnit } from './units'
 
 export interface LabAlias {
   text: string
@@ -42,8 +43,13 @@ export function normalizeLabel(s: string): string {
     .replace(/[µμ]/g, 'u')
     .replace(/[’'`]/g, ' ')
     .replace(/[^\p{L}\p{N}%#+]+/gu, ' ')
+    .replace(/([\p{L}\p{N}])([%#])/gu, '$1 $2') // analyser codes: "MONO%" = "mono %"
     .trim()
     .replace(/\s+/g, ' ')
+    // Dotted abbreviations: "V.G.M." = "VGM" (only runs of single letters are joined).
+    .replace(/(?<![\p{L}\p{N}])\p{L}(?: \p{L}(?![\p{L}\p{N}]))+/gu, (m) => m.replace(/ /g, ''))
+    // Every way labs write "high sensitivity" is one word, so it is never dropped as filler (hs-CRP is not CRP).
+    .replace(/\b(?:high(?:ly)? sensitiv(?:e|ity)|ultra ?sensibles?|ultra ?sensitive|us)\b/g, 'hs')
 }
 
 function tokens(s: string): string[] {
@@ -112,10 +118,20 @@ const FAMILIES: Family[] = [
       { tokens: ['العشوائي'], testId: 'glucose-random' }
     ],
     members: ['glucose-fasting', 'glucose-random']
+  },
+  {
+    // Only fasting insulin is in the catalogue: a bare "Insulin" is fasting only when the report says so.
+    base: [['insulin'], ['insuline'], ['insulinemie']],
+    qualifiers: [
+      { tokens: ['fasting'], testId: 'insulin-fasting' },
+      { tokens: ['jeun'], testId: 'insulin-fasting' },
+      { tokens: ['صيامي'], testId: 'insulin-fasting' }
+    ],
+    members: ['insulin-fasting']
   }
 ]
 
-const FASTING_FAMILY_IDS = new Set(['glucose-fasting', 'glucose-random'])
+const FASTING_FAMILY_IDS = new Set(['glucose-fasting', 'glucose-random', 'insulin-fasting'])
 
 function isUrineContext(labelToks: string[], section: string | null | undefined): boolean {
   const sec = section ? tokens(section) : []
@@ -164,7 +180,8 @@ function candidates(catalogue: TestDef[], ids: string[]): TestCandidate[] {
 
 function isPercentUnit(unit: string | null | undefined): boolean | null {
   if (!unit) return null
-  return unit.trim() === '%' ? true : false
+  // "/100 WBC" (per hundred white cells) is a percentage too.
+  return unit.trim() === '%' || /^\/\s*100\s*(wbc|gb|leuco|leuk|white)/i.test(unit.trim()) ? true : false
 }
 
 /** Prefer the %/absolute twin that fits the printed unit, the urine twin in a urine context. */
@@ -220,6 +237,13 @@ function hasAll(hay: string[], needles: string[]): boolean {
  * testId is null and candidates lists the closest tests (possibly empty).
  */
 export function matchTest(label: string, catalogue: TestDef[], labAliases: LabAlias[] = [], ctx: MatchContext = {}): MatchResult {
+  const r = matchCore(label, catalogue, labAliases, ctx)
+  if (r.via === 'lab-alias') return r // Ali's own answer for this lab
+  const checked = r.testId ? checkFit(r, label, catalogue, ctx) : r
+  return checked.testId || checked.candidates.length ? checked : withNearSpellings(checked, label, catalogue)
+}
+
+function matchCore(label: string, catalogue: TestDef[], labAliases: LabAlias[], ctx: MatchContext): MatchResult {
   const norm = normalizeLabel(label)
   if (!norm) return { testId: null, candidates: [], via: 'none' }
   const labelToks = norm.split(' ')
@@ -250,15 +274,17 @@ export function matchTest(label: string, catalogue: TestDef[], labAliases: LabAl
     const rest = labelToks.filter((t) => !fam.base.some((b) => b.includes(t)))
     const bare = rest.length === 0 || rest.every((t) => ['serum', 'plasma', 'blood', 'sang', 'sanguine', 'level', 'الدم', 'في'].includes(t))
     if (bare) {
-      if (ctx.fasting === true && ids.has('glucose-fasting')) return { testId: 'glucose-fasting', candidates: candidates(catalogue, ['glucose-fasting']), via: 'qualifier' }
-      if (ctx.fasting === false && ids.has('glucose-random')) return { testId: 'glucose-random', candidates: candidates(catalogue, ['glucose-random']), via: 'qualifier' }
+      const fastingId = fam.qualifiers.find((q) => q.tokens.includes('fasting'))?.testId
+      const randomId = fam.qualifiers.find((q) => q.tokens.includes('random'))?.testId
+      if (ctx.fasting === true && fastingId && ids.has(fastingId)) return { testId: fastingId, candidates: candidates(catalogue, [fastingId]), via: 'qualifier' }
+      if (ctx.fasting === false && randomId && ids.has(randomId)) return { testId: randomId, candidates: candidates(catalogue, [randomId]), via: 'qualifier' }
       return { testId: null, candidates: candidates(catalogue, fam.members), via: 'ambiguous' }
     }
   }
 
   const guardFamily = (found: string[]): MatchResult | null => {
     // A bare family label found through an alias (e.g. the catalogue lists "Glucose" under random) must not decide.
-    if (found.length === 1 && FASTING_FAMILY_IDS.has(found[0]) && fam) {
+    if (found.length === 1 && FASTING_FAMILY_IDS.has(found[0]) && fam && fam.members.includes(found[0])) {
       return { testId: null, candidates: candidates(catalogue, fam.members), via: 'ambiguous' }
     }
     return null
@@ -302,7 +328,7 @@ export function matchTest(label: string, catalogue: TestDef[], labAliases: LabAl
   if (sameSet.length) return decide(sameSet, 'tokens')
 
   // 6. An alias of two or more words fully contained in the label, or a whole-label alias of the label without filler words.
-  const filler = new Set(['serum', 'plasma', 'sanguin', 'serique', 'level', 'test', 'total', 'quantitative', 'ultrasensible', 'us', 'high', 'sensitivity'])
+  const filler = new Set(['serum', 'plasma', 'sanguin', 'serique', 'level', 'test', 'total', 'quantitative'])
   const contained = index.filter((e) => e.toks.length >= 2 && hasAll(labelToks, e.toks))
   if (contained.length) {
     const longest = Math.max(...contained.map((e) => e.toks.length))
@@ -317,7 +343,7 @@ export function matchTest(label: string, catalogue: TestDef[], labAliases: LabAl
     if (hits.length) {
       // A dropped "total" or "high sensitivity" can change the test: offer, do not decide.
       const r = decide(hits, 'tokens')
-      if (labelToks.some((t) => ['high', 'sensitivity', 'us', 'ultrasensible', 'total'].includes(t)) && r.testId) {
+      if (labelToks.some((t) => ['hs', 'total'].includes(t)) && r.testId) {
         return { testId: null, candidates: r.candidates, via: 'ambiguous' }
       }
       return r
@@ -335,4 +361,105 @@ export function matchTest(label: string, catalogue: TestDef[], labAliases: LabAl
   const ranked = [...scored].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id]) => id)
   const list = urine ? ranked.filter((id) => id.startsWith('urine-')).concat(ranked.filter((id) => !id.startsWith('urine-'))) : ranked
   return { testId: null, candidates: candidates(catalogue, list), via: list.length ? 'ambiguous' : 'none' }
+}
+
+// ---------------------------------------------------------------------------
+// Checks on a certain match: the report's own context (section, unit) must fit the test, else HealthLine asks.
+
+/** Section words of a serum protein electrophoresis. */
+const SPEP_WORDS = /^(electrophor|proteinogramme|protidogramme|spep)/
+
+/** Units of a urine microscopy count (per high- or low-power field). */
+const MICROSCOPY_UNIT = /\/\s*(\[?hpf\]?|\[?lpf\]?|champ|c)\s*$/i
+
+type Context = 'urine' | 'spep' | null
+
+function contextOf(labelToks: string[], ctx: MatchContext): Context {
+  if (isUrineContext(labelToks, ctx.section) || (ctx.unit && MICROSCOPY_UNIT.test(ctx.unit))) return 'urine'
+  const sec = ctx.section ? tokens(ctx.section) : []
+  if ([...labelToks, ...sec].some((t) => SPEP_WORDS.test(t))) return 'spep'
+  return null
+}
+
+function inContext(t: TestDef, c: Context): boolean {
+  return c === 'urine' ? t.specimen === 'urine' : c === 'spep' ? t.id.startsWith('spep-') : false
+}
+
+/** Whether the printed unit can be this test's unit: true, false, or null when HealthLine cannot tell. */
+function unitFits(t: TestDef, unit: string | null | undefined): boolean | null {
+  if (!unit?.trim()) return null
+  if (t.kind === 'qualitative') return false // a qualitative test has no unit to print
+  if (MICROSCOPY_UNIT.test(unit)) return t.defaultUnit === '/[HPF]' || t.defaultUnit === '/[LPF]'
+  const u = normaliseUnit(unit)
+  if (!u) return null
+  if (!t.defaultUnit) return null
+  if (u === t.defaultUnit) return true
+  const c = convertMeasure(t.id, { value: 1, comparator: null, unit: u }, t.defaultUnit)
+  return !('error' in c)
+}
+
+function checkFit(r: MatchResult, label: string, catalogue: TestDef[], ctx: MatchContext): MatchResult {
+  const t = catalogue.find((x) => x.id === r.testId)
+  if (!t) return r
+  const labelToks = normalizeLabel(label).split(' ')
+  const c = contextOf(labelToks, ctx)
+  const ask = (ids: string[]): MatchResult => ({ testId: null, candidates: candidates(catalogue, [...new Set(ids)]), via: 'ambiguous' })
+  // Tests that read the same name in another way: every word of the label is in one of their names.
+  const index = buildIndex(catalogue)
+  const words = labelToks.filter((w) => !URINE_WORDS.includes(w) && !/^urin/.test(w) && !SPEP_WORDS.test(w))
+  const related = (): TestDef[] => {
+    const ids = new Set(index.filter((e) => e.testId !== t.id && words.length > 0 && words.every((w) => e.toks.includes(w))).map((e) => e.testId))
+    return catalogue.filter((x) => ids.has(x.id))
+  }
+  // 1. The report's section says urine or electrophoresis, but the test is not one: never decide.
+  if (c && !inContext(t, c)) {
+    const twins = related().filter((x) => inContext(x, c) && unitFits(x, ctx.unit) !== false)
+    return twins.length === 1 ? { testId: twins[0].id, candidates: candidates(catalogue, [twins[0].id]), via: r.via } : ask([...twins.map((x) => x.id), t.id])
+  }
+  // 2. A urine-only or electrophoresis test needs its section (a bare "pH" may be a blood gas).
+  if (!c && (t.specimen === 'urine' || t.id.startsWith('spep-'))) return ask([t.id])
+  // 3. The printed unit cannot be this test's: a related test it fits (24-hour urine, counts per field), else ask.
+  if (unitFits(t, ctx.unit) === false) {
+    const fit = related().filter((x) => (!c || inContext(x, c)) && unitFits(x, ctx.unit) === true)
+    if (fit.length === 1) return { testId: fit[0].id, candidates: candidates(catalogue, [fit[0].id]), via: r.via }
+    if (t.kind === 'qualitative' || fit.length > 1) return ask([...fit.map((x) => x.id), t.id])
+  }
+  return r
+}
+
+// ---------------------------------------------------------------------------
+// Near spellings: a one-letter slip ("Cholestrol") or a French plural ("Chlorures") is offered, never decided.
+
+function nearWord(a: string, b: string): boolean {
+  if (a === b) return true
+  if (a.length < 5 || b.length < 5) return false
+  const strip = (w: string): string => w.replace(/(es|s|x)$/, '')
+  if (strip(a) === strip(b)) return true
+  if (Math.abs(a.length - b.length) > 1) return false
+  // One insertion, deletion or substitution.
+  let i = 0
+  let j = 0
+  let edits = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) (i++, j++)
+    else {
+      if (++edits > 1) return false
+      if (a.length > b.length) i++
+      else if (b.length > a.length) j++
+      else (i++, j++)
+    }
+  }
+  return edits + (a.length - i) + (b.length - j) <= 1
+}
+
+function withNearSpellings(r: MatchResult, label: string, catalogue: TestDef[]): MatchResult {
+  const toks = normalizeLabel(label).split(' ').filter(Boolean)
+  if (toks.length === 0) return r
+  const ids = new Set<string>()
+  for (const e of buildIndex(catalogue)) {
+    if (e.toks.length !== toks.length) continue
+    if (e.toks.every((t, k) => nearWord(t, toks[k]))) ids.add(e.testId)
+  }
+  const list = [...ids].slice(0, 3)
+  return list.length ? { testId: null, candidates: candidates(catalogue, list), via: 'ambiguous' } : r
 }

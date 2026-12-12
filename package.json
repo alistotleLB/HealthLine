@@ -1,6 +1,6 @@
 {
     "name": "healthline",
-    "version": "0.4.1",
+    "version": "0.5.0",
     "description": "Personal medical records, with blood work at the centre.",
     "main": "./out/main/index.js",
     "scripts": {

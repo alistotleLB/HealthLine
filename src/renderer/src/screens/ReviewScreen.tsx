@@ -10,6 +10,7 @@ import { ArrowLeft, CalendarDays, Check, CircleAlert, CircleCheck, Copy, FileWar
 import type { Profile, ReviewField, ReviewRow, ReviewView, SourceBox, UnreadLine } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
+import { LabNameEditor, LabQuestion } from '../components/LabName'
 import { SourcePage } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { errorText } from '../lib/errors'
@@ -386,6 +387,7 @@ export function ReviewScreen({
   const cq = view.dateQuestions.find((d) => d.field === 'collectedAt')
   const meta = [
     cq && !cq.answer ? `Collected ${cq.printed} (date to choose)` : `Collected ${fmtDate(r.collectedAt)}`,
+    r.printedLabName ? `Lab printed as “${r.printedLabName}”` : null,
     r.fileName,
     r.accession ? `Accession ${r.accession}` : null
   ].filter(Boolean) as string[]
@@ -398,10 +400,12 @@ export function ReviewScreen({
           Latest results
         </button>
         <div className="stack review-title">
-          <h1 className="page-title" tabIndex={-1} ref={heading}>
-            Review: {r.labName}
-            {r.labLocation ? `, ${r.labLocation}` : ''}
-          </h1>
+          <LabNameEditor report={r} onChanged={load}>
+            <h1 className="page-title" tabIndex={-1} ref={heading}>
+              Review: {r.labName}
+              {r.labLocation ? `, ${r.labLocation}` : ''}
+            </h1>
+          </LabNameEditor>
           <p className="caption">{meta.join(' · ')}</p>
         </div>
       </div>
@@ -422,6 +426,7 @@ export function ReviewScreen({
         </section>
 
         <section className="review-work" aria-label="Extracted results">
+          <LabQuestion report={r} onChanged={load} />
           {q && (
             <div className={qOpen ? 'notice notice-ask' : 'notice'}>
               <CalendarDays aria-hidden="true" size={20} className="notice-icon" />
@@ -616,14 +621,14 @@ export function ReviewScreen({
                           return (
                             <Cell key={f} scope={f === 'test' ? 'row' : undefined} className={`rv-${f}${f === 'value' ? ' num' : ''}`}>
                               {isEditing ? (
-                                <FieldEditor row={x} editing={editing} onChange={(draft) => setEditing({ ...editing, draft })} onSave={() => void saveEdit()} onCancel={cancelEdit} />
+                                <FieldEditor row={x} tests={view.tests} editing={editing} onChange={(draft) => setEditing({ ...editing, draft })} onSave={() => void saveEdit()} onCancel={cancelEdit} />
                               ) : (
                                 <button
                                   type="button"
                                   data-field={f}
                                   className={['field-btn', unsure && 'is-uncertain', current && 'is-current'].filter(Boolean).join(' ')}
                                   tabIndex={unsure ? 0 : -1}
-                                  aria-label={`${FIELD_LABEL[f]}: ${shownText(x, f, flagEcho)}${issue && !x.accepted ? `. ${ISSUE_WORD[issue.kind]} ${issue.message}` : unsure ? '. Readings differ' : ''}${both ? `. ${both}` : ''}${corrected ? `. Printed ${printed ?? 'nothing'}, corrected` : ''}. ${choice ? 'Press 1 or 2 to keep a reading, ' : 'Press '}Enter to edit.`}
+                                  aria-label={`${FIELD_LABEL[f]}: ${shownText(x, f, flagEcho)}${issue && !x.accepted ? `. ${issueWord(x, issue)} ${issue.message}` : unsure ? '. Readings differ' : ''}${both ? `. ${both}` : ''}${corrected ? `. Printed ${printed ?? 'nothing'}, corrected` : ''}. ${choice ? 'Press 1 or 2 to keep a reading, ' : 'Press '}Enter to edit.`}
                                   onFocus={() => {
                                     setSelectedId(x.resultId)
                                     setField(f)
@@ -644,7 +649,7 @@ export function ReviewScreen({
                                 >
                                   <span className={f === 'test' ? 'field-value test-name' : f === 'value' ? 'field-value value' : 'field-value'}>{shownText(x, f, flagEcho)}</span>
                                   {issue && !x.accepted ? (
-                                    <span className="field-word">{ISSUE_WORD[issue.kind]}</span>
+                                    <span className="field-word">{issueWord(x, issue)}</span>
                                   ) : (
                                     unsure && <span className="field-word">{ISSUE_WORD.readers_disagree}</span>
                                   )}
@@ -655,6 +660,7 @@ export function ReviewScreen({
                                     </span>
                                   )}
                                   {f === 'test' && !corrected && x.reportedName !== x.testName && <span className="caption">printed “{x.reportedName}”</span>}
+                                  {f === 'test' && x.ownTest && <span className="caption">Not in HealthLine's list: kept as its own test</span>}
                                 </button>
                               )}
                               {!isEditing && choice && (
@@ -1018,14 +1024,30 @@ export function ReviewScreen({
   )
 }
 
+/** The word beside a field: an AI-suggested test says so (N-020). */
+function issueWord(row: ReviewRow, issue: { kind: keyof typeof ISSUE_WORD }): string {
+  return issue.kind === 'unknown_test' && row.aiSuggested && row.testId === row.aiSuggested ? 'AI suggestion' : ISSUE_WORD[issue.kind]
+}
+
+/** The value that keeps a row as the lab's own test (services/review.ts OWN_TEST). */
+const OWN_TEST = '__own__'
+
+function groupByCategory<T extends { category: string }>(list: T[]): [string, T[]][] {
+  const out = new Map<string, T[]>()
+  for (const t of list) out.set(t.category, [...(out.get(t.category) ?? []), t])
+  return [...out]
+}
+
 function FieldEditor({
   row,
+  tests,
   editing,
   onChange,
   onSave,
   onCancel
 }: {
   row: ReviewRow
+  tests: ReviewView['tests']
   editing: Editing
   onChange: (draft: string) => void
   onSave: () => void
@@ -1066,8 +1088,18 @@ function FieldEditor({
           {row.testId && !row.candidates.some((c) => c.testId === row.testId) && <option value={row.testId}>{row.testName ?? row.testId}</option>}
           {row.candidates.map((c) => (
             <option key={c.testId} value={c.testId}>
-              {c.name}
+              {c.testId === row.aiSuggested ? `${c.name} (suggested by AI)` : c.name}
             </option>
+          ))}
+          {!row.ownTest && <option value={OWN_TEST}>Keep as its own test, “{row.reportedName}”</option>}
+          {groupByCategory(tests.filter((t) => t.testId !== row.testId && !row.candidates.some((c) => c.testId === t.testId))).map(([category, list]) => (
+            <optgroup key={category} label={category}>
+              {list.map((t) => (
+                <option key={t.testId} value={t.testId}>
+                  {t.name}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       ) : (

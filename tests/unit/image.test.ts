@@ -133,6 +133,42 @@ describe('straighten', () => {
     expect(findPaper(makeRaster(400, 500, 4, 250))).toBeNull()
   })
 
+  it('keeps a dark coloured header band as part of the page, while a shadow on the table is cut', () => {
+    const W = 800
+    const H = 1000
+    const photo = makeRaster(W, H, 4, 255)
+    let seed = 11
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+    const corners = { tl: { x: 140, y: 110 }, tr: { x: 650, y: 150 }, br: { x: 700, y: 900 }, bl: { x: 90, y: 860 } }
+    const quad = [corners.tl, corners.tr, corners.br, corners.bl]
+    const inside = (x: number, y: number) => {
+      for (let i = 0; i < 4; i++) {
+        const a = quad[i]
+        const b = quad[(i + 1) % 4]
+        if ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) < 0) return false
+      }
+      return true
+    }
+    // Distance below the paper's top edge, as a share of the left side's height.
+    const below = (x: number, y: number) => y - (corners.tl.y + ((corners.tr.y - corners.tl.y) * (x - corners.tl.x)) / (corners.tr.x - corners.tl.x))
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const n = Math.round((rand() - 0.5) * 10)
+        let c: number[]
+        if (inside(x, y)) c = below(x, y) < 90 ? [12 + n, 82 + n, 76 + n] : [232 + n, 230 + n, 220 + n] // teal band, then paper
+        else if (x > 660 && x < 760 && y > 300 && y < 980) c = [38 + n, 30 + n, 24 + n] // shadow: the table, darker
+        else c = [70 + n, 55 + n, 44 + n] // brown table
+        photo.data.set(c.map((v) => Math.max(0, Math.min(255, v))), (y * W + x) * 4)
+      }
+    }
+    const found = findPaper(photo)
+    expect(found).not.toBeNull()
+    for (const k of ['tl', 'tr', 'br', 'bl'] as const) {
+      expect(Math.abs(found![k].x - corners[k].x)).toBeLessThan(12)
+      expect(Math.abs(found![k].y - corners[k].y)).toBeLessThan(12)
+    }
+  })
+
   it('finds the paper when a shadow cuts off one of its corners', () => {
     const W = 800
     const H = 1000

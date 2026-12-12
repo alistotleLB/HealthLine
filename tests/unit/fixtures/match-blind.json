@@ -1,0 +1,2490 @@
+[
+ {
+  "label": "WBC",
+  "unit": "10^3/µL",
+  "section": "HEMATOLOGY",
+  "lang": "en",
+  "expect": "wbc",
+  "why": "Standard CBC abbreviation for white cell count"
+ },
+ {
+  "label": "Globules blancs",
+  "unit": "/mm3",
+  "section": "NUMERATION FORMULE SANGUINE",
+  "lang": "fr",
+  "expect": "wbc",
+  "why": "French name for white blood cells"
+ },
+ {
+  "label": "LEUCOCYTES",
+  "unit": "10^3/µL",
+  "section": "Hémogramme",
+  "lang": "fr",
+  "expect": "wbc",
+  "why": "All-caps French leukocyte count in CBC"
+ },
+ {
+  "label": "RBC",
+  "unit": "10^6/µL",
+  "section": "COMPLETE BLOOD COUNT",
+  "lang": "en",
+  "expect": "rbc",
+  "why": "Red cell count abbreviation in CBC"
+ },
+ {
+  "label": "Hématies",
+  "unit": "10^6/mm3",
+  "section": "NUMERATION FORMULE SANGUINE",
+  "lang": "fr",
+  "expect": "rbc",
+  "why": "French red cells in blood count section"
+ },
+ {
+  "label": "Hemoglobin (Hb)",
+  "unit": "g/dL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "haemoglobin",
+  "why": "US spelling with bracketed abbreviation"
+ },
+ {
+  "label": "HGB",
+  "unit": "g/dL",
+  "section": "HEMATOLOGY",
+  "lang": "en",
+  "expect": "haemoglobin",
+  "why": "Analyser abbreviation for haemoglobin"
+ },
+ {
+  "label": "Hemoglobine",
+  "unit": "g/dl",
+  "section": "Hémogramme",
+  "lang": "fr",
+  "expect": "haemoglobin",
+  "why": "French haemoglobin missing accent"
+ },
+ {
+  "label": "Hematocrit (HCT)",
+  "unit": "%",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "haematocrit",
+  "why": "US spelling of haematocrit"
+ },
+ {
+  "label": "Hématocrite",
+  "unit": "%",
+  "section": "NFS",
+  "lang": "fr",
+  "expect": "haematocrit",
+  "why": "French haematocrit"
+ },
+ {
+  "label": "MCV",
+  "unit": "fL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "mcv",
+  "why": "Mean corpuscular volume abbreviation"
+ },
+ {
+  "label": "V.G.M.",
+  "unit": "fl",
+  "section": "NFS",
+  "lang": "fr",
+  "expect": "mcv",
+  "why": "French VGM equals mean cell volume"
+ },
+ {
+  "label": "TCMH",
+  "unit": "pg",
+  "section": "NFS",
+  "lang": "fr",
+  "expect": "mch",
+  "why": "French mean corpuscular haemoglobin"
+ },
+ {
+  "label": "CCMH",
+  "unit": "g/dL",
+  "section": "NFS",
+  "lang": "fr",
+  "expect": "mchc",
+  "why": "French mean corpuscular haemoglobin concentration"
+ },
+ {
+  "label": "MCHC",
+  "unit": "g/dL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "mchc",
+  "why": "Standard MCHC"
+ },
+ {
+  "label": "RDW-CV",
+  "unit": "%",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "rdw",
+  "why": "RDW reported as CV percent"
+ },
+ {
+  "label": "RDW-SD",
+  "unit": "fL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "rdw-sd",
+  "why": "RDW reported as SD in fL"
+ },
+ {
+  "label": "IDR",
+  "unit": "%",
+  "section": "NFS",
+  "lang": "fr",
+  "expect": "rdw",
+  "why": "French indice de distribution, CV percent"
+ },
+ {
+  "label": "Platelet count",
+  "unit": "10^3/µL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "platelets",
+  "why": "Plain platelet count"
+ },
+ {
+  "label": "PLAQUETTES",
+  "unit": "/mm3",
+  "section": "NUMERATION FORMULE SANGUINE",
+  "lang": "fr",
+  "expect": "platelets",
+  "why": "French platelets all caps"
+ },
+ {
+  "label": "VPM",
+  "unit": "fL",
+  "section": "NFS",
+  "lang": "fr",
+  "expect": "mpv",
+  "why": "French mean platelet volume"
+ },
+ {
+  "label": "MPV",
+  "unit": "fL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "mpv",
+  "why": "Mean platelet volume"
+ },
+ {
+  "label": "PDW",
+  "unit": "fL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "pdw",
+  "why": "Platelet distribution width in fL"
+ },
+ {
+  "label": "PCT",
+  "unit": "%",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "plateletcrit",
+  "why": "PCT with percent in CBC is plateletcrit"
+ },
+ {
+  "label": "P-LCR",
+  "unit": "%",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "p-lcr",
+  "why": "Platelet large cell ratio"
+ },
+ {
+  "label": "Neutrophils",
+  "unit": "%",
+  "section": "DIFFERENTIAL",
+  "lang": "en",
+  "expect": "neutrophils-pct",
+  "why": "Percent unit means relative count"
+ },
+ {
+  "label": "Neutrophils",
+  "unit": "10^3/µL",
+  "section": "DIFFERENTIAL",
+  "lang": "en",
+  "expect": "neutrophils-abs",
+  "why": "Count unit means absolute neutrophils"
+ },
+ {
+  "label": "Neutrophils",
+  "unit": null,
+  "section": null,
+  "lang": "en",
+  "expect": "ask",
+  "why": "No unit or section to tell absolute or percent"
+ },
+ {
+  "label": "PNN",
+  "unit": "%",
+  "section": "Formule leucocytaire",
+  "lang": "fr",
+  "expect": "neutrophils-pct",
+  "why": "Polynucléaires neutrophiles in percent"
+ },
+ {
+  "label": "Polynucléaires neutrophiles",
+  "unit": "/mm3",
+  "section": "Formule leucocytaire",
+  "lang": "fr",
+  "expect": "neutrophils-abs",
+  "why": "Per mm3 means absolute count"
+ },
+ {
+  "label": "Lymphocytes",
+  "unit": "%",
+  "section": "DIFFERENTIAL COUNT",
+  "lang": "en",
+  "expect": "lymphocytes-pct",
+  "why": "Percent lymphocytes"
+ },
+ {
+  "label": "LYM#",
+  "unit": "10^3/µL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "lymphocytes-abs",
+  "why": "Analyser hash suffix means absolute"
+ },
+ {
+  "label": "MONO%",
+  "unit": "%",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "monocytes-pct",
+  "why": "Analyser percent monocytes"
+ },
+ {
+  "label": "Monocytes",
+  "unit": "/mm3",
+  "section": "Formule leucocytaire",
+  "lang": "fr",
+  "expect": "monocytes-abs",
+  "why": "Per mm3 means absolute monocytes"
+ },
+ {
+  "label": "Eosinophils",
+  "unit": "%",
+  "section": "DIFFERENTIAL",
+  "lang": "en",
+  "expect": "eosinophils-pct",
+  "why": "Percent eosinophils"
+ },
+ {
+  "label": "Polynucléaires éosinophiles",
+  "unit": "/mm3",
+  "section": "Formule leucocytaire",
+  "lang": "fr",
+  "expect": "eosinophils-abs",
+  "why": "French eosinophils absolute"
+ },
+ {
+  "label": "Basophiles",
+  "unit": "%",
+  "section": "Formule leucocytaire",
+  "lang": "fr",
+  "expect": "basophils-pct",
+  "why": "French basophils percent"
+ },
+ {
+  "label": "BASO#",
+  "unit": "10^3/µL",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "basophils-abs",
+  "why": "Analyser absolute basophils"
+ },
+ {
+  "label": "IG%",
+  "unit": "%",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "ig-pct",
+  "why": "Immature granulocytes percent"
+ },
+ {
+  "label": "NRBC",
+  "unit": "/100 WBC",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "nrbc-pct",
+  "why": "Nucleated red cells per 100 white cells"
+ },
+ {
+  "label": "LUC",
+  "unit": "%",
+  "section": "CBC",
+  "lang": "en",
+  "expect": "luc-pct",
+  "why": "Large unstained cells on Siemens analysers"
+ },
+ {
+  "label": "Reticulocytes",
+  "unit": "%",
+  "section": "HEMATOLOGY",
+  "lang": "en",
+  "expect": "reticulocytes-pct",
+  "why": "Reticulocyte percentage"
+ },
+ {
+  "label": "Reticulocyte count, absolute",
+  "unit": "10^3/µL",
+  "section": "HEMATOLOGY",
+  "lang": "en",
+  "expect": "reticulocytes-abs",
+  "why": "Explicit absolute reticulocytes"
+ },
+ {
+  "label": "ESR 1st hour (Westergren)",
+  "unit": "mm/h",
+  "section": "HEMATOLOGY",
+  "lang": "en",
+  "expect": "esr",
+  "why": "Sedimentation rate first hour"
+ },
+ {
+  "label": "VS 1ère heure",
+  "unit": "mm",
+  "section": "Vitesse de sédimentation",
+  "lang": "fr",
+  "expect": "esr",
+  "why": "French ESR first hour"
+ },
+ {
+  "label": "VS 2ème heure",
+  "unit": "mm",
+  "section": "Vitesse de sédimentation",
+  "lang": "fr",
+  "expect": "none",
+  "why": "Second-hour ESR reading not in list"
+ },
+ {
+  "label": "Blood Group (ABO)",
+  "unit": null,
+  "section": "BLOOD GROUP",
+  "lang": "en",
+  "expect": "blood-group",
+  "why": "ABO grouping"
+ },
+ {
+  "label": "Rhésus (D)",
+  "unit": null,
+  "section": "Groupage sanguin",
+  "lang": "fr",
+  "expect": "rh-factor",
+  "why": "French Rh D factor"
+ },
+ {
+  "label": "G6PD activity",
+  "unit": "U/g Hb",
+  "section": "HEMATOLOGY",
+  "lang": "en",
+  "expect": "g6pd",
+  "why": "G6PD enzyme activity"
+ },
+ {
+  "label": "HbA2",
+  "unit": "%",
+  "section": "HEMOGLOBIN ELECTROPHORESIS",
+  "lang": "en",
+  "expect": "hba2",
+  "why": "Haemoglobin A2 fraction"
+ },
+ {
+  "label": "Hb F",
+  "unit": "%",
+  "section": "HEMOGLOBIN ELECTROPHORESIS",
+  "lang": "en",
+  "expect": "hbf",
+  "why": "Fetal haemoglobin fraction"
+ },
+ {
+  "label": "Hb A",
+  "unit": "%",
+  "section": "HEMOGLOBIN ELECTROPHORESIS",
+  "lang": "en",
+  "expect": "hba",
+  "why": "Adult haemoglobin fraction, not HbA1c"
+ },
+ {
+  "label": "HbS",
+  "unit": "%",
+  "section": "Electrophorèse de l'hémoglobine",
+  "lang": "fr",
+  "expect": "hbs",
+  "why": "Sickle haemoglobin fraction"
+ },
+ {
+  "label": "Glucose",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "ask",
+  "why": "No fasting or random note printed"
+ },
+ {
+  "label": "Fasting Blood Sugar (FBS)",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "glucose-fasting",
+  "why": "FBS means fasting glucose"
+ },
+ {
+  "label": "Glycémie à jeun",
+  "unit": "g/L",
+  "section": "Biochimie sanguine",
+  "lang": "fr",
+  "expect": "glucose-fasting",
+  "why": "French fasting glucose"
+ },
+ {
+  "label": "Random blood sugar",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "glucose-random",
+  "why": "RBS means random glucose"
+ },
+ {
+  "label": "Glucose 2h post prandial",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "glucose-pp",
+  "why": "Two hours after a meal"
+ },
+ {
+  "label": "OGTT - 120 min",
+  "unit": "mg/dL",
+  "section": "ORAL GLUCOSE TOLERANCE TEST",
+  "lang": "en",
+  "expect": "ogtt-2h",
+  "why": "Two-hour OGTT sample"
+ },
+ {
+  "label": "HGPO 60 min",
+  "unit": "g/L",
+  "section": "Hyperglycémie provoquée",
+  "lang": "fr",
+  "expect": "ogtt-1h",
+  "why": "French OGTT one-hour sample"
+ },
+ {
+  "label": "Glucose challenge test (50 g, 1 h)",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "glucose-challenge",
+  "why": "O'Sullivan 50 g screening test"
+ },
+ {
+  "label": "HbA1c (Glycated Hemoglobin)",
+  "unit": "%",
+  "section": "DIABETES",
+  "lang": "en",
+  "expect": "hba1c",
+  "why": "Glycated haemoglobin"
+ },
+ {
+  "label": "Hémoglobine glyquée",
+  "unit": "%",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "hba1c",
+  "why": "French glycated haemoglobin"
+ },
+ {
+  "label": "Insulin",
+  "unit": "µIU/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "ask",
+  "why": "Fasting or post-load not stated"
+ },
+ {
+  "label": "Insuline à jeun",
+  "unit": "µUI/mL",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "insulin-fasting",
+  "why": "French fasting insulin"
+ },
+ {
+  "label": "C-Peptide",
+  "unit": "ng/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "c-peptide",
+  "why": "C-peptide"
+ },
+ {
+  "label": "HOMA-IR",
+  "unit": null,
+  "section": "DIABETES",
+  "lang": "en",
+  "expect": "homa-ir",
+  "why": "Insulin resistance index"
+ },
+ {
+  "label": "Creatinine",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "creatinine",
+  "why": "Serum creatinine in chemistry section"
+ },
+ {
+  "label": "Créatinine sérique",
+  "unit": "mg/L",
+  "section": "Biochimie sanguine",
+  "lang": "fr",
+  "expect": "creatinine",
+  "why": "French serum creatinine"
+ },
+ {
+  "label": "Creatinin",
+  "unit": "mg/dL",
+  "section": "KIDNEY FUNCTION",
+  "lang": "en",
+  "expect": "creatinine",
+  "why": "Misspelled serum creatinine"
+ },
+ {
+  "label": "eGFR (CKD-EPI)",
+  "unit": "mL/min/1.73m²",
+  "section": "KIDNEY FUNCTION",
+  "lang": "en",
+  "expect": "egfr",
+  "why": "Estimated GFR by CKD-EPI"
+ },
+ {
+  "label": "DFG estimé (MDRD)",
+  "unit": "mL/min/1,73m²",
+  "section": "Fonction rénale",
+  "lang": "fr",
+  "expect": "egfr",
+  "why": "French estimated GFR"
+ },
+ {
+  "label": "Creatinine clearance",
+  "unit": "mL/min",
+  "section": "24 HOURS URINE",
+  "lang": "en",
+  "expect": "creatinine-clearance",
+  "why": "Measured creatinine clearance"
+ },
+ {
+  "label": "Urea",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "urea",
+  "why": "Serum urea"
+ },
+ {
+  "label": "Urée",
+  "unit": "g/L",
+  "section": "Biochimie sanguine",
+  "lang": "fr",
+  "expect": "urea",
+  "why": "French serum urea in g/L"
+ },
+ {
+  "label": "BUN",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "bun",
+  "why": "Blood urea nitrogen"
+ },
+ {
+  "label": "BUN/Creatinine Ratio",
+  "unit": null,
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "bun-creatinine-ratio",
+  "why": "Ratio printed explicitly"
+ },
+ {
+  "label": "Uric Acid",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "uric-acid",
+  "why": "Serum uric acid"
+ },
+ {
+  "label": "Acide urique",
+  "unit": "mg/L",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "uric-acid",
+  "why": "French serum uric acid"
+ },
+ {
+  "label": "Cystatin C",
+  "unit": "mg/L",
+  "section": "KIDNEY FUNCTION",
+  "lang": "en",
+  "expect": "cystatin-c",
+  "why": "Cystatin C"
+ },
+ {
+  "label": "Sodium (Na+)",
+  "unit": "mmol/L",
+  "section": "ELECTROLYTES",
+  "lang": "en",
+  "expect": "sodium",
+  "why": "Serum sodium"
+ },
+ {
+  "label": "Potasium",
+  "unit": "mEq/L",
+  "section": "ELECTROLYTES",
+  "lang": "en",
+  "expect": "potassium",
+  "why": "Misspelled serum potassium"
+ },
+ {
+  "label": "K+",
+  "unit": "mmol/L",
+  "section": "Ionogramme sanguin",
+  "lang": "fr",
+  "expect": "potassium",
+  "why": "Ion symbol in French electrolyte panel"
+ },
+ {
+  "label": "Chlorures",
+  "unit": "mmol/L",
+  "section": "Ionogramme sanguin",
+  "lang": "fr",
+  "expect": "chloride",
+  "why": "French chloride"
+ },
+ {
+  "label": "Bicarbonates (HCO3-)",
+  "unit": "mmol/L",
+  "section": "Ionogramme sanguin",
+  "lang": "fr",
+  "expect": "bicarbonate",
+  "why": "French bicarbonate"
+ },
+ {
+  "label": "Calcium",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "calcium",
+  "why": "Total serum calcium by default"
+ },
+ {
+  "label": "Calcium ionisé",
+  "unit": "mmol/L",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "calcium-ionised",
+  "why": "French ionised calcium"
+ },
+ {
+  "label": "Corrected Calcium",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "calcium-corrected",
+  "why": "Albumin-corrected calcium"
+ },
+ {
+  "label": "Magnesium (Mg)",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "magnesium",
+  "why": "Serum magnesium"
+ },
+ {
+  "label": "Phosphore",
+  "unit": "mg/L",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "phosphorus",
+  "why": "French serum phosphorus"
+ },
+ {
+  "label": "Anion Gap",
+  "unit": "mmol/L",
+  "section": "ELECTROLYTES",
+  "lang": "en",
+  "expect": "anion-gap",
+  "why": "Anion gap"
+ },
+ {
+  "label": "Osmolalité sérique",
+  "unit": "mOsm/kg",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "osmolality",
+  "why": "French serum osmolality"
+ },
+ {
+  "label": "Lactate",
+  "unit": "mmol/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "lactate",
+  "why": "Plasma lactate"
+ },
+ {
+  "label": "ALT (SGPT)",
+  "unit": "U/L",
+  "section": "LIVER FUNCTION TESTS",
+  "lang": "en",
+  "expect": "alt",
+  "why": "ALT with old SGPT name"
+ },
+ {
+  "label": "SGPT",
+  "unit": "U/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "alt",
+  "why": "Old name for ALT"
+ },
+ {
+  "label": "TGP (ALAT)",
+  "unit": "UI/L",
+  "section": "Bilan hépatique",
+  "lang": "fr",
+  "expect": "alt",
+  "why": "French transaminase TGP equals ALT"
+ },
+ {
+  "label": "SGOT",
+  "unit": "U/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "ast",
+  "why": "Old name for AST"
+ },
+ {
+  "label": "ASAT (TGO)",
+  "unit": "UI/L",
+  "section": "Bilan hépatique",
+  "lang": "fr",
+  "expect": "ast",
+  "why": "French AST"
+ },
+ {
+  "label": "Alkaline Phosphatase",
+  "unit": "U/L",
+  "section": "LIVER FUNCTION TESTS",
+  "lang": "en",
+  "expect": "alp",
+  "why": "Alkaline phosphatase"
+ },
+ {
+  "label": "Phosphatases alcalines (PAL)",
+  "unit": "UI/L",
+  "section": "Bilan hépatique",
+  "lang": "fr",
+  "expect": "alp",
+  "why": "French alkaline phosphatase"
+ },
+ {
+  "label": "Gamma GT",
+  "unit": "U/L",
+  "section": "LIVER FUNCTION TESTS",
+  "lang": "en",
+  "expect": "ggt",
+  "why": "Gamma glutamyl transferase"
+ },
+ {
+  "label": "γ-GT",
+  "unit": "UI/L",
+  "section": "Bilan hépatique",
+  "lang": "fr",
+  "expect": "ggt",
+  "why": "Greek gamma GGT"
+ },
+ {
+  "label": "Bilirubin, Total",
+  "unit": "mg/dL",
+  "section": "LIVER FUNCTION TESTS",
+  "lang": "en",
+  "expect": "bilirubin-total",
+  "why": "Total bilirubin"
+ },
+ {
+  "label": "Bilirubine totale",
+  "unit": "mg/L",
+  "section": "Bilan hépatique",
+  "lang": "fr",
+  "expect": "bilirubin-total",
+  "why": "French total bilirubin"
+ },
+ {
+  "label": "Direct Bilirubin",
+  "unit": "mg/dL",
+  "section": "LIVER FUNCTION TESTS",
+  "lang": "en",
+  "expect": "bilirubin-direct",
+  "why": "Direct bilirubin"
+ },
+ {
+  "label": "Bilirubine conjuguée",
+  "unit": "mg/L",
+  "section": "Bilan hépatique",
+  "lang": "fr",
+  "expect": "bilirubin-direct",
+  "why": "Conjugated equals direct bilirubin"
+ },
+ {
+  "label": "Indirect Bilirubin",
+  "unit": "mg/dL",
+  "section": "LIVER FUNCTION TESTS",
+  "lang": "en",
+  "expect": "bilirubin-indirect",
+  "why": "Indirect bilirubin"
+ },
+ {
+  "label": "Bilirubin",
+  "unit": "mg/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "ask",
+  "why": "Total or direct not stated"
+ },
+ {
+  "label": "LDH",
+  "unit": "U/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "ldh",
+  "why": "Lactate dehydrogenase"
+ },
+ {
+  "label": "CPK",
+  "unit": "U/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "ck",
+  "why": "CPK is creatine kinase"
+ },
+ {
+  "label": "CK-MB",
+  "unit": "U/L",
+  "section": "CARDIAC MARKERS",
+  "lang": "en",
+  "expect": "ck-mb",
+  "why": "Activity units mean CK-MB activity"
+ },
+ {
+  "label": "CK-MB mass",
+  "unit": "ng/mL",
+  "section": "CARDIAC MARKERS",
+  "lang": "en",
+  "expect": "ck-mb-mass",
+  "why": "Mass assay in ng/mL"
+ },
+ {
+  "label": "Total Protein",
+  "unit": "g/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "total-protein",
+  "why": "Serum total protein"
+ },
+ {
+  "label": "Protéines totales",
+  "unit": "g/L",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "total-protein",
+  "why": "French serum total protein"
+ },
+ {
+  "label": "Albumin",
+  "unit": "g/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "albumin",
+  "why": "Serum albumin in chemistry"
+ },
+ {
+  "label": "Globulin",
+  "unit": "g/dL",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "globulin",
+  "why": "Calculated serum globulin"
+ },
+ {
+  "label": "A/G Ratio",
+  "unit": null,
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "ag-ratio",
+  "why": "Albumin to globulin ratio"
+ },
+ {
+  "label": "Albumine",
+  "unit": "g/dL",
+  "section": "ELECTROPHORESE DES PROTEINES",
+  "lang": "fr",
+  "expect": "spep-albumin",
+  "why": "Albumin fraction on electrophoresis"
+ },
+ {
+  "label": "Gamma globulines",
+  "unit": "g/dL",
+  "section": "ELECTROPHORESE DES PROTEINES",
+  "lang": "fr",
+  "expect": "spep-gamma",
+  "why": "Gamma fraction on electrophoresis"
+ },
+ {
+  "label": "Alpha 2 globulin",
+  "unit": "g/dL",
+  "section": "SERUM PROTEIN ELECTROPHORESIS",
+  "lang": "en",
+  "expect": "spep-alpha2",
+  "why": "Alpha-2 fraction"
+ },
+ {
+  "label": "Ammonia",
+  "unit": "µmol/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "ammonia",
+  "why": "Plasma ammonia"
+ },
+ {
+  "label": "Amylase",
+  "unit": "U/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "amylase",
+  "why": "Serum amylase"
+ },
+ {
+  "label": "Lipase",
+  "unit": "U/L",
+  "section": "CHEMISTRY",
+  "lang": "en",
+  "expect": "lipase",
+  "why": "Serum lipase"
+ },
+ {
+  "label": "Amylase urinaire",
+  "unit": "UI/L",
+  "section": "Biochimie urinaire",
+  "lang": "fr",
+  "expect": "none",
+  "why": "Urine amylase not in list"
+ },
+ {
+  "label": "Cholesterol, total",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "cholesterol-total",
+  "why": "Total cholesterol"
+ },
+ {
+  "label": "Cholestérol total",
+  "unit": "g/L",
+  "section": "Bilan lipidique",
+  "lang": "fr",
+  "expect": "cholesterol-total",
+  "why": "French total cholesterol"
+ },
+ {
+  "label": "Cholestrol",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "cholesterol-total",
+  "why": "Misspelled bare cholesterol in lipid panel"
+ },
+ {
+  "label": "HDL-Cholesterol",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "hdl",
+  "why": "HDL cholesterol"
+ },
+ {
+  "label": "HDL-C",
+  "unit": "g/L",
+  "section": "Bilan lipidique",
+  "lang": "fr",
+  "expect": "hdl",
+  "why": "HDL abbreviation"
+ },
+ {
+  "label": "LDL-Cholesterol (calculated)",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "ldl",
+  "why": "Friedewald calculated LDL"
+ },
+ {
+  "label": "LDL direct",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "ldl-direct",
+  "why": "Directly measured LDL"
+ },
+ {
+  "label": "Triglycérides",
+  "unit": "g/L",
+  "section": "Bilan lipidique",
+  "lang": "fr",
+  "expect": "triglycerides",
+  "why": "French triglycerides"
+ },
+ {
+  "label": "Trigycerides",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "triglycerides",
+  "why": "Misspelled triglycerides"
+ },
+ {
+  "label": "VLDL",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "vldl",
+  "why": "VLDL cholesterol"
+ },
+ {
+  "label": "Non-HDL Cholesterol",
+  "unit": "mg/dL",
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "non-hdl",
+  "why": "Non-HDL cholesterol"
+ },
+ {
+  "label": "Chol/HDL Ratio",
+  "unit": null,
+  "section": "LIPID PROFILE",
+  "lang": "en",
+  "expect": "chol-hdl-ratio",
+  "why": "Total to HDL ratio"
+ },
+ {
+  "label": "Apo B",
+  "unit": "mg/dL",
+  "section": "LIPIDS",
+  "lang": "en",
+  "expect": "apob",
+  "why": "Apolipoprotein B"
+ },
+ {
+  "label": "Lp(a)",
+  "unit": "mg/dL",
+  "section": "LIPIDS",
+  "lang": "en",
+  "expect": "lpa",
+  "why": "Lipoprotein little a"
+ },
+ {
+  "label": "Serum Iron",
+  "unit": "µg/dL",
+  "section": "IRON STUDIES",
+  "lang": "en",
+  "expect": "iron",
+  "why": "Serum iron"
+ },
+ {
+  "label": "Fer sérique",
+  "unit": "µg/dL",
+  "section": "Bilan martial",
+  "lang": "fr",
+  "expect": "iron",
+  "why": "French serum iron"
+ },
+ {
+  "label": "TIBC",
+  "unit": "µg/dL",
+  "section": "IRON STUDIES",
+  "lang": "en",
+  "expect": "tibc",
+  "why": "Total iron binding capacity"
+ },
+ {
+  "label": "UIBC",
+  "unit": "µg/dL",
+  "section": "IRON STUDIES",
+  "lang": "en",
+  "expect": "uibc",
+  "why": "Unsaturated iron binding capacity"
+ },
+ {
+  "label": "Coefficient de saturation de la transferrine",
+  "unit": "%",
+  "section": "Bilan martial",
+  "lang": "fr",
+  "expect": "transferrin-saturation",
+  "why": "French transferrin saturation"
+ },
+ {
+  "label": "Transferrin",
+  "unit": "mg/dL",
+  "section": "IRON STUDIES",
+  "lang": "en",
+  "expect": "transferrin",
+  "why": "Transferrin"
+ },
+ {
+  "label": "Ferritine",
+  "unit": "ng/mL",
+  "section": "Bilan martial",
+  "lang": "fr",
+  "expect": "ferritin",
+  "why": "French ferritin"
+ },
+ {
+  "label": "sTfR",
+  "unit": "mg/L",
+  "section": "IRON STUDIES",
+  "lang": "en",
+  "expect": "stfr",
+  "why": "Soluble transferrin receptor"
+ },
+ {
+  "label": "TSH 3ème génération",
+  "unit": "µUI/mL",
+  "section": "Bilan thyroïdien",
+  "lang": "fr",
+  "expect": "tsh",
+  "why": "Third-generation TSH"
+ },
+ {
+  "label": "TSH (ultrasensitive)",
+  "unit": "µIU/mL",
+  "section": "THYROID FUNCTION",
+  "lang": "en",
+  "expect": "tsh",
+  "why": "Ultrasensitive TSH"
+ },
+ {
+  "label": "FT4",
+  "unit": "ng/dL",
+  "section": "THYROID FUNCTION",
+  "lang": "en",
+  "expect": "ft4",
+  "why": "Free T4"
+ },
+ {
+  "label": "T4L",
+  "unit": "pmol/L",
+  "section": "Bilan thyroïdien",
+  "lang": "fr",
+  "expect": "ft4",
+  "why": "French free T4"
+ },
+ {
+  "label": "Free T3",
+  "unit": "pg/mL",
+  "section": "THYROID FUNCTION",
+  "lang": "en",
+  "expect": "ft3",
+  "why": "Free T3"
+ },
+ {
+  "label": "T3 Total",
+  "unit": "ng/dL",
+  "section": "THYROID FUNCTION",
+  "lang": "en",
+  "expect": "t3-total",
+  "why": "Total T3"
+ },
+ {
+  "label": "T4",
+  "unit": "µg/dL",
+  "section": "THYROID FUNCTION",
+  "lang": "en",
+  "expect": "t4-total",
+  "why": "Plain T4 in µg/dL is total T4"
+ },
+ {
+  "label": "Anti-TPO",
+  "unit": "IU/mL",
+  "section": "THYROID ANTIBODIES",
+  "lang": "en",
+  "expect": "anti-tpo",
+  "why": "Thyroid peroxidase antibodies"
+ },
+ {
+  "label": "Anti-microsomal antibodies",
+  "unit": "IU/mL",
+  "section": "THYROID",
+  "lang": "en",
+  "expect": "anti-tpo",
+  "why": "Old name for anti-TPO"
+ },
+ {
+  "label": "Anticorps anti-thyroglobuline",
+  "unit": "UI/mL",
+  "section": "Bilan thyroïdien",
+  "lang": "fr",
+  "expect": "anti-tg",
+  "why": "French anti-thyroglobulin antibodies"
+ },
+ {
+  "label": "TRAK",
+  "unit": "UI/L",
+  "section": "Bilan thyroïdien",
+  "lang": "fr",
+  "expect": "trab",
+  "why": "TSH receptor antibodies"
+ },
+ {
+  "label": "Thyroglobulin",
+  "unit": "ng/mL",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "thyroglobulin",
+  "why": "Thyroglobulin protein, not antibody"
+ },
+ {
+  "label": "25-OH Vitamin D Total (D2+D3)",
+  "unit": "ng/mL",
+  "section": "VITAMINS",
+  "lang": "en",
+  "expect": "vitamin-d",
+  "why": "25-hydroxy vitamin D"
+ },
+ {
+  "label": "Vitamine D",
+  "unit": "ng/mL",
+  "section": "Vitamines",
+  "lang": "fr",
+  "expect": "vitamin-d",
+  "why": "Bare vitamin D conventionally means 25-OH"
+ },
+ {
+  "label": "1,25-Dihydroxyvitamin D",
+  "unit": "pg/mL",
+  "section": "VITAMINS",
+  "lang": "en",
+  "expect": "vitamin-d-125",
+  "why": "Active vitamin D form"
+ },
+ {
+  "label": "Vitamin B12 (Cobalamin)",
+  "unit": "pg/mL",
+  "section": "VITAMINS",
+  "lang": "en",
+  "expect": "vitamin-b12",
+  "why": "Vitamin B12"
+ },
+ {
+  "label": "Folic Acid",
+  "unit": "ng/mL",
+  "section": "VITAMINS",
+  "lang": "en",
+  "expect": "folate",
+  "why": "Serum folate"
+ },
+ {
+  "label": "Folates érythrocytaires",
+  "unit": "ng/mL",
+  "section": "Vitamines",
+  "lang": "fr",
+  "expect": "folate-rbc",
+  "why": "French red cell folate"
+ },
+ {
+  "label": "Vitamin B6 (PLP)",
+  "unit": "nmol/L",
+  "section": "VITAMINS",
+  "lang": "en",
+  "expect": "vitamin-b6",
+  "why": "Vitamin B6"
+ },
+ {
+  "label": "Zinc",
+  "unit": "µg/dL",
+  "section": "TRACE ELEMENTS",
+  "lang": "en",
+  "expect": "zinc",
+  "why": "Serum zinc"
+ },
+ {
+  "label": "Testosterone",
+  "unit": "ng/dL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "testosterone-total",
+  "why": "Plain testosterone conventionally means total"
+ },
+ {
+  "label": "Free Testosterone",
+  "unit": "pg/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "testosterone-free",
+  "why": "Measured free testosterone"
+ },
+ {
+  "label": "Free testosterone (calculated)",
+  "unit": "pg/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "testosterone-free-calc",
+  "why": "Calculated free testosterone"
+ },
+ {
+  "label": "FAI (Free Androgen Index)",
+  "unit": "%",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "free-androgen-index",
+  "why": "Free androgen index"
+ },
+ {
+  "label": "SHBG",
+  "unit": "nmol/L",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "shbg",
+  "why": "Sex hormone binding globulin"
+ },
+ {
+  "label": "Estradiol (E2)",
+  "unit": "pg/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "estradiol",
+  "why": "Oestradiol"
+ },
+ {
+  "label": "Progestérone",
+  "unit": "ng/mL",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "progesterone",
+  "why": "French progesterone"
+ },
+ {
+  "label": "LH",
+  "unit": "mIU/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "lh",
+  "why": "Luteinising hormone"
+ },
+ {
+  "label": "FSH",
+  "unit": "mUI/mL",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "fsh",
+  "why": "Follicle stimulating hormone"
+ },
+ {
+  "label": "Prolactine",
+  "unit": "ng/mL",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "prolactin",
+  "why": "French prolactin"
+ },
+ {
+  "label": "Cortisol 8h",
+  "unit": "µg/dL",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "cortisol",
+  "why": "Morning cortisol"
+ },
+ {
+  "label": "Cortisol (4 PM)",
+  "unit": "µg/dL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "cortisol-pm",
+  "why": "Afternoon or evening cortisol"
+ },
+ {
+  "label": "Cortisol libre urinaire des 24h",
+  "unit": "µg/24h",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "cortisol-urine-24h",
+  "why": "24-hour urine free cortisol"
+ },
+ {
+  "label": "DHEA-SO4",
+  "unit": "µg/dL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "dhea-s",
+  "why": "DHEA sulphate"
+ },
+ {
+  "label": "DHEA",
+  "unit": "ng/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "none",
+  "why": "Unsulphated DHEA not in list"
+ },
+ {
+  "label": "AMH (Anti-Müllerian Hormone)",
+  "unit": "ng/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "amh",
+  "why": "Anti-Mullerian hormone"
+ },
+ {
+  "label": "17-OH Progesterone",
+  "unit": "ng/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "17-oh-progesterone",
+  "why": "17-hydroxyprogesterone"
+ },
+ {
+  "label": "Delta-4-androstènedione",
+  "unit": "ng/mL",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "androstenedione",
+  "why": "French androstenedione"
+ },
+ {
+  "label": "PTH intacte",
+  "unit": "pg/mL",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "pth",
+  "why": "Intact parathyroid hormone"
+ },
+ {
+  "label": "IGF-1 (Somatomedin C)",
+  "unit": "ng/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "igf-1",
+  "why": "IGF-1"
+ },
+ {
+  "label": "Activité rénine plasmatique",
+  "unit": "ng/mL/h",
+  "section": "Hormonologie",
+  "lang": "fr",
+  "expect": "renin-activity",
+  "why": "Plasma renin activity"
+ },
+ {
+  "label": "Renin",
+  "unit": null,
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "ask",
+  "why": "Direct concentration or activity not stated"
+ },
+ {
+  "label": "Aldosterone",
+  "unit": "ng/dL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "aldosterone",
+  "why": "Plasma aldosterone"
+ },
+ {
+  "label": "Beta HCG (quantitative)",
+  "unit": "mIU/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "beta-hcg",
+  "why": "Serum quantitative beta-hCG"
+ },
+ {
+  "label": "Pregnancy test (urine)",
+  "unit": null,
+  "section": "URINE",
+  "lang": "en",
+  "expect": "urine-hcg",
+  "why": "Urine hCG test"
+ },
+ {
+  "label": "Free beta-hCG",
+  "unit": "ng/mL",
+  "section": "PRENATAL SCREENING",
+  "lang": "en",
+  "expect": "none",
+  "why": "Free beta subunit not in list"
+ },
+ {
+  "label": "Inhibin B",
+  "unit": "pg/mL",
+  "section": "HORMONES",
+  "lang": "en",
+  "expect": "none",
+  "why": "Inhibin B not in list"
+ },
+ {
+  "label": "PSA",
+  "unit": "ng/mL",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "psa-total",
+  "why": "Plain PSA conventionally means total"
+ },
+ {
+  "label": "PSA libre",
+  "unit": "ng/mL",
+  "section": "Marqueurs tumoraux",
+  "lang": "fr",
+  "expect": "psa-free",
+  "why": "French free PSA"
+ },
+ {
+  "label": "PSA libre/PSA total",
+  "unit": "%",
+  "section": "Marqueurs tumoraux",
+  "lang": "fr",
+  "expect": "psa-ratio",
+  "why": "Free to total PSA ratio"
+ },
+ {
+  "label": "CRP",
+  "unit": "mg/L",
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "crp",
+  "why": "Standard CRP"
+ },
+ {
+  "label": "CRP-us",
+  "unit": "mg/L",
+  "section": "Inflammation",
+  "lang": "fr",
+  "expect": "hs-crp",
+  "why": "Ultrasensible CRP equals hs-CRP"
+ },
+ {
+  "label": "hs-CRP (Cardiac)",
+  "unit": "mg/L",
+  "section": "CARDIAC RISK",
+  "lang": "en",
+  "expect": "hs-crp",
+  "why": "High-sensitivity CRP"
+ },
+ {
+  "label": "PCT",
+  "unit": "ng/mL",
+  "section": "INFLAMMATION",
+  "lang": "en",
+  "expect": "procalcitonin",
+  "why": "PCT in ng/mL is procalcitonin"
+ },
+ {
+  "label": "Troponin I",
+  "unit": null,
+  "section": "CARDIAC MARKERS",
+  "lang": "en",
+  "expect": "ask",
+  "why": "Standard or high-sensitivity not stated"
+ },
+ {
+  "label": "hs-Troponin T",
+  "unit": "ng/L",
+  "section": "CARDIAC MARKERS",
+  "lang": "en",
+  "expect": "troponin-t-hs",
+  "why": "High-sensitivity troponin T"
+ },
+ {
+  "label": "Troponine I ultrasensible",
+  "unit": "ng/L",
+  "section": "Marqueurs cardiaques",
+  "lang": "fr",
+  "expect": "troponin-i-hs",
+  "why": "French high-sensitivity troponin I"
+ },
+ {
+  "label": "NT-proBNP",
+  "unit": "pg/mL",
+  "section": "CARDIAC MARKERS",
+  "lang": "en",
+  "expect": "nt-probnp",
+  "why": "N-terminal proBNP"
+ },
+ {
+  "label": "BNP",
+  "unit": "pg/mL",
+  "section": "CARDIAC MARKERS",
+  "lang": "en",
+  "expect": "bnp",
+  "why": "B-type natriuretic peptide"
+ },
+ {
+  "label": "Homocystéine",
+  "unit": "µmol/L",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "homocysteine",
+  "why": "French homocysteine"
+ },
+ {
+  "label": "Prothrombin Time (PT)",
+  "unit": "sec",
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "pt",
+  "why": "PT in seconds"
+ },
+ {
+  "label": "TP (Taux de prothrombine)",
+  "unit": "%",
+  "section": "Hémostase",
+  "lang": "fr",
+  "expect": "pt-activity",
+  "why": "French prothrombin rate in percent"
+ },
+ {
+  "label": "INR",
+  "unit": null,
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "inr",
+  "why": "International normalised ratio"
+ },
+ {
+  "label": "aPTT",
+  "unit": "sec",
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "aptt",
+  "why": "Activated partial thromboplastin time"
+ },
+ {
+  "label": "TCA",
+  "unit": "s",
+  "section": "Hémostase",
+  "lang": "fr",
+  "expect": "aptt",
+  "why": "French TCA equals aPTT"
+ },
+ {
+  "label": "Fibrinogène",
+  "unit": "g/L",
+  "section": "Hémostase",
+  "lang": "fr",
+  "expect": "fibrinogen",
+  "why": "French fibrinogen"
+ },
+ {
+  "label": "D-Dimer",
+  "unit": "ng/mL FEU",
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "d-dimer",
+  "why": "D-dimer"
+ },
+ {
+  "label": "Bleeding Time (Ivy)",
+  "unit": "min",
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "bleeding-time",
+  "why": "Ivy bleeding time"
+ },
+ {
+  "label": "Thrombin time",
+  "unit": "sec",
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "thrombin-time",
+  "why": "Thrombin time"
+ },
+ {
+  "label": "Antithrombine III",
+  "unit": "%",
+  "section": "Hémostase",
+  "lang": "fr",
+  "expect": "antithrombin",
+  "why": "French antithrombin"
+ },
+ {
+  "label": "Protéine S libre",
+  "unit": "%",
+  "section": "Hémostase",
+  "lang": "fr",
+  "expect": "protein-s-free",
+  "why": "Free protein S antigen"
+ },
+ {
+  "label": "Lupus anticoagulant (dRVVT)",
+  "unit": "ratio",
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "none",
+  "why": "Lupus anticoagulant not in list"
+ },
+ {
+  "label": "Factor VIII activity",
+  "unit": "%",
+  "section": "COAGULATION",
+  "lang": "en",
+  "expect": "none",
+  "why": "Factor VIII not in list"
+ },
+ {
+  "label": "Colour",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-colour",
+  "why": "Urine colour in urinalysis"
+ },
+ {
+  "label": "Aspect",
+  "unit": null,
+  "section": "Examen macroscopique des urines",
+  "lang": "fr",
+  "expect": "urine-appearance",
+  "why": "French urine appearance"
+ },
+ {
+  "label": "Specific Gravity",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-specific-gravity",
+  "why": "Urine specific gravity"
+ },
+ {
+  "label": "pH",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-ph",
+  "why": "pH under urinalysis is urine pH"
+ },
+ {
+  "label": "pH",
+  "unit": null,
+  "section": null,
+  "lang": "en",
+  "expect": "ask",
+  "why": "No section, could be urine or blood"
+ },
+ {
+  "label": "Protein",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-protein",
+  "why": "Dipstick protein under urinalysis"
+ },
+ {
+  "label": "Albumin",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-protein",
+  "why": "Dipstick albumin means urine protein"
+ },
+ {
+  "label": "Glucose",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-glucose",
+  "why": "Dipstick glucose under urinalysis"
+ },
+ {
+  "label": "Corps cétoniques",
+  "unit": null,
+  "section": "Bandelette urinaire",
+  "lang": "fr",
+  "expect": "urine-ketones",
+  "why": "French urine ketones"
+ },
+ {
+  "label": "Blood",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-blood",
+  "why": "Dipstick blood under urinalysis"
+ },
+ {
+  "label": "Hémoglobine",
+  "unit": null,
+  "section": "Bandelette urinaire",
+  "lang": "fr",
+  "expect": "urine-blood",
+  "why": "Haemoglobin on dipstick is urine blood"
+ },
+ {
+  "label": "Nitrites",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-nitrite",
+  "why": "Urine nitrite"
+ },
+ {
+  "label": "Leucocytes",
+  "unit": null,
+  "section": "Bandelette urinaire",
+  "lang": "fr",
+  "expect": "urine-leukocyte-esterase",
+  "why": "Dipstick leukocytes means leukocyte esterase"
+ },
+ {
+  "label": "Bilirubin",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-bilirubin",
+  "why": "Dipstick bilirubin"
+ },
+ {
+  "label": "Urobilinogen",
+  "unit": null,
+  "section": "URINALYSIS",
+  "lang": "en",
+  "expect": "urine-urobilinogen",
+  "why": "Urine urobilinogen"
+ },
+ {
+  "label": "Pus cells",
+  "unit": "/HPF",
+  "section": "MICROSCOPIC EXAMINATION",
+  "lang": "en",
+  "expect": "urine-wbc",
+  "why": "Pus cells are urine white cells"
+ },
+ {
+  "label": "Leucocytes",
+  "unit": "/champ",
+  "section": "Examen cytologique des urines",
+  "lang": "fr",
+  "expect": "urine-wbc",
+  "why": "Microscopic leukocytes per field"
+ },
+ {
+  "label": "RBCs",
+  "unit": "/HPF",
+  "section": "MICROSCOPIC EXAMINATION",
+  "lang": "en",
+  "expect": "urine-rbc",
+  "why": "Urine red cells per HPF"
+ },
+ {
+  "label": "Epithelial cells",
+  "unit": null,
+  "section": "MICROSCOPIC EXAMINATION",
+  "lang": "en",
+  "expect": "urine-epithelial-cells",
+  "why": "Urine epithelial cells"
+ },
+ {
+  "label": "Cylindres",
+  "unit": null,
+  "section": "Examen cytologique des urines",
+  "lang": "fr",
+  "expect": "urine-casts",
+  "why": "French urine casts"
+ },
+ {
+  "label": "Cristaux",
+  "unit": null,
+  "section": "Examen cytologique des urines",
+  "lang": "fr",
+  "expect": "urine-crystals",
+  "why": "French urine crystals"
+ },
+ {
+  "label": "Bacteria",
+  "unit": null,
+  "section": "MICROSCOPIC EXAMINATION",
+  "lang": "en",
+  "expect": "urine-bacteria",
+  "why": "Urine bacteria"
+ },
+ {
+  "label": "Levures",
+  "unit": null,
+  "section": "Examen cytologique des urines",
+  "lang": "fr",
+  "expect": "urine-yeast",
+  "why": "French yeasts in urine"
+ },
+ {
+  "label": "Mucus threads",
+  "unit": null,
+  "section": "MICROSCOPIC EXAMINATION",
+  "lang": "en",
+  "expect": "urine-mucus",
+  "why": "Urine mucus"
+ },
+ {
+  "label": "Urine Culture",
+  "unit": null,
+  "section": "MICROBIOLOGY",
+  "lang": "en",
+  "expect": "urine-culture",
+  "why": "Urine culture"
+ },
+ {
+  "label": "Microalbumin",
+  "unit": "mg/L",
+  "section": "URINE CHEMISTRY",
+  "lang": "en",
+  "expect": "urine-microalbumin",
+  "why": "Spot urine microalbumin concentration"
+ },
+ {
+  "label": "Albumin/Creatinine Ratio",
+  "unit": "mg/g",
+  "section": "URINE CHEMISTRY",
+  "lang": "en",
+  "expect": "urine-acr",
+  "why": "Urine ACR"
+ },
+ {
+  "label": "Microalbuminurie des 24h",
+  "unit": "mg/24h",
+  "section": "Biochimie urinaire",
+  "lang": "fr",
+  "expect": "urine-albumin-24h",
+  "why": "24-hour urine albumin"
+ },
+ {
+  "label": "Protéinurie des 24 heures",
+  "unit": "mg/24h",
+  "section": "Biochimie urinaire",
+  "lang": "fr",
+  "expect": "urine-protein-24h",
+  "why": "24-hour urine protein"
+ },
+ {
+  "label": "Protein/Creatinine Ratio",
+  "unit": "mg/g",
+  "section": "URINE CHEMISTRY",
+  "lang": "en",
+  "expect": "urine-pcr",
+  "why": "Urine PCR"
+ },
+ {
+  "label": "Creatinine",
+  "unit": "mg/dL",
+  "section": "URINE CHEMISTRY",
+  "lang": "en",
+  "expect": "urine-creatinine",
+  "why": "Creatinine under urine chemistry"
+ },
+ {
+  "label": "Créatininurie",
+  "unit": "mg/24h",
+  "section": "Urines de 24 heures",
+  "lang": "fr",
+  "expect": "urine-creatinine-24h",
+  "why": "24-hour urine creatinine"
+ },
+ {
+  "label": "Diurèse",
+  "unit": "mL/24h",
+  "section": "Urines de 24 heures",
+  "lang": "fr",
+  "expect": "urine-volume-24h",
+  "why": "24-hour urine volume"
+ },
+ {
+  "label": "Sodium",
+  "unit": "mmol/L",
+  "section": "URINE CHEMISTRY",
+  "lang": "en",
+  "expect": "urine-sodium",
+  "why": "Sodium under urine chemistry"
+ },
+ {
+  "label": "Calcium",
+  "unit": "mg/24h",
+  "section": "24 HOURS URINE",
+  "lang": "en",
+  "expect": "urine-calcium-24h",
+  "why": "24-hour urine calcium"
+ },
+ {
+  "label": "Uric acid",
+  "unit": "mg/24h",
+  "section": "24 HOURS URINE",
+  "lang": "en",
+  "expect": "urine-uric-acid-24h",
+  "why": "24-hour urine uric acid"
+ },
+ {
+  "label": "Urée urinaire",
+  "unit": "g/L",
+  "section": "Biochimie urinaire",
+  "lang": "fr",
+  "expect": "urine-urea",
+  "why": "French urine urea"
+ },
+ {
+  "label": "HBs Ag",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "hbsag",
+  "why": "Hepatitis B surface antigen"
+ },
+ {
+  "label": "Anticorps anti-HBs",
+  "unit": "mUI/mL",
+  "section": "Sérologie",
+  "lang": "fr",
+  "expect": "anti-hbs",
+  "why": "Hepatitis B surface antibody"
+ },
+ {
+  "label": "Anti-HBc IgM",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "anti-hbc-igm",
+  "why": "IgM core antibody"
+ },
+ {
+  "label": "Anti-HBc (total)",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "anti-hbc",
+  "why": "Total core antibody"
+ },
+ {
+  "label": "HBe Ag",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "hbeag",
+  "why": "Hepatitis B e antigen"
+ },
+ {
+  "label": "Anti-HCV",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "anti-hcv",
+  "why": "Hepatitis C antibody"
+ },
+ {
+  "label": "HAV IgM",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "hav-igm",
+  "why": "Hepatitis A IgM"
+ },
+ {
+  "label": "Hepatitis E IgG",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "none",
+  "why": "Hepatitis E not in list"
+ },
+ {
+  "label": "HIV 1+2 Ag/Ab (Combo)",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "hiv-ag-ab",
+  "why": "HIV fourth-generation combo"
+ },
+ {
+  "label": "Sérodiagnostic de Wright",
+  "unit": null,
+  "section": "Sérologie",
+  "lang": "fr",
+  "expect": "brucella-agglutination",
+  "why": "Wright agglutination for brucella"
+ },
+ {
+  "label": "Brucella IgM",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "brucella-igm",
+  "why": "Brucella IgM"
+ },
+ {
+  "label": "Widal - S. Typhi O",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "widal-typhi-o",
+  "why": "Widal typhi O antigen"
+ },
+ {
+  "label": "Widal - S. Paratyphi B H",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "widal-paratyphi-b",
+  "why": "Widal paratyphi B H"
+ },
+ {
+  "label": "ASLO",
+  "unit": "UI/mL",
+  "section": "Sérologie",
+  "lang": "fr",
+  "expect": "aso",
+  "why": "Antistreptolysin O"
+ },
+ {
+  "label": "TPHA",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "tpha",
+  "why": "Treponema haemagglutination"
+ },
+ {
+  "label": "Toxoplasmose IgG",
+  "unit": "UI/mL",
+  "section": "Sérologie",
+  "lang": "fr",
+  "expect": "toxo-igg",
+  "why": "French toxoplasma IgG"
+ },
+ {
+  "label": "Avidité des IgG anti-toxoplasme",
+  "unit": "%",
+  "section": "Sérologie",
+  "lang": "fr",
+  "expect": "none",
+  "why": "Toxoplasma avidity not in list"
+ },
+ {
+  "label": "Rubella IgM",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "rubella-igm",
+  "why": "Rubella IgM"
+ },
+ {
+  "label": "CMV IgG",
+  "unit": "U/mL",
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "cmv-igg",
+  "why": "Cytomegalovirus IgG"
+ },
+ {
+  "label": "EBV VCA IgM",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "ebv-vca-igm",
+  "why": "EBV capsid IgM"
+ },
+ {
+  "label": "QuantiFERON-TB Gold Plus",
+  "unit": null,
+  "section": "IMMUNOLOGY",
+  "lang": "en",
+  "expect": "quantiferon",
+  "why": "TB interferon gamma release assay"
+ },
+ {
+  "label": "Helicobacter pylori",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "ask",
+  "why": "Serology or stool antigen not stated"
+ },
+ {
+  "label": "Antigène H. pylori dans les selles",
+  "unit": null,
+  "section": "Examen des selles",
+  "lang": "fr",
+  "expect": "hpylori-stool-ag",
+  "why": "Stool H. pylori antigen"
+ },
+ {
+  "label": "Dengue NS1 Ag",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "none",
+  "why": "Dengue antigen not in list"
+ },
+ {
+  "label": "Mycoplasma pneumoniae IgM",
+  "unit": null,
+  "section": "SEROLOGY",
+  "lang": "en",
+  "expect": "none",
+  "why": "Mycoplasma serology not in list"
+ },
+ {
+  "label": "Recherche de sang occulte dans les selles",
+  "unit": null,
+  "section": "Examen des selles",
+  "lang": "fr",
+  "expect": "stool-occult-blood",
+  "why": "Faecal occult blood"
+ },
+ {
+  "label": "Calprotectine fécale",
+  "unit": "µg/g",
+  "section": "Examen des selles",
+  "lang": "fr",
+  "expect": "calprotectin",
+  "why": "Faecal calprotectin"
+ },
+ {
+  "label": "Coproculture",
+  "unit": null,
+  "section": "Microbiologie",
+  "lang": "fr",
+  "expect": "stool-culture",
+  "why": "Stool culture"
+ },
+ {
+  "label": "Hémoculture",
+  "unit": null,
+  "section": "Microbiologie",
+  "lang": "fr",
+  "expect": "blood-culture",
+  "why": "Blood culture"
+ },
+ {
+  "label": "IgG",
+  "unit": "mg/dL",
+  "section": "IMMUNOGLOBULINS",
+  "lang": "en",
+  "expect": "igg",
+  "why": "Serum total IgG"
+ },
+ {
+  "label": "IgE totales",
+  "unit": "UI/mL",
+  "section": "Immunologie",
+  "lang": "fr",
+  "expect": "ige",
+  "why": "Total IgE"
+ },
+ {
+  "label": "Complement C3",
+  "unit": "mg/dL",
+  "section": "IMMUNOLOGY",
+  "lang": "en",
+  "expect": "c3",
+  "why": "Complement C3"
+ },
+ {
+  "label": "Rheumatoid Factor (RF)",
+  "unit": "IU/mL",
+  "section": "IMMUNOLOGY",
+  "lang": "en",
+  "expect": "rf",
+  "why": "Rheumatoid factor"
+ },
+ {
+  "label": "ANA (IFI)",
+  "unit": null,
+  "section": "AUTOIMMUNITY",
+  "lang": "en",
+  "expect": "ana",
+  "why": "Antinuclear antibodies by IF"
+ },
+ {
+  "label": "Anti-DNA natif",
+  "unit": "UI/mL",
+  "section": "Auto-immunité",
+  "lang": "fr",
+  "expect": "anti-dsdna",
+  "why": "Native DNA equals dsDNA"
+ },
+ {
+  "label": "Anti-CCP",
+  "unit": "U/mL",
+  "section": "IMMUNOLOGY",
+  "lang": "en",
+  "expect": "anti-ccp",
+  "why": "Cyclic citrullinated peptide antibodies"
+ },
+ {
+  "label": "Anti-tTG IgA",
+  "unit": "U/mL",
+  "section": "CELIAC SCREEN",
+  "lang": "en",
+  "expect": "ttg-iga",
+  "why": "Transglutaminase IgA"
+ },
+ {
+  "label": "Anti-gliadin IgA",
+  "unit": "U/mL",
+  "section": "CELIAC SCREEN",
+  "lang": "en",
+  "expect": "none",
+  "why": "Gliadin antibodies not in list"
+ },
+ {
+  "label": "Anti-ENA screen",
+  "unit": null,
+  "section": "AUTOIMMUNITY",
+  "lang": "en",
+  "expect": "none",
+  "why": "ENA panel not in list"
+ },
+ {
+  "label": "ANCA (p/c)",
+  "unit": null,
+  "section": "AUTOIMMUNITY",
+  "lang": "en",
+  "expect": "none",
+  "why": "ANCA not in list"
+ },
+ {
+  "label": "Anticardiolipin IgM",
+  "unit": "MPL/mL",
+  "section": "AUTOIMMUNITY",
+  "lang": "en",
+  "expect": "anticardiolipin-igm",
+  "why": "Anticardiolipin IgM"
+ },
+ {
+  "label": "HLA-B27",
+  "unit": null,
+  "section": "IMMUNOLOGY",
+  "lang": "en",
+  "expect": "hla-b27",
+  "why": "HLA-B27 typing"
+ },
+ {
+  "label": "ACE (Antigène carcino-embryonnaire)",
+  "unit": "ng/mL",
+  "section": "Marqueurs tumoraux",
+  "lang": "fr",
+  "expect": "cea",
+  "why": "French CEA"
+ },
+ {
+  "label": "CA 19.9",
+  "unit": "U/mL",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "ca-19-9",
+  "why": "CA 19-9 dotted spelling"
+ },
+ {
+  "label": "CA 15-3",
+  "unit": "U/mL",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "ca-15-3",
+  "why": "CA 15-3"
+ },
+ {
+  "label": "CA125",
+  "unit": "U/mL",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "ca-125",
+  "why": "CA 125 without space"
+ },
+ {
+  "label": "Alpha-foetoprotéine",
+  "unit": "ng/mL",
+  "section": "Marqueurs tumoraux",
+  "lang": "fr",
+  "expect": "afp",
+  "why": "French AFP"
+ },
+ {
+  "label": "HE4",
+  "unit": "pmol/L",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "he4",
+  "why": "HE4"
+ },
+ {
+  "label": "Cyfra 21-1",
+  "unit": "ng/mL",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "none",
+  "why": "Cyfra 21-1 not in list"
+ },
+ {
+  "label": "SCC antigen",
+  "unit": "ng/mL",
+  "section": "TUMOR MARKERS",
+  "lang": "en",
+  "expect": "none",
+  "why": "Squamous cell antigen not in list"
+ },
+ {
+  "label": "Lithémie",
+  "unit": "mmol/L",
+  "section": "Dosage de médicaments",
+  "lang": "fr",
+  "expect": "lithium",
+  "why": "French serum lithium"
+ },
+ {
+  "label": "Valproic Acid (Depakine)",
+  "unit": "µg/mL",
+  "section": "THERAPEUTIC DRUG MONITORING",
+  "lang": "en",
+  "expect": "valproate",
+  "why": "Valproate level"
+ },
+ {
+  "label": "Vancomycin (trough)",
+  "unit": "µg/mL",
+  "section": "THERAPEUTIC DRUG MONITORING",
+  "lang": "en",
+  "expect": "vancomycin",
+  "why": "Vancomycin trough level"
+ },
+ {
+  "label": "Tacrolimus",
+  "unit": "ng/mL",
+  "section": "THERAPEUTIC DRUG MONITORING",
+  "lang": "en",
+  "expect": "none",
+  "why": "Tacrolimus not in list"
+ },
+ {
+  "label": "Préalbumine",
+  "unit": "g/L",
+  "section": "Biochimie",
+  "lang": "fr",
+  "expect": "none",
+  "why": "Prealbumin not in list"
+ }
+]

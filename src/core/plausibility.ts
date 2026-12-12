@@ -27,7 +27,8 @@ const KNOWN_UNITS = new Set(
     '/uL', '/µL', '/mm3', '/mm³', '/L', '10^3/uL', '10^3/µL', '10^6/uL', '10^6/µL', 'x10^3/uL', 'x10^3/µL', 'x10^6/uL', 'x10^6/µL',
     '10^9/L', '10^12/L', 'x10^9/L', 'x10^12/L', 'G/L', 'T/L', 'K/uL', 'K/µL', 'M/uL', 'M/µL', 'M/mm3', 'M/mm³', 'K/mm3', 'K/mm³',
     'mL/min/1.73m2', 'mL/min/1.73m²', 'mL/min/1.73 m²', 'mL/min', 'mL/min/{1.73_m2}',
-    'g/24h', 'mg/24h', 'mmol/24h', 'pH', '[pH]', '1', 'mOsm/kg', 'cells/uL', 'cells/µL', '/HPF', '/hpf', '/LPF'
+    'g/24h', 'mg/24h', 'mmol/24h', 'pH', '[pH]', '1', 'mOsm/kg', 'cells/uL', 'cells/µL', '/HPF', '/hpf', '/LPF',
+    'µkat/L', 'ukat/L', 'nkat/L', 'mm', 'mm/1st hour', 'mm/1sth', 'mm/1hr', 'mg/g creat', 'mg/mmol creat', 'g/(24.h)', 'mg/(24.h)', 'meq/L', 'cells/mm3'
   ].map(normalizeUnitSpelling)
 )
 

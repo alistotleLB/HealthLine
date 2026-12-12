@@ -6,6 +6,7 @@
 // Nothing here changes printed text: results keep reported_name/reported_text exactly as the reader found them.
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { closeLab } from '../../core/labs'
 import { normaliseUnit } from '../../core/units'
 import type { BatchProgress, DateQuestion, ImportFile, ImportOutcome, Lang, ReviewIssue, TestDef } from '../../shared/types'
 import { type BatchFileRow, type LabLayout, type ReportExtract, type SourceKind, type Store } from '../db/store'
@@ -14,6 +15,7 @@ import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate
 import { removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
 import { alreadyInMessage, applyAmendLink, identicalReport, planAmendment } from './amend'
 import type { AiModelProvider } from '../ai/types'
+import { askable, suggestTests, type MatchQuestion } from '../ai/test-match'
 import { aiFirstReport, detailsOf, identityOf } from './airead'
 import { autoAdd } from './autoadd'
 import { batchProgress, isRunning, markRunning, needsRetry } from './batch'
@@ -447,6 +449,7 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
     if (failedPages.length > 0) return failed(ctx, idx, fileName, `${pagesText(failedPages)} The other pages had no results. Retry reads the missing pages again.`, true)
     return failed(ctx, idx, fileName, 'No results were found in this file.', false)
   }
+  ext = await withTestSuggestions(ctx, idx, ext, opts)
   // A different file of a report already here (e.g. a scan or photo of an imported PDF): same accession, date and rows.
   const same = identicalReport(store, profileId, ext)
   if (same) {
@@ -495,6 +498,44 @@ async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: 
   } finally {
     set(ctx, idx, { state: 'reading' })
   }
+}
+
+/**
+ * N-020: rows HealthLine could not match for certain get the AI's suggestion (pre-selected on Review, Ali confirms),
+ * or are kept as the lab's own test when the AI says no known test fits. AI off or failing: rows are unchanged.
+ */
+async function withTestSuggestions(ctx: Ctx, idx: number, ext: ExtractedReport, opts: ReadOpts): Promise<ExtractedReport> {
+  const aiRows = ctx.deps.aiRows
+  if (!aiRows) return ext
+  const asked = ext.rows.map((r, i) => ({ r, i })).filter(({ r }) => r.current && r.testId === null && r.reportedName.trim() && askable(questionOf(r)))
+  if (asked.length === 0) return ext
+  let provider: AiModelProvider
+  try {
+    provider = aiRows.provider()
+  } catch {
+    return ext
+  }
+  set(ctx, idx, { state: 'checking' })
+  try {
+    const answers = await suggestTests(asked.map(({ r }) => questionOf(r)), opts.catalogue, provider, aiRows.standIn)
+    if (!answers) return ext
+    const rows = [...ext.rows]
+    asked.forEach(({ r, i }, n) => {
+      const a = answers[n]
+      if (a === 'none') rows[i] = { ...r, ownTest: true }
+      else if (a) {
+        const name = opts.catalogue.find((t) => t.id === a)?.name ?? a
+        rows[i] = { ...r, aiSuggested: a, candidates: [{ testId: a, name }, ...r.candidates.filter((c) => c.testId !== a)] }
+      }
+    })
+    return { ...ext, rows }
+  } finally {
+    set(ctx, idx, { state: 'reading' })
+  }
+}
+
+function questionOf(r: ExtractedRow): MatchQuestion {
+  return { label: r.reportedName, unit: r.unit, section: r.section, candidates: r.candidates.map((c) => c.testId) }
 }
 
 /** Re-reads only the failed pages of a saved report and adds their rows to the same pending report. */
@@ -705,10 +746,19 @@ function saveReport(
   // An amended report replaces the earlier one when confirmed; an original whose amendment is already here is stored replaced.
   const amend = planAmendment(store, profileId, ext)
 
+  // N-020: the lab is filed under the name Ali gave it (or a known lab with the same spelling); a close spelling of a
+  // known lab is asked about once.
+  const printedLab = ext.labName?.replace(/\s+/g, ' ').trim() || null
+  const labName = printedLab ? store.labFor(printedLab) : 'Unknown lab'
+  const known = store.listLabNames()
+  const sameAs = printedLab && !known.includes(labName) ? closeLab(labName, known, (a, b) => store.labsDistinct(a, b)) : null
+  if (printedLab && printedLab !== labName) extractInfo.printedLabName = printedLab
+  if (sameAs) extractInfo.labQuestion = { sameAs }
+
   const reportId = store.createReport({
     profileId,
     sourceFileId,
-    labName: ext.labName?.trim() || 'Unknown lab',
+    labName,
     labLocation: ext.labLocation,
     collectedAt: provisional,
     reportDate: reported.iso,
@@ -737,12 +787,18 @@ function addRows(store: Store, reportId: string, rows: ExtractedRow[], fasting: 
   for (const row of rows) {
     if (!row.current) continue // a Previous-column value never becomes a result
     const unit = storedUnit(row.unit)
-    const issues = rowIssues(row)
+    // N-020: a name no catalogue test fits is the lab's own test, added like any other; an AI suggestion is
+    // pre-selected and waits for Ali's one click.
+    let testId = row.testId
+    if (!testId && row.reportedName.trim() && (row.ownTest || (row.candidates ?? []).length === 0))
+      testId = store.ensureOwnTest(row.reportedName, row.unit, row.value === null && row.qualitative !== null ? 'qualitative' : 'quantitative')
+    if (!testId && row.aiSuggested) testId = row.aiSuggested
+    const issues = rowIssues({ ...row, testId, issues: row.aiSuggested && !row.testId ? [...row.issues.filter((i) => i.kind !== 'unknown_test'), suggestedIssue(row)] : row.issues })
     if (issues.length > 0) needsReview++
     count++
     const resultId = store.addResult({
       reportId,
-      testId: row.testId,
+      testId,
       position: row.position,
       reportedName: row.reportedName,
       reportedText: row.reportedText,
@@ -768,6 +824,7 @@ function addRows(store: Store, reportId: string, rows: ExtractedRow[], fasting: 
         issues,
         fieldBoxes: row.fieldBoxes ?? {},
         candidates: row.candidates ?? [],
+        ...(row.aiSuggested && !row.testId ? { aiSuggested: row.aiSuggested } : {}),
         box: row.box
       }
     })
@@ -782,6 +839,12 @@ function addRows(store: Store, reportId: string, rows: ExtractedRow[], fasting: 
     }
   }
   return { rows: count, needsReview }
+}
+
+/** The check on a row whose test the AI suggested: Ali accepts it, or chooses another test. */
+export function suggestedIssue(row: Pick<ExtractedRow, 'candidates'>): ReviewIssue {
+  const name = row.candidates[0]?.name ?? 'a known test'
+  return { field: 'test', kind: 'unknown_test', severity: 'check', message: `Probably ${name} (suggested by AI). Accept it, or choose another test.` }
 }
 
 /** Short status for the pending list, e.g. "Date to check, 3 rows to check, possible duplicate". */

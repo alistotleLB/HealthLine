@@ -149,6 +149,52 @@ function dominantLine(points: [number, number][], tol: number, maxSlope = 0.6): 
 }
 
 /**
+ * A dark printed area of the page (a coloured header or footer band, a logo, a shaded table header) is as dark as
+ * the table, so brightness alone takes it for background and the page's edge is fitted inside it (t12 lost its lab
+ * name this way). Its colour tells it apart: the background's chromaticity is measured on the frame's border, and
+ * dark pixels clearly off it (well beyond the border's own spread), in areas that do not reach the frame's border,
+ * are added to the paper mask. Shadows and a darker part of the same table keep the table's colour and stay out;
+ * a grey band on a grey table cannot be told this way and stays as before. `small` is the RGBA picture at the
+ * mask's size; `ring` the border width in pixels.
+ */
+function addColouredPrint(mask: Uint8Array, small: Raster, t: number, ring: number): void {
+  const { width: w, height: h, data } = small
+  if (w * h !== mask.length) return
+  // Chromaticity (r, g share of the sum) is unreliable in near-black pixels: those are never counted as print.
+  const minSum = 60
+  const rs: number[] = []
+  const gs: number[] = []
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!(x < ring || y < ring || x >= w - ring || y >= h - ring) || mask[y * w + x]) continue
+      const p = (y * w + x) * 4
+      const s = data[p] + data[p + 1] + data[p + 2]
+      if (s < minSum) continue
+      rs.push(data[p] / s)
+      gs.push(data[p + 1] / s)
+    }
+  }
+  if (rs.length < 50) return
+  const median = (a: number[]) => [...a].sort((p, q) => p - q)[Math.floor(a.length / 2)]
+  const r0 = median(rs)
+  const g0 = median(gs)
+  const d = rs.map((r, i) => Math.hypot(r - r0, gs[i] - g0)).sort((p, q) => p - q)
+  const limit = Math.max(0.08, 2.5 * d[Math.floor(0.99 * (d.length - 1))])
+  const coloured = new Uint8Array(w * h)
+  for (let i = 0; i < coloured.length; i++) {
+    if (mask[i]) continue
+    const p = i * 4
+    const s = data[p] + data[p + 1] + data[p + 2]
+    if (s < minSum) continue
+    if (Math.hypot(data[p] / s - r0, data[p + 1] / s - g0) > limit) coloured[i] = 1
+  }
+  // Print lies on the paper: an area that reaches the frame's border is something else on the table.
+  const { labels, boxes } = components(coloured, w, h)
+  const keep = boxes.map((b, i) => i > 0 && b.x0 >= ring && b.y0 >= ring && b.x1 < w - ring && b.y1 < h - ring && b.area >= 4)
+  for (let i = 0; i < coloured.length; i++) if (coloured[i] && keep[labels[i]]) mask[i] = 1
+}
+
+/**
  * Find the paper's four corners when it lies on a darker background (a phone photo). Returns null for scans
  * and photos where the paper fills the frame or cannot be told apart from the background.
  */
@@ -183,6 +229,7 @@ export function findPaper(img: Raster): Quad | null {
 
   const bright = new Uint8Array(w * h)
   for (let i = 0; i < bright.length; i++) bright[i] = data[i] > t ? 1 : 0
+  if (img.channels === 4) addColouredPrint(bright, fitWithin(img, 700).img, t, ring)
   const { labels, boxes } = components(bright, w, h)
   let id = 0
   for (let i = 1; i < boxes.length; i++) if (!id || boxes[i].area > boxes[id].area) id = i

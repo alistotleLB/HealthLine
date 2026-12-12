@@ -1,6 +1,7 @@
 import { Calculator, CircleExclamationPoint, Clock, MapPin, TestTube } from 'lucide-react'
 import type { LatestView } from '../../../shared/types'
 import { fmtDate, fmtShortDate, isoParts, plural } from '../lib/format'
+import { LabNameEditor, LabQuestion } from './LabName'
 
 const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
 
@@ -21,7 +22,7 @@ export function DateBlock({ iso }: { iso: string }) {
   )
 }
 
-export function Masthead({ view }: { view: LatestView }) {
+export function Masthead({ view, onChanged }: { view: LatestView; onChanged: () => Promise<void> }) {
   const r = view.report
   const time = isoParts(r.collectedAt).time
   const meta: string[] = []
@@ -37,10 +38,12 @@ export function Masthead({ view }: { view: LatestView }) {
     <div className="masthead">
       <DateBlock iso={r.collectedAt} />
       <div className="masthead-body">
-        <h1 className="lab-name">
-          {r.labName}
-          {r.labLocation ? `, ${r.labLocation}` : ''}
-        </h1>
+        <LabNameEditor report={r} onChanged={onChanged}>
+          <h1 className="lab-name">
+            {r.labName}
+            {r.labLocation ? `, ${r.labLocation}` : ''}
+          </h1>
+        </LabNameEditor>
         <p className="masthead-meta">
           <MapPin aria-hidden="true" size={16} />
           {meta.map((m, i) => (
@@ -76,6 +79,7 @@ export function Masthead({ view }: { view: LatestView }) {
             {view.previousReport ? `Previous report: ${fmtDate(view.previousReport.collectedAt)}` : 'No previous report'}
           </li>
         </ul>
+        <LabQuestion report={r} onChanged={onChanged} />
       </div>
     </div>
   )

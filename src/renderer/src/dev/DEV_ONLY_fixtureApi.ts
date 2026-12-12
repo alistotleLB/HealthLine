@@ -405,6 +405,7 @@ export function createDevFixtureApi(): HealthlineApi {
     const t = r.template
     const rows = [...r.rows].sort((a, b) => severityRank(a) - severityRank(b) || a.position - b.position)
     return {
+      tests: [],
       report: { ...summaryOf(r), accession: t.accession, fileName: t.fileName },
       sourceFileId: r.fileId,
       printedPatient: t.printedPatient,
@@ -880,7 +881,13 @@ export function createDevFixtureApi(): HealthlineApi {
       setDisplayUnit: async (_profileId, testId, unit) => {
         if (unit === null) displayUnits.delete(testId)
         else displayUnits.set(testId, unit)
-      }
+      },
+      // Preview only: own tests do not exist in the fixture.
+      mergeOwnTest: async (_profileId, _ownTestId, intoTestId) => historyView(intoTestId)
+    },
+    labs: {
+      rename: async () => {},
+      answer: async () => {}
     },
     manual: {
       add: async (input, confirmed) => {

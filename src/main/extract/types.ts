@@ -29,6 +29,10 @@ export interface ExtractedRow {
   current: boolean
   testId: string | null // catalogue match, null when uncertain
   candidates: { testId: string; name: string }[]
+  /** The AI's pick among the candidates (N-020): pre-selected on Review, confirmed by Ali with one click. */
+  aiSuggested?: string | null
+  /** The AI said no catalogue test fits: kept as the lab's own test. */
+  ownTest?: boolean
   box: SourceBox | null
   fieldBoxes: Partial<Record<ReviewField, SourceBox>>
   issues: ReviewIssue[]

@@ -71,7 +71,7 @@ export function LatestScreen({
   return (
     <div className="latest">
       <div className="latest-main">
-        <Masthead view={view} />
+        <Masthead view={view} onChanged={onUnitChanged} />
         <div className="panel table-panel">
           {view.rows.length ? (
             <ResultsTable

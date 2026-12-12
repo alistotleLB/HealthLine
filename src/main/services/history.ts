@@ -3,7 +3,7 @@
 // left off the chart with the reason, never guessed. Only confirmed results on confirmed reports are used.
 import { rangeStatus, robustTrend } from '../../core/calc'
 import { convertMeasure, convertRange, normaliseUnit, unitChoices } from '../../core/units'
-import type { ConversionInfo, HistoryPointDetail, Measure, RefRange, TestDef, TestHistoryView } from '../../shared/types'
+import type { ConversionInfo, HistoryPointDetail, Measure, RefRange, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
 import type { StoredResult, Store } from '../db/store'
 
 /** Decimal places in the value as printed ("2.10" -> 2, "5,6" -> 1). Null when the text does not clearly match the value. */
@@ -105,13 +105,31 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
   const numeric = points.filter((p) => p.measure !== null)
   return {
     profile,
-    test: { id: test.id, name: test.name, description: test.description, icon: test.icon, kind: test.kind, defaultUnit: test.defaultUnit },
+    test: { id: test.id, name: test.name, description: test.description, icon: test.icon, kind: test.kind, defaultUnit: test.defaultUnit, ...(test.own ? { own: true } : {}) },
+    ...(test.own ? { mergeChoices: testChoices(store, false) } : {}),
     displayUnit,
     unitChoices: choices,
     points,
     excluded,
     rate: robustTrend(numeric.map((p) => ({ date: p.collectedAt, value: p.measure!.value, comparator: p.measure!.comparator })))
   }
+}
+
+/** Tests a row or an own test can be set to: catalogue tests by category and name, then (when asked) own tests. */
+export function testChoices(store: Store, withOwn: boolean): (TestCandidate & { category: string })[] {
+  const all = store.listTests().filter((t) => withOwn || !t.own)
+  const sorted = [...all.filter((t) => !t.own).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)), ...all.filter((t) => t.own)]
+  return sorted.map((t) => ({ testId: t.id, name: t.name, category: t.own ? 'Your own tests' : t.category }))
+}
+
+/** N-020: an own test is a known test. Returns the known test's history. */
+export function mergeOwnTest(store: Store, profileId: string, ownTestId: string, intoTestId: string): TestHistoryView {
+  const own = store.getTest(ownTestId)
+  if (!own?.own) throw new Error('That test is not one of your own tests.')
+  const into = store.getTest(intoTestId)
+  if (!into || into.own) throw new Error('Choose a test from the list.')
+  store.mergeOwnTest(ownTestId, intoTestId)
+  return buildTestHistory(store, profileId, intoTestId)
 }
 
 /** null = the test's default unit. The unit must be one the profile's results can all be shown in. */

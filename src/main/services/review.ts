@@ -31,6 +31,8 @@ import { duplicateBlocker, findDuplicates } from './duplicates'
 import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
 import { deletePageImages, listPages } from './pages'
 import { printedDecimals } from './latest'
+import { testChoices } from './history'
+import { labQuestionOf } from './labs'
 import { unreadBlocker, unreadView } from './unread'
 
 const REVIEW_FIELDS: ReviewField[] = ['test', 'value', 'unit', 'ref', 'labFlag']
@@ -308,6 +310,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
       testId: r.testId,
       testName: r.testId ? (tests.get(r.testId)?.name ?? null) : null,
       candidates: r.review?.candidates ?? [],
+      aiSuggested: r.review?.aiSuggested ?? null,
+      ownTest: r.testId ? tests.get(r.testId)?.own === true : false,
       measure,
       qualitative: r.qualitative,
       ref,
@@ -357,6 +361,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
       id: report.id,
       profileId: report.profileId,
       labName: report.labName,
+      printedLabName: report.extract?.printedLabName && report.extract.printedLabName !== report.labName ? report.extract.printedLabName : null,
+      labQuestion: labQuestionOf(store, report),
       labLocation: report.labLocation,
       collectedAt: report.collectedAt,
       reportDate: report.reportDate,
@@ -381,7 +387,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
     supersedes: supersedesView(store, report.id),
     unreadLines,
     autoAdded: report.extract?.autoAdded ?? null,
-    aiFirst: report.extract?.aiFirst === true
+    aiFirst: report.extract?.aiFirst === true,
+    tests: testChoices(store, true)
   }
 }
 
@@ -489,7 +496,8 @@ export function correctRow(store: Store, input: unknown): ReviewView {
         break
       }
       case 'test': {
-        const test = store.getTest(text)
+        // N-020: "Keep as its own test" makes (or reuses) the lab's own test for the printed name.
+        const test = text === OWN_TEST ? store.getTest(store.ensureOwnTest(result.reportedName, result.review?.printedUnit ?? result.unit, result.value === null && result.qualitative !== null ? 'qualitative' : 'quantitative')) : store.getTest(text)
         if (!test) throw new Error('Choose a test from the list.')
         set('testId', test.id, result.testId)
         // The alias for this lab is learned only when the report is confirmed (see confirmReport).
@@ -560,6 +568,14 @@ export function answerDate(store: Store, reportId: string, field: unknown, iso: 
   return getReview(store, report.id)
 }
 
+/** The value Review sends to keep a row as the lab's own test (N-020). */
+export const OWN_TEST = '__own__'
+
+/** A row teaches its lab an alias when Ali chose its test, or accepted the AI's suggestion (N-020). */
+function learnsAlias(row: ReviewRow): boolean {
+  return row.corrected.includes('test') || (!!row.aiSuggested && row.testId === row.aiSuggested && row.accepted)
+}
+
 export function confirmReport(store: Store, reportId: string, opts: unknown): { confirmed: number } {
   const report = requireReport(store, reportId)
   const patientConfirmed = (opts as { patientConfirmed?: unknown } | null)?.patientConfirmed === true
@@ -573,7 +589,7 @@ export function confirmReport(store: Store, reportId: string, opts: unknown): { 
     // final test. Learned only now, so a wrong pick that was later changed, or a discarded report, teaches nothing.
     const lang = langOf(report.extract?.language ?? 'en')
     for (const row of view.rows) {
-      if (!row.corrected.includes('test') || !row.testId || !report.labName) continue
+      if (!learnsAlias(row) || !row.testId || !report.labName) continue
       if (!canLearnLabAlias(row.reportedName, row.testId)) continue
       store.addLabAlias(row.testId, row.reportedName, lang, report.labName)
     }
@@ -591,7 +607,7 @@ function addWaitingRows(store: Store, report: StoredReport): { confirmed: number
   store.transaction(() => {
     const lang = langOf(report.extract?.language ?? 'en')
     for (const row of waiting) {
-      if (!row.corrected.includes('test') || !row.testId || !report.labName) continue
+      if (!learnsAlias(row) || !row.testId || !report.labName) continue
       if (!canLearnLabAlias(row.reportedName, row.testId)) continue
       store.addLabAlias(row.testId, row.reportedName, lang, report.labName)
     }
@@ -614,6 +630,7 @@ export function removeRow(store: Store, reportId: string, resultId: string): Rev
   const result = store.getResult(resultId)
   if (!result || result.reportId !== report.id) throw new Error('That row is no longer in this report.')
   store.deleteResult(result.id)
+  store.pruneOwnTests()
   refreshNote(store, store.getReport(report.id)!)
   return getReview(store, report.id)
 }
@@ -630,5 +647,6 @@ export function discardReport(store: Store, reportId: string): void {
     }
     return out
   })
+  store.pruneOwnTests()
   if (storedPath) removeOriginal(store, storedPath)
 }

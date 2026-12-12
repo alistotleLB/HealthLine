@@ -16,6 +16,7 @@ import type {
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
 import { displayUnitOf, measureOf, printedDecimals, refOf, toDisplay } from './history'
+import { withLab } from './labs'
 
 export { printedDecimals }
 
@@ -261,7 +262,7 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
     kind: 'report',
     view: {
       profile,
-      report: summary(latest),
+      report: withLab(store, summary(latest), latest),
       previousReport: previousReport ? summary(previousReport) : null,
       counts: {
         labResults: labRows.length,

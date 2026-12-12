@@ -50,7 +50,12 @@ const api: HealthlineApi = {
   },
   history: {
     test: (profileId, testId) => call(IPC.historyTest, profileId, testId),
-    setDisplayUnit: (profileId, testId, unit) => call(IPC.historySetDisplayUnit, profileId, testId, unit)
+    setDisplayUnit: (profileId, testId, unit) => call(IPC.historySetDisplayUnit, profileId, testId, unit),
+    mergeOwnTest: (profileId, ownTestId, intoTestId) => call(IPC.historyMergeOwnTest, profileId, ownTestId, intoTestId)
+  },
+  labs: {
+    rename: (reportId, name) => call(IPC.labsRename, reportId, name),
+    answer: (reportId, same) => call(IPC.labsAnswer, reportId, same)
   },
   ai: {
     status: () => call(IPC.aiStatus),

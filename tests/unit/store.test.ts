@@ -48,7 +48,7 @@ describe('database', () => {
 })
 
 describe('catalogue', () => {
-  it('seeds about 100 tests idempotently with distinct clinical identities', () => {
+  it('seeds the catalogue idempotently with distinct clinical identities', () => {
     const store = freshStore()
     store.seedCatalogue(CATALOGUE)
     store.seedCatalogue(CATALOGUE)
@@ -58,7 +58,8 @@ describe('catalogue', () => {
     expect(new Set(tests.map((t) => t.id)).size).toBe(tests.length)
     for (const id of ['neutrophils-abs', 'neutrophils-pct', 'glucose-fasting', 'glucose-random', 'testosterone-total', 'testosterone-free'])
       expect(tests.some((t) => t.id === id)).toBe(true)
-    expect(tests.every((t) => t.loincVerified === false)).toBe(true)
+    // Stage 3: a code is marked verified only when one is given (checked by tools/catalogue/verify-loinc.mjs).
+    expect(tests.every((t) => !t.loincVerified || /^\d+-\d$/.test(t.loinc ?? ''))).toBe(true)
     const alt = tests.find((t) => t.id === 'alt')!
     expect(alt.aliases.map((a) => a.text)).toEqual(expect.arrayContaining(['SGPT', 'ALAT']))
     const fg = tests.find((t) => t.id === 'glucose-fasting')!

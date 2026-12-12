@@ -2067,10 +2067,13 @@ kbd {
   }
 }
 
+/* A number is never broken across lines ("248000" read as "2480 / 00" would be a wrong value). */
+.rv-value .field-value,
 .rv-unit .field-value,
 .rv-ref .field-value,
 .rv-labFlag .field-value {
   white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 /* ---------- Latest: added by hand since this report ---------- */
@@ -2144,4 +2147,58 @@ button.by-hand-row:hover {
   .by-hand-go {
     display: none;
   }
+}
+
+/* =====================================================================
+   Stage 3: lab names (N-020) and own tests
+   ===================================================================== */
+
+.lab-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s3);
+}
+
+.lab-edit-form {
+  display: grid;
+  gap: var(--s1);
+  max-width: 640px;
+}
+
+.lab-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.lab-edit-row .input {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.lab-question .row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.masthead .lab-question {
+  margin-top: var(--s3);
+}
+
+.own-test-note {
+  margin-top: var(--s3);
+}
+
+.own-merge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.own-merge .input {
+  flex: 0 1 320px;
+  min-width: 0;
 }

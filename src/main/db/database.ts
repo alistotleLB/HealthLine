@@ -331,6 +331,25 @@ CREATE TABLE report_unread_lines (
 );
 CREATE INDEX report_unread_lines_report ON report_unread_lines(report_id, position);
 `
+  },
+  {
+    version: 9,
+    name: 'stage 3: own tests and lab names',
+    // N-019/N-020: a test no catalogue entry fits becomes the lab's own test (origin 'own'), charted under its
+    // printed name until Ali says which known test it is. lab_names: a printed lab spelling -> the lab it is filed
+    // under (edits and merges); lab_pairs_distinct: two names Ali said are different labs, never asked again.
+    sql: `
+ALTER TABLE tests ADD COLUMN origin TEXT NOT NULL DEFAULT 'catalogue';
+CREATE TABLE lab_names (
+  printed TEXT PRIMARY KEY COLLATE NOCASE,
+  lab_name TEXT NOT NULL
+);
+CREATE TABLE lab_pairs_distinct (
+  a TEXT NOT NULL COLLATE NOCASE,
+  b TEXT NOT NULL COLLATE NOCASE,
+  PRIMARY KEY (a, b)
+);
+`
   }
 ]
 

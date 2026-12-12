@@ -32,6 +32,8 @@ export interface TestDef {
   defaultUnit: string | null // UCUM-compatible, e.g. "mg/dL"
   loinc: string | null
   loincVerified: boolean // true only when the code was checked against loinc.org
+  /** A lab's own test (N-020): a printed name no catalogue test fits, charted under that name until merged. */
+  own?: boolean
   aliases: { text: string; lang: Lang }[]
   icon: string // icon key used by the renderer, e.g. "droplet"
 }
@@ -60,6 +62,10 @@ export interface ReportSummary {
   id: string
   profileId: string
   labName: string
+  /** N-020: the lab name exactly as printed, when the report is filed under another spelling or an edited name. */
+  printedLabName?: string | null
+  /** N-020: a known lab this report's lab name looks like; Ali answers once whether they are the same lab. */
+  labQuestion?: { sameAs: string } | null
   labLocation: string | null
   collectedAt: string // ISO datetime of the blood draw
   reportDate: string | null
@@ -216,6 +222,10 @@ export interface ReviewRow {
   testId: string | null
   testName: string | null
   candidates: TestCandidate[] // closest catalogue matches when testId is uncertain or null
+  /** N-020: the test the AI suggested (pre-selected); accepting the row confirms it and the lab remembers it. */
+  aiSuggested?: string | null
+  /** N-020: the row's test is the lab's own test (a name no catalogue test fits). */
+  ownTest?: boolean
   measure: Measure | null // effective, after corrections
   qualitative: string | null
   ref: RefRange | null
@@ -308,6 +318,8 @@ export interface ReviewView {
   autoAdded: number | null
   /** N-018: the AI read the scanned or photographed pages (rows come from the AI reading, OCR stays silent). */
   aiFirst: boolean
+  /** N-020: every test a row can be set to, catalogue tests first (by category), then own tests. */
+  tests: (TestCandidate & { category: string })[]
 }
 
 /** A printed line holding a number that no row covers: Ali adds it as a result or says it is not one. */
@@ -460,7 +472,9 @@ export interface HistoryPointDetail {
 
 export interface TestHistoryView {
   profile: Profile
-  test: Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind' | 'defaultUnit'>
+  test: Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind' | 'defaultUnit' | 'own'>
+  /** N-020: for an own test, the known tests it can be merged into (catalogue tests, by category). */
+  mergeChoices?: (TestCandidate & { category: string })[]
   displayUnit: string | null
   unitChoices: string[] // units this test's results can be shown in, by verified rules
   points: HistoryPointDetail[] // comparable confirmed results in the display unit, oldest first

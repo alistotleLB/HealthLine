@@ -2,7 +2,7 @@
 // for the selected result (printed text, conversion and its source, range, lab, correction) with
 // "Open source page", which shows the original page with that row outlined.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowLeft, FileSearch, PencilLine, RefreshCw } from 'lucide-react'
+import { ArrowLeft, FileSearch, FlaskConical, PencilLine, RefreshCw } from 'lucide-react'
 import type { HistoryPointDetail, Profile, TestHistoryView } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
@@ -94,7 +94,13 @@ function Inspector({ point, unit, onOpenSource }: { point: HistoryPointDetail; u
   )
 }
 
-export function HistoryScreen({ profile, testId, onBack }: { profile: Profile | null; testId: string; onBack: () => void }) {
+export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: Profile | null; testId: string; onBack: () => void }) {
+  // An own test merged into a known test (N-020) goes on showing that test's history.
+  const [testId, setTestId] = useState(openedId)
+  useEffect(() => setTestId(openedId), [openedId])
+  const [mergeTo, setMergeTo] = useState('')
+  const [mergeBusy, setMergeBusy] = useState(false)
+  const [mergeError, setMergeError] = useState<string | null>(null)
   const [view, setView] = useState<TestHistoryView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -145,6 +151,23 @@ export function HistoryScreen({ profile, testId, onBack }: { profile: Profile | 
       setUnitError(`Couldn't switch the unit. ${errorText(e)}`)
     } finally {
       setUnitBusy(false)
+    }
+  }
+
+  const merge = async (): Promise<void> => {
+    if (!profile || !view || !mergeTo) return
+    setMergeBusy(true)
+    setMergeError(null)
+    try {
+      const api = await getApi()
+      const v = await api.history.mergeOwnTest(profile.id, view.test.id, mergeTo)
+      setTestId(v.test.id)
+      setView(v)
+      setMergeTo('')
+    } catch (e) {
+      setMergeError(`Couldn't join the results. ${errorText(e)}`)
+    } finally {
+      setMergeBusy(false)
     }
   }
 
@@ -225,6 +248,42 @@ export function HistoryScreen({ profile, testId, onBack }: { profile: Profile | 
           <p className="field-error" role="alert">
             {unitError}
           </p>
+        )}
+        {view.test.own && view.mergeChoices && (
+          <div className="notice notice-ask own-test-note">
+            <FlaskConical aria-hidden="true" size={20} className="notice-icon" />
+            <div className="stack">
+              <p>
+                This test is not in HealthLine's list, so it is kept under the name the lab printed. If it is a test HealthLine knows, choose it: these results
+                join that test's history, and the lab's name for it is remembered.
+              </p>
+              <div className="own-merge">
+                <label htmlFor="own-merge" className="caption">
+                  Same as
+                </label>
+                <select id="own-merge" className="input" value={mergeTo} onChange={(e) => setMergeTo(e.target.value)} disabled={mergeBusy}>
+                  <option value="">Choose a test</option>
+                  {[...new Set(view.mergeChoices.map((t) => t.category))].map((category) => (
+                    <optgroup key={category} label={category}>
+                      {view.mergeChoices!.filter((t) => t.category === category).map((t) => (
+                        <option key={t.testId} value={t.testId}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <button type="button" className="btn btn-ink" onClick={() => void merge()} disabled={!mergeTo || mergeBusy}>
+                  Join results
+                </button>
+              </div>
+              {mergeError && (
+                <p className="field-error" role="alert">
+                  {mergeError}
+                </p>
+              )}
+            </div>
+          </div>
         )}
 
         <div className="panel history-chart-panel">
