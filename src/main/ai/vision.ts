@@ -4,6 +4,7 @@
 // Before sending, every line with the patient's name, birth date or a phone number found by OCR is painted white.
 // The model only copies printed text: it never calculates, converts or corrects.
 import { PNG } from 'pngjs'
+import { DATE_PATTERN } from '../../core/parse'
 import type { AiStatus } from '../../shared/types'
 import type { PageReading, TextItem } from '../extract/page'
 import { STANDIN_MODEL } from './providers'
@@ -429,10 +430,22 @@ function paintBoxes(ocr: PageReading, identity?: PatientIdentity): Box[] {
     if ((nextText.match(TABLE_WORDS) ?? []).length >= 2) return
     paint.add(li + 1)
   })
-  const kept = lines.filter((_, li) => !paint.has(li)).flatMap((l) => l.items)
+  // A painted line printing the patient beside the report's own dates in separate columns ("CLIENT Rami Haddad
+  // ... OBTAINED Nov 20, 2026 09:12"): a column that only prints a date that is not a birth date stays visible.
+  const spared = new Set<TextItem>()
+  for (const li of paint) for (const p of lines[li].phrases) if (lines[li].phrases.length > 1 && reportDatePhrase(p, lines[li].phrases, names, dates)) p.forEach((i) => spared.add(i))
+  const kept = [...lines.filter((_, li) => !paint.has(li)).flatMap((l) => l.items), ...spared]
   const out: Box[] = []
-  for (const li of [...paint].sort((a, b) => a - b)) {
-    const part = lines[li].items
+  // Runs of a painted line's words between spared columns are painted one by one.
+  const runs = [...paint].sort((a, b) => a - b).flatMap((li) => {
+    const rs: TextItem[][] = [[]]
+    for (const i of lines[li].items) {
+      if (spared.has(i)) rs.push([])
+      else rs[rs.length - 1].push(i)
+    }
+    return rs.filter((r) => r.length > 0)
+  })
+  for (const part of runs) {
     const pad = Math.max(2, Math.max(...part.map(height)) * 0.25)
     for (const b of lineBoxes(part, pad, ocr.width, ocr.height)) {
       const hits = kept.some((i) => {
@@ -452,6 +465,26 @@ function paintBoxes(ocr: PageReading, identity?: PatientIdentity): Box[] {
     }
   }
   return out
+}
+
+/**
+ * A column of a painted line that prints only a report date ("OBTAINED Nov 20, 2026 09:12"): a date, no name word,
+ * no birth date or birth year, no personal label, and not the value of a label printed just before it.
+ */
+function reportDatePhrase(p: TextItem[], all: TextItem[][], names: Set<string>, birthDates: string[]): boolean {
+  // Without the patient's birth date a date cannot be told from it: nothing is spared.
+  if (birthDates.length === 0) return false
+  const text = p.map((i) => i.str).join(' ')
+  if (!DATE_PATTERN.test(text) || isLabelLine(text) || hasBirthDate(text, birthDates)) return false
+  if (words(text).some((w) => names.has(w))) return false
+  const years = birthDates.map((d) => d.slice(0, 4)).filter((y) => /^\d{4}$/.test(y))
+  if (years.some((y) => text.includes(y))) return false
+  const k = all.indexOf(p)
+  if (k > 0) {
+    const before = all[k - 1].map((i) => i.str).join(' ')
+    if (isLabelLine(before) && !/\p{N}/u.test(before) && words(before).every((w) => !names.has(w))) return false
+  }
+  return true
 }
 
 /**

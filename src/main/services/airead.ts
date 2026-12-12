@@ -4,15 +4,16 @@
 // value and unit (ai/ocr-check.ts). Printed-text pages of a mixed PDF keep the exact PDF text reader.
 // Returns null whenever the AI reading cannot be used (no key, offline, a bad answer, no rows): the import then
 // falls back to the OCR reading as before. Never a partial reading of a document.
+import { DATE_PATTERN, parseDate } from '../../core/parse'
 import { normaliseUnit } from '../../core/units'
 import { ocrCheck } from '../ai/ocr-check'
 import type { AiModelProvider } from '../ai/types'
 import { VisionError, type PatientIdentity } from '../ai/vision'
-import { decimalCommaOf, rowsToExtracted, visionReadRows, type VisionRow } from '../ai/vision-rows'
+import { decimalCommaOf, rowsToExtracted, visionReadRows, type VisionDetails, type VisionRow } from '../ai/vision-rows'
 import { checkReadRows, fastingNoteOf, readReport, readReportDetails } from '../extract'
 import type { PageReading } from '../extract/page'
 import type { ReadDocumentResult } from '../extract/scan'
-import { ExtractError, type ExtractedReport, type ExtractedRow } from '../extract/types'
+import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from '../extract/types'
 import type { ReviewIssue, TestDef } from '../../shared/types'
 
 type ReadOpts = { catalogue: TestDef[]; labAliases?: { text: string; testId: string; labName: string }[] }
@@ -54,26 +55,43 @@ export function identityOf(profile: { name: string; dateOfBirth: string } | null
  * Reads a document's OCR pages with the AI rows reading. `details` is the OCR reading's report (detailsOf).
  * Null: the AI reading could not be used, so the caller keeps the OCR path.
  */
-export async function aiFirstReport(doc: ReadDocumentResult, details: ExtractedReport, opts: ReadOpts, ai: AiReadOptions): Promise<ExtractedReport | null> {
+export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: ExtractedReport, opts: ReadOpts, ai: AiReadOptions): Promise<ExtractedReport | null> {
   const ocrPages = doc.pages.filter((p) => p.source === 'ocr')
   if (ocrPages.length === 0) return null
+  let details = ocrDetails
   if (!ai.standIn) {
     const st = await ai.provider.status().catch(() => null)
     if (!st || st.state !== 'ready') return null
   }
-  const read: { page: PageReading; rows: VisionRow[] }[] = []
+  const read: { page: PageReading; rows: VisionRow[]; details: VisionDetails }[] = []
   for (const p of ocrPages) {
     const png = doc.images.get(p.page)
     if (!png) return null
     try {
       const r = await visionReadRows(png, p, { provider: ai.provider, standIn: ai.standIn, identity: ai.identity, signal: ai.signal })
-      read.push({ page: p, rows: r.rows })
+      read.push({ page: p, rows: r.rows, details: r.details })
     } catch (err) {
       if (err instanceof VisionError) return null
       throw err
     }
   }
   if (!read.some((r) => r.rows.some((x) => x.column === 'current'))) return null
+
+  // The report details the model read (first page that prints each), settled against the OCR reading's.
+  const first = (k: keyof VisionDetails) => read.map((r) => r.details[k]).find((v) => !!v) ?? null
+  const merged = mergeDetails(
+    details,
+    { labName: first('labName'), collected: first('collected'), reported: first('reported') },
+    {
+      // Page 1 printed as text (a mixed PDF): its details are exact and kept; the model only fills gaps.
+      exact: doc.pages.find((p) => p.page === 1)?.source === 'text',
+      previousDates: read.flatMap((r) => r.rows.map((x) => x.previousDate).filter((d): d is string => !!d)),
+      birthDates: ai.identity.birthDates,
+      ambiguousOnPage: ambiguousDatesOn(doc.pages),
+      today: new Date().toISOString().slice(0, 10)
+    }
+  )
+  details = { ...details, ...merged }
 
   const allText = doc.pages.map((p) => p.items.map((i) => i.str).join(' ')).join('\n')
   const fasting = details.fasting ?? fastingNoteOf(allText)
@@ -123,4 +141,102 @@ function ocrIssues(row: VisionRow, page: PageReading, decimalComma: boolean | nu
 
 function bySeverity(a: ReviewIssue, b: ReviewIssue): number {
   return a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1
+}
+
+// ---------------------------------------------------------------------------
+// Report details: the OCR reading's and the model's, settled by HealthLine's own date parser. The model only copies
+// printed text; it never decides a date. An ambiguous date stays ambiguous (asked, or settled by the lab's
+// remembered format); two readers that disagree always ask.
+
+export interface MergeContext {
+  /** The OCR details came from printed PDF text (exact): the model only fills what is missing. */
+  exact: boolean
+  /** Dates printed over earlier-results columns: never this report's date. */
+  previousDates: string[]
+  /** The patient's birth dates (ISO): never this report's date. */
+  birthDates: string[]
+  /** Ambiguous dates OCR sees anywhere on the pages ("03/09/2025"): a clear-looking copy of one stays ambiguous. */
+  ambiguousOnPage: PrintedDate[]
+  /** yyyy-mm-dd; a report date after tomorrow is not believed. */
+  today: string
+}
+
+/** Every ambiguous day/month date printed on the pages, as OCR or the PDF text reads them. */
+export function ambiguousDatesOn(pages: PageReading[]): PrintedDate[] {
+  const out: PrintedDate[] = []
+  const re = new RegExp(DATE_PATTERN.source, 'gi')
+  for (const p of pages) {
+    const text = p.items.map((i) => i.str).join(' ')
+    for (const m of text.matchAll(re)) {
+      const d = parseDate(m[0])
+      if (d && !d.iso && d.candidates.length >= 2) out.push({ printed: d.printed, iso: null, candidates: d.candidates })
+    }
+  }
+  return out
+}
+
+const dayOf = (iso: string) => iso.slice(0, 10)
+const daysOf = (pd: PrintedDate): string[] => [...new Set((pd.iso ? [pd.iso] : pd.candidates).map(dayOf))]
+
+/** The model's printed date, parsed by HealthLine (core/parse), or null when it is not a believable report date. */
+export function aiPrintedDate(text: string | null, ctx: Pick<MergeContext, 'previousDates' | 'birthDates' | 'today' | 'ambiguousOnPage'>): PrintedDate | null {
+  if (!text || text.length > 60) return null
+  const d = parseDate(text)
+  if (!d) return null
+  const pd: PrintedDate = { printed: d.printed, iso: d.iso, candidates: d.candidates }
+  const days = daysOf(pd)
+  if (days.length === 0) return null
+  const tomorrow = new Date(Date.parse(`${ctx.today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+  if (days.some((x) => x > tomorrow || x < '1950-01-01')) return null
+  const birth = new Set(ctx.birthDates.map(dayOf))
+  if (days.some((x) => birth.has(x))) return null
+  const previous = new Set(ctx.previousDates.flatMap((p) => { const q = parseDate(p); return q ? (q.iso ? [q.iso] : q.candidates).map(dayOf) : [] }))
+  if (days.every((x) => previous.has(x))) return null
+  // Never a clear date made out of an ambiguous one: if the page prints that day ambiguously, it stays a question.
+  if (pd.iso) {
+    const amb = ctx.ambiguousOnPage.find((q) => q.candidates.some((c) => dayOf(c) === dayOf(pd.iso!)))
+    if (amb) return amb // as printed, so the lab's remembered date format can still settle it
+  }
+  return pd
+}
+
+/**
+ * One date field: the OCR reading's, the model's, or a question. Agreement keeps the OCR reading (so an ambiguous
+ * date stays ambiguous even when the model's copy looks clear); only one reader -> that reading; disagreement ->
+ * both readings offered as a disputed question.
+ */
+export function mergeDate(ocr: PrintedDate | null, ai: PrintedDate | null, exact = false): PrintedDate | null {
+  if (!ai) return ocr
+  if (!ocr || daysOf(ocr).length === 0) return ai
+  if (exact) return ocr
+  const o = daysOf(ocr)
+  const a = daysOf(ai)
+  if (a.some((x) => o.includes(x))) return ocr
+  const all = (pd: PrintedDate) => (pd.iso ? [pd.iso] : pd.candidates)
+  return {
+    printed: `${ocr.printed} / ${ai.printed}`,
+    iso: null,
+    candidates: [...new Set([...all(ocr), ...all(ai)])],
+    disputed: [
+      { printed: ocr.printed, candidates: all(ocr) },
+      { printed: ai.printed, candidates: all(ai) }
+    ]
+  }
+}
+
+/** The lab's name: the model's copy of the heading when it gave a sensible one (OCR often garbles letter case). */
+export function mergeLabName(ocr: string | null, ai: string | null, exact = false): string | null {
+  const a = ai?.replace(/\s+/g, ' ').trim() ?? ''
+  const usable = a.length >= 3 && a.length <= 120 && (a.match(/\p{L}/gu)?.length ?? 0) >= 3 && !a.includes('?')
+  if (!usable) return ocr
+  if (exact && ocr?.trim()) return ocr
+  return a
+}
+
+export function mergeDetails(ocr: ExtractedReport, ai: VisionDetails, ctx: MergeContext): Pick<ExtractedReport, 'labName' | 'collected' | 'reported'> {
+  return {
+    labName: mergeLabName(ocr.labName, ai.labName, ctx.exact),
+    collected: mergeDate(ocr.collected, aiPrintedDate(ai.collected, ctx), ctx.exact),
+    reported: mergeDate(ocr.reported, aiPrintedDate(ai.reported, ctx), ctx.exact)
+  }
 }

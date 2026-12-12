@@ -376,6 +376,7 @@ export function ReviewScreen({
   const readOnceCount = rows.filter((x) => x.readOnce).length
   const q = view.dateQuestions.find((d) => !d.answer) ?? view.dateQuestions[0] ?? null
   const qOpen = q && !q.answer
+  const disputedQ = !!q?.options.some((o) => o.printed)
   const canConfirm = view.blockers.length === 0
   // N-018: a report already added (automatically) whose remaining rows wait here; none left = nothing to confirm.
   const isAdded = r.status === 'confirmed'
@@ -427,7 +428,11 @@ export function ReviewScreen({
               <p>
                 {qOpen ? (
                   <>
-                    The {q.field === 'reportDate' ? 'report' : 'collection'} date is printed as <strong>{q.printed}</strong>, which can be read two ways.
+                    {disputedQ ? (
+                      <>Two readings of the page give different {q.field === 'reportDate' ? 'report' : 'collection'} dates: <strong>{q.printed}</strong>.</>
+                    ) : (
+                      <>The {q.field === 'reportDate' ? 'report' : 'collection'} date is printed as <strong>{q.printed}</strong>, which can be read two ways.</>
+                    )}
                   </>
                 ) : (
                   <>
@@ -892,7 +897,7 @@ export function ReviewScreen({
 
       {modal === 'date' && q && (
         <Dialog
-          title={`Which date is ${q.printed}?`}
+          title={disputedQ ? `Which ${q.field === 'reportDate' ? 'report' : 'collection'} date is on the report?` : `Which date is ${q.printed}?`}
           onClose={() => setModal(null)}
           actions={
             <button type="button" className="btn btn-secondary" onClick={() => setModal(null)} autoFocus>
@@ -900,10 +905,11 @@ export function ReviewScreen({
             </button>
           }
         >
-          <p>This lab's date can be read day first or month first. Choose the one on the report.</p>
+          <p>{disputedQ ? 'Two readings of the page give different dates. Look at the page and choose the one printed.' : "This lab's date can be read day first or month first. Choose the one on the report."}</p>
           <div className="choice-list">
             {q.options.map((o) => {
-              const word = readingWord(q.printed, o.iso)
+              const w = readingWord(o.printed ?? q.printed, o.iso)
+              const word = o.printed ? `as ${o.printed}${w ? `, ${w}` : ''}` : w
               return (
                 <button
                   key={o.iso}

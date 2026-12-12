@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- Fewer date questions: the AI also reads each scanned or photographed report's collection date, report date and lab name, so reports written like "Nov 20, 2026" or "14 novembre 2026" no longer wait for a date.
+- Lab names read cleanly: lab names come out as printed, not with jumbled capital letters.
+- When two readings disagree on a date, HealthLine shows both and asks you which one is printed.
+
 ## 0.4.0 (unreleased)
 
 - Added for you: with an AI key set, a scanned or photographed lab report is read by the AI, and every result with nothing to check is added to your records straight away.

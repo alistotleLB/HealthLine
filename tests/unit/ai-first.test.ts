@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { OCR_CHECK_MESSAGES } from '../../src/main/services/airead'
+import { answerDate } from '../../src/main/services/review'
 import type { AiModelProvider, ModelRequest, ModelResponse } from '../../src/main/ai/types'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store } from '../../src/main/db/store'
@@ -47,6 +48,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  ocrMissesDates = false
   store.close()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -56,6 +58,8 @@ class FakeRowsModel implements AiModelProvider {
   readonly kind = 'anthropic' as const
   readonly model = 'fake-rows'
   calls = 0
+  /** The report details the model "reads" (lab_name, collected, reported), or none. */
+  details: Record<string, string | null> | null = null
   constructor(
     private readonly state: AiStatus = { state: 'ready', provider: 'anthropic', model: 'fake-rows' },
     private readonly change: Record<string, string> = {}
@@ -72,6 +76,7 @@ class FakeRowsModel implements AiModelProvider {
       kind: 'ok',
       model: this.model,
       json: {
+        ...(this.details ? { details: this.details } : {}),
         rows: rows.map((r) => ({
           section: r.section,
           label: r.reportedName,
@@ -90,8 +95,12 @@ class FakeRowsModel implements AiModelProvider {
   }
 }
 
+/** When set, the OCR reading misses every printed date (as on h12, "OBTAINED Nov 20, 2026"). */
+let ocrMissesDates = false
+
 function doc(): ReadDocumentResult {
-  return { kind: 'scan-pdf', pageCount: 1, pages: readings.map((p) => ({ ...p, items: p.items.map((i) => ({ ...i })) })), images: new Map([[1, png]]), failedPages: [] }
+  const keep = (s: string) => !ocrMissesDates || !/\d{1,2}\/\d{1,2}\/\d{4}|^\d{1,2}:\d{2}$/.test(s)
+  return { kind: 'scan-pdf', pageCount: 1, pages: readings.map((p) => ({ ...p, items: p.items.filter((i) => keep(i.str)).map((i) => ({ ...i })) })), images: new Map([[1, png]]), failedPages: [] }
 }
 
 function deps(model: AiModelProvider | null): ImportDeps {
@@ -207,5 +216,50 @@ describe('AI-first import with automatic adding', () => {
     const broken = await importT01(new Broken())
     expect(store.getReport(broken.reportId)!.extract?.aiFirst).toBeUndefined()
     expect(store.listReportResults(broken.reportId).length).toBe(rows.filter((r) => r.current).length)
+  })
+})
+
+describe('AI-first import: report details read by the model', () => {
+  it('uses the model\'s lab name and keeps the date both readers agree on', async () => {
+    const model = new FakeRowsModel()
+    model.details = { lab_name: 'Qadisha Ridge Laboratories', collected: '14/02/2025 08:10', reported: '14/02/2025 13:40' }
+    const o = await importT01(model)
+    const report = store.getReport(o.reportId)!
+    expect(report.labName).toBe('Qadisha Ridge Laboratories')
+    expect(report.collectedAt).toBe('2025-02-14T08:10')
+    expect(report.status).toBe('confirmed')
+    expect(store.listDateQuestions(o.reportId)).toEqual([])
+  })
+
+  it('takes the collection date from the model when OCR finds none; without it the report waits for a date', async () => {
+    ocrMissesDates = true
+    const before = await importT01(new FakeRowsModel())
+    expect(store.getReport(before.reportId)!.status).toBe('pending_review')
+    expect(store.listDateQuestions(before.reportId).some((q) => q.field === 'collectedAt')).toBe(true)
+
+    const model = new FakeRowsModel()
+    model.details = { lab_name: null, collected: 'Feb 14, 2025 08:10', reported: null }
+    const [o] = await importFiles(store, rami.id, [{ name: 'again.pdf', bytes: new Uint8Array([...readFileSync(T01), 32]).buffer as ArrayBuffer }], deps(model))
+    if (o.kind !== 'imported') throw new Error(o.kind)
+    const report = store.getReport(o.reportId)!
+    expect(report.collectedAt).toBe('2025-02-14T08:10')
+    expect(store.listDateQuestions(o.reportId)).toEqual([])
+  })
+
+  it('asks when the readers disagree, names each reading, and learns no date format from the answer', async () => {
+    const model = new FakeRowsModel()
+    model.details = { lab_name: null, collected: '15/02/2025 08:10', reported: null }
+    const o = await importT01(model)
+    const report = store.getReport(o.reportId)!
+    expect(report.status).toBe('pending_review')
+    const q = store.listDateQuestions(o.reportId).find((x) => x.field === 'collectedAt')!
+    expect(q.options.map((x) => [x.iso, x.printed])).toEqual([
+      ['2025-02-14', '14/02/2025 08:10'],
+      ['2025-02-15', '15/02/2025 08:10']
+    ])
+    const v = answerDate(store, o.reportId, 'collectedAt', '2025-02-14')
+    expect(v.blockers.some((b) => /date/.test(b))).toBe(false)
+    expect(store.getReport(o.reportId)!.collectedAt).toBe('2025-02-14T08:10')
+    expect(report.layoutKey ? (store.getLabLayout(report.layoutKey)?.dateFormat ?? null) : null).toBeNull()
   })
 })

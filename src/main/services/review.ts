@@ -332,7 +332,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
     for (const q of dateQuestions) {
       if (q.answer) continue
       const what = q.field === 'collectedAt' ? 'collection date' : 'report date'
-      if (q.options.length > 0) blockers.push(`Choose the ${what}: "${q.printed}" can be read two ways.`)
+      if (q.options.some((o) => o.printed)) blockers.push(`Choose the ${what}: two readings of the page give different dates.`)
+      else if (q.options.length > 0) blockers.push(`Choose the ${what}: "${q.printed}" can be read two ways.`)
       else blockers.push(`Enter the ${what}: HealthLine could not read one on the report.`)
     }
     const open = rows.filter(needsChecking).length
@@ -534,16 +535,19 @@ export function answerDate(store: Store, reportId: string, field: unknown, iso: 
   if (q.options.length > 0 ? !q.options.some((o) => o.iso.slice(0, 10) === day) : !isRealPastDate(day))
     throw new Error(q.options.length > 0 ? 'Choose one of the dates offered.' : 'Enter a real date, not in the future, such as 2025-05-04.')
 
+  // Two readings disagreed: the answer settles which reading was right, not how the lab writes dates.
+  const disputed = q.options.some((o) => o.printed)
+  const printedAs = q.options.find((o) => o.iso.slice(0, 10) === day)?.printed ?? q.printed
   store.transaction(() => {
     store.answerDateQuestion(report.id, field, day)
-    store.setReportDate(report.id, field, withPrintedTime(q.printed, day))
+    store.setReportDate(report.id, field, withPrintedTime(printedAs, day))
     // Learn the layout's date format (never a value) so later reports from this layout are read the same way.
-    const format = q.options.length >= 2 ? formatOfAnswer(q.printed, day) : null
+    const format = q.options.length >= 2 && !disputed ? formatOfAnswer(q.printed, day) : null
     if (report.layoutKey && format) store.rememberDateFormat(report.layoutKey, report.labName, format)
     // The report prints all its dates the same way: answer its other open date question with the same reading.
     if (format) {
       for (const other of store.listDateQuestions(report.id)) {
-        if (other.field === field || other.answer || other.options.length < 2) continue
+        if (other.field === field || other.answer || other.options.length < 2 || other.options.some((o) => o.printed)) continue
         const match = other.options.find((o) => formatOfAnswer(other.printed, o.iso.slice(0, 10)) === format)
         if (!match) continue
         const otherDay = match.iso.slice(0, 10)

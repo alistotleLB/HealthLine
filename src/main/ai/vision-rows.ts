@@ -26,7 +26,12 @@ Return one entry per printed result value, top to bottom, for every results tabl
 - value_box: [x0, y0, x1, y1] in pixels of this image around the printed value only.
 Copy the characters exactly as printed: keep decimal commas, spaces inside numbers, unit spellings such as µmol/L, and French or English words as printed.
 Never calculate, convert units, round, correct spelling or fill in anything that is not printed. If a character cannot be read, write ? for it.
-Leave out patient details, dates, comments and signatures. White painted areas were hidden for privacy; ignore them.
+Leave patient details, report dates, comments and signatures out of rows. White painted areas were hidden for privacy; ignore them.
+Also give the report's details in details, each exactly as printed on this page, or null when this page does not print it:
+- lab_name: the name of the laboratory that issued the report, as printed in its heading. Not its address, and not a doctor or clinic that requested the tests.
+- collected: the date the sample was collected (labels such as Collected, Sampled, Drawn, Obtained, Date of collection, Prélevé le, Prélèvement du, Échantillon recueilli le), with the time when one is printed with it. Only the date and time, without the label.
+- reported: the date the report was issued or validated (labels such as Reported, Report date, Issued, Validated, Édité le, Compte rendu du), with the time when one is printed with it. Only the date and time, without the label.
+Copy dates character for character: never reorder day and month, spell out a month, change the format or work a date out. Never give a date from a column of earlier results, a birth date or a received date.
 Answer with JSON only, following the schema.`
 
 const NULLABLE = { type: ['string', 'null'] }
@@ -35,8 +40,14 @@ const BOX = { type: 'array', items: { type: 'number' } }
 export const ROWS_OUTPUT_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,
-  required: ['rows'],
+  required: ['rows', 'details'],
   properties: {
+    details: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['lab_name', 'collected', 'reported'],
+      properties: { lab_name: NULLABLE, collected: NULLABLE, reported: NULLABLE }
+    },
     rows: {
       type: 'array',
       items: {
@@ -80,9 +91,19 @@ export interface VisionRow {
   valueBox: [number, number, number, number]
 }
 
+/** The report details printed on the page, exactly as printed (services/airead.ts mergeDetails settles them). */
+export interface VisionDetails {
+  labName: string | null
+  collected: string | null
+  reported: string | null
+}
+
+export const NO_DETAILS: VisionDetails = { labName: null, collected: null, reported: null }
+
 export interface VisionRowsResult {
   page: number
   rows: VisionRow[]
+  details: VisionDetails
   model: string
   /** The image actually sent (redacted and scaled), for checks; null for the stand-in. */
   sent: { png: Uint8Array; width: number; height: number } | null
@@ -176,7 +197,7 @@ export async function visionReadRows(png: Uint8Array, ocr: PageReading, opts: Vi
   if (standIn) {
     // Tests of the fallback path: the stand-in behaves as if no key were set (HEALTHLINE_AI_STANDIN_ROWS=off).
     if (process.env.HEALTHLINE_AI_STANDIN_ROWS === 'off') throw new VisionError({ state: 'off', reason: 'no_key', message: 'AI reading is off in this test.' })
-    return { page: ocr.page, rows: standInRows(ocr), model: STANDIN_MODEL, sent: null }
+    return { page: ocr.page, rows: standInRows(ocr), details: NO_DETAILS, model: STANDIN_MODEL, sent: null }
   }
 
   const st = await opts.provider.status()
@@ -201,8 +222,9 @@ export async function visionReadRows(png: Uint8Array, ocr: PageReading, opts: Vi
   })
   if (res.kind === 'failed') throw new VisionError(res.status)
   const rows = parseRowsJson(res.json, sent.width, sent.height)
-  if (!rows) throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badAnswer })
-  return { page: ocr.page, rows, model: res.model, sent }
+  const details = parseDetailsJson(res.json)
+  if (!rows || !details) throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badAnswer })
+  return { page: ocr.page, rows, details, model: res.model, sent }
 }
 
 /**
@@ -212,7 +234,7 @@ export async function visionReadRows(png: Uint8Array, ocr: PageReading, opts: Vi
 export function parseRowsJson(json: unknown, width: number, height: number): VisionRow[] | null {
   if (!json || typeof json !== 'object' || Array.isArray(json)) return null
   const keys = Object.keys(json)
-  if (keys.length !== 1 || keys[0] !== 'rows') return null
+  if (!keys.includes('rows') || !keys.every((k) => k === 'rows' || k === 'details')) return null
   const rows = (json as { rows: unknown }).rows
   if (!Array.isArray(rows) || rows.length > MAX_ROWS) return null
   const out: VisionRow[] = []
@@ -265,6 +287,28 @@ export function parseRowsJson(json: unknown, width: number, height: number): Vis
     })
   }
   return out
+}
+
+/**
+ * Strict check of the details object (exactly lab_name, collected, reported; each a short string or null).
+ * A missing details object means none were read; a malformed one makes the answer unusable (null).
+ */
+export function parseDetailsJson(json: unknown): VisionDetails | null {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return null
+  if (!('details' in json)) return NO_DETAILS
+  const d = (json as { details: unknown }).details
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null
+  const keys = Object.keys(d)
+  if (keys.length !== 3 || !['lab_name', 'collected', 'reported'].every((k) => keys.includes(k))) return null
+  const o = d as Record<string, unknown>
+  const out: (string | null)[] = []
+  for (const k of ['lab_name', 'collected', 'reported']) {
+    const v = o[k]
+    if (v === null) out.push(null)
+    else if (typeof v === 'string' && v.length <= MAX_TEXT) out.push(v.replace(/\s+/g, ' ').trim() || null)
+    else return null
+  }
+  return { labName: out[0], collected: out[1], reported: out[2] }
 }
 
 /**

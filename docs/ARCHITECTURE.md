@@ -122,6 +122,19 @@ import keeps the OCR path exactly as before (`HEALTHLINE_AI_STANDIN_ROWS=off` ma
 tests of that path). AI-first reports store `extract.aiFirst`, AI check state `done`, rows read by `vision`, and
 no unread lines; "Check with AI" (the old cross-check) never runs on them.
 
+Report details (0.4.1, `airead.ts` `mergeDetails`): the same AI call also returns `details` (lab name, collected,
+reported), each copied exactly as printed; the birth date and name are painted out and never asked for. HealthLine's
+own parser (`core/parse` `parseDate`) reads the model's dates; `aiPrintedDate` refuses one that is a birth date, in
+the future, before 1950, or a date printed over an earlier-results column, and turns a clear-looking copy of a date
+the page prints ambiguously (`ambiguousDatesOn`, "03/09/2025") back into that ambiguous date. `mergeDate`: only one
+reader has a date -> that one; both agree on a day -> the OCR reading (so an ambiguous date stays ambiguous and the
+lab's remembered format still settles it); they disagree -> a disputed PrintedDate (`disputed`, both readings) that
+`resolveDate` always asks about, each option carrying the reading that gives it (`DateQuestion.options[].printed`,
+stored in options_json, so older builds still open the file); answering it learns no date format. Lab name: the
+model's copy of the heading wins over OCR (OCR garbles letter case on photos) unless it is not sensible ("?", fewer
+than 3 letters). When page 1 is printed PDF text, its details are exact and the model only fills gaps. The stand-in
+returns no details.
+
 ### Automatic adding (N-018, `services/autoadd.ts`)
 
 After an AI-first import, a row is clear when it has a test, a value and no issue of any kind. If the report
@@ -149,6 +162,11 @@ line height that never grows, so one line cannot chain down a table. A label may
 ("Dossier n° ... M. Rami HADDAD"). Each painted box is about one text line tall: a tilted line is painted in runs
 plus narrow steps that follow the slope, and a box that would still cover a word of an unpainted line is replaced by
 the line's own word boxes. A page still sideways (most words taller than wide) is worked with x and y swapped.
+Report-date columns (0.4.1, `reportDatePhrase`): on a painted line printing the patient beside the report's dates in
+separate columns ("CLIENT Rami Haddad ... OBTAINED Nov 20, 2026 09:12"), a column that prints a date and nothing
+personal (no name word, no birth date or birth year, no personal label, not the value of a label just before it) stays
+visible, so the model can read the collection and report dates. Only when the patient's birth date is known; with no
+birth date to tell it apart, the whole line is painted as before. The rest of the line is painted in runs.
 Last guard (`vision-rows.ts` `verifyBlanked`): the exact image to send is read again by local OCR; any word still
 printing the name, or a birth-date line, is painted and the image read again (up to two rounds). If it cannot be
 made clean the page is not sent (the OCR path takes over). It caught Latin "(Nour Haddad)" on the Arabic photo h05.

@@ -133,16 +133,18 @@ export interface DateResolution {
 /** Settles a printed date: as read, by the layout's remembered format, or as a question for Ali. */
 export function resolveDate(pd: PrintedDate | null, field: DateQuestion['field'], layout: LabLayout | null): DateResolution {
   if (!pd) return { iso: null, question: null }
-  if (pd.iso) return { iso: pd.iso, question: null }
+  if (pd.iso && !pd.disputed) return { iso: pd.iso, question: null }
   const candidates = [...new Set(pd.candidates.map((c) => c.slice(0, 10)))].filter(isCalendarDate)
-  if (candidates.length >= 2 && layout?.dateFormat) {
+  if (candidates.length >= 2 && layout?.dateFormat && !pd.disputed) {
     const day = dateWithFormat(pd.printed, layout.dateFormat)
     if (day && candidates.includes(day)) return { iso: withPrintedTime(pd.printed, day), question: null }
   }
   if (candidates.length === 1) return { iso: withPrintedTime(pd.printed, candidates[0]), question: null }
+  // Two readings disagreed: each option names the reading that gives it.
+  const readingOf = (iso: string) => pd.disputed?.find((r) => r.candidates.some((c) => c.slice(0, 10) === iso))?.printed
   return {
     iso: null,
-    question: { field, printed: pd.printed, options: candidates.map((iso) => ({ iso, label: dateLabel(iso) })), answer: null }
+    question: { field, printed: pd.printed, options: candidates.map((iso) => ({ iso, label: dateLabel(iso), ...(pd.disputed ? { printed: readingOf(iso) ?? pd.printed } : {}) })), answer: null }
   }
 }
 

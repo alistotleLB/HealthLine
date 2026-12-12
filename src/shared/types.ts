@@ -279,7 +279,8 @@ export interface AmendChange {
 export interface DateQuestion {
   field: 'collectedAt' | 'reportDate'
   printed: string // exactly as printed, e.g. "04/05/2025"
-  options: { iso: string; label: string }[] // e.g. 2025-05-04 "4 May 2025", 2025-04-05 "5 April 2025"
+  options: { iso: string; label: string; printed?: string }[] // e.g. 2025-05-04 "4 May 2025", 2025-04-05 "5 April 2025"
+  // printed on an option: two readings of the page disagreed; the reading that gives this date (none = day/month question)
   answer: string | null
 }
 

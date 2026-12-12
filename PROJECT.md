@@ -7,10 +7,10 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.4.0 AI-first import (N-018, committed after Ali's check 2026-12-12): scans and photos are read by the AI vision model (rows mode) when a key is set; local OCR runs silently for blanking, highlight boxes and a loose digit/unit check. Rows with nothing to check are added automatically; flagged rows wait on Review (Added marker, Remove, "Add checked rows"). Reports with a patient warning, a date question, an amendment, a possible duplicate or failed pages wait whole, clear rows pre-accepted. No key, offline or AI error: the Stage 2 OCR path runs unchanged. Text PDFs keep the exact PDF reader. h11 sideways photo straightened; blanking stays one line tall and a last OCR check of the image sent paints any leftover name/birth date.
-Broken:  nothing failing. typecheck 0, unit 545 passed (29 opt-in skipped), e2e 18/18 on the built app.
-Limits:  real AI (13 samples, 121 rows): 0 missed, 0 wrong added; 46 added automatically, 75 waiting, mostly whole reports held for a date: 3 truly ambiguous (03/09 style; the lab's format is remembered after one answer), 2 where the detail reader did not find the collection date (h11 "Échantillon recueilli le …", h12 "OBTAINED Nov 20, 2026"). Lab name garbled by OCR on t08. ~20-48 s per report. Arabic out of scope (N-015).
-Next:    Fresh session. Candidate follow-up: let the AI also read the report details (collection/report date, lab name) so fewer reports wait for a date.
+Works:   0.4.1 (committed after Ali's yes, 2026-12-12): the AI also reads each scan/photo's collection date, report date and lab name in the same call; HealthLine's own date parser settles them against OCR (agree -> OCR's reading, so ambiguous stays ambiguous; only one found -> that one; disagree -> a question naming both readings). Blanking leaves a report-date column beside the patient visible (name and birth date still painted). 0.4.0 AI-first import and automatic adding unchanged; no key -> Stage 2 OCR path.
+Broken:  nothing failing. typecheck 0, unit 559 passed (29 opt-in skipped), e2e 18/18 on the built app.
+Limits:  real AI (13 samples, 121 rows): 0 missed, 0 wrong added, 53 added automatically (was 46), every stored collection date right. Held for a date: 4, all truly ambiguous dd/mm (t03, t12, h03, h08; the lab's format is remembered after one answer). t12 lab name not read ("Unknown lab"); h03 lab name in capitals as printed. ~11-24 s per report. Arabic out of scope (N-015).
+Next:    Fresh session. Codex + Gemini review after 15 Dec; then Stage 3. Small follow-up: why t12's lab name is not read.
 Waiting on Ali: "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
@@ -87,7 +87,7 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 | Extraction accuracy, text PDFs (BUILD.md s8) | `npx vitest run tests/unit/extract-accuracy.test.ts` | 0 missed, 0 unflagged wrong | Ali | PASS 2026-12-11: tune 9 reports/110 rows 0/0/2 sent to review needlessly/100%; holdout h01+h06 first blind run 0 missed, 12 unflagged wrong (merged header columns), after a general fix 0/0/2/100% (holdout no longer fully unseen) |
 | E2E Stage 1 slice (built app) | `npx playwright test tests/e2e/stage1.spec.ts` | pass | Claude | PASS 2026-12-11 |
 | E2E Stage 2 (built app) | `npx playwright test tests/e2e/stage2.spec.ts` | pass | Claude | PASS 6/6 2026-12-11 |
-| AI-first import, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/ai-first-real.test.ts` (report in `.test-data/ai-first-measure/`) | 0 missed, 0 wrong added | Ali (N-018) | PASS 2026-12-11: 13 samples, 121 rows, 0 missed, 0 wrong added, 46 added, 75 waiting (all right), $0.58 |
+| AI-first import, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/ai-first-real.test.ts` (report in `.test-data/ai-first-measure/`) | 0 missed, 0 wrong added, no wrong collection date | Ali (N-018) | PASS 2026-12-12 (0.4.1): 13 samples, 121 rows, 0 missed, 0 wrong added, 53 added, 68 waiting (all right), 0 wrong dates, 4 asked (all truly ambiguous), $0.65 |
 | Blanking of name/birth date | `npx vitest run tests/unit/vision-redaction.test.ts` | OCR of the image sent finds none; no result value painted | Ali (N-018) | PASS 2026-12-11 (h11 sideways and tilted included) |
 | Extraction accuracy, scans and photos, OCR alone (BUILD.md s8) | tune: `npx vitest run tests/unit/extract-accuracy.test.ts`; holdout: set `HEALTHLINE_ACCURACY=holdout` | 0 missed, 0 unflagged wrong on unseen layouts | Ali | Tune PASS 0/0 (189 rows, 93.1%; scan 88.9%, photo 79.2%; en 94.7, fr 88.9, ar 89.7). Holdout FAIL on misses, see table below |
 
@@ -107,11 +107,19 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 
 ### Known failures
 - OCR alone misses rows on unfamiliar layouts (table above). Not silent: unread lines and "no results table" are shown on Review. Planned fix: AI vision reading with Ali's key.
-- With AI: reports whose collection date the detail reader can't find wait for a date (h11, h12). Without a key the OCR-alone limits above still apply.
+- With AI: a lab name is sometimes not read (t12 "Unknown lab"). Without a key the OCR-alone limits above still apply.
 
 ### Target changes          (old target stays written here)
+- 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
 
 ### Ali's checklists
+0.4.1 AI reads report dates and lab names (open with `npm.cmd start`; your AI key must be set in Settings):
+1. Import `samples\holdout\h12-northgate-en-scan-panels.pdf`. It should no longer ask for a date: results are added at once, dated 20 Nov 2026, from "Northgate Example Clinical Laboratory".
+2. Import `samples\holdout\h11-glycines-fr-photo-cumul.png`: no date question; dated 14 Nov 2026, lab "Laboratoire Les Glycines (fictif)".
+3. Import `samples\tune\t08-zeitoun-fr-photo.png`: the lab name on Latest and Review reads normally (no jumbled capitals).
+4. Import `samples\holdout\h03-pins-fr-scan.pdf`: it asks for the collection date because "12/01/2025" can mean 12 Jan or 1 Dec. Choose 12 January 2025. (0.4.0 quietly used the report date, 13 Jan, here.)
+5. Tell me if you're happy for me to commit 0.4.1.
+
 0.4.0 AI-first import (open with `npm.cmd start`; your AI key must be set in Settings):
 1. Import `samples\tune\t08-zeitoun-fr-photo.png`. The import window should say "Added: 7 results" (or "Added: N results, M to check") and Latest should show them at once, marked "Added automatically on …".
 2. Press Review on that report: added rows carry a green "Added" mark. Select one and press Remove, confirm in the HealthLine dialog, and check it is gone from Latest.
@@ -167,12 +175,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-11 Result/vs-previous columns looked misaligned to Ali while the e2e alignment test passed and the screenshot review said OK / cause: the test measured invisible sizing boxes, not the visible text, and the review looked only at a downscaled full-window screenshot / rule: alignment tests measure the visible text (Range over text nodes, plus gap/overlap checks); visual checks of dense columns use a 2x crop, never only the full screenshot.
 
 ## Handoff                   (replaced each session)
-STATE     0.4.0 AI-first reading + automatic adding (N-018) committed after Ali's check ("looks good commit", 2026-12-12). Stage 2 committed (dd98546).
-CHANGED   New: ai/ocr-check.ts (loose digit/unit check), services/airead.ts (AI-first report), services/autoadd.ts (clear rows added, holds); extract/index.ts checkReadRows; import.ts AI branch + retry; review.ts (waiting rows on confirmed reports, removeRow, addWaitingRows); store.ts confirmReportRows/confirmWaitingRows/listReportsWithWaitingRows/deleteResult; latest.ts waiting reports; ImportFlow/ReviewScreen/Masthead/App wording and Remove dialog; image/straighten.ts (shadowed corner), scan.ts (sideways pages also read as they came); ai/vision.ts (line grouping along the text slope, one-line-tall boxes, sideways pages), vision-rows.ts verifyBlanked (OCR of the image sent). Docs: ARCHITECTURE import flow, AI-first, automatic adding, blanking.
-TESTS     typecheck 0; unit 545 passed (29 opt-in skipped); e2e 18/18 on the built app; real AI 13 samples 0 missed 0 wrong added ($0.58).
-OPEN      Detail reader misses some collection dates (h11, h12) so those reports wait for a date; OCR garbles some lab names (t08). Both could be read by the AI (follow-up). Stand-in test switch HEALTHLINE_AI_STANDIN_ROWS=off forces the OCR path. Earlier OPEN items (catalogue 107 tests, lab name not editable, installer not built, @napi-rs size) unchanged.
-FINDINGS  Last OCR check of the sent image caught "(Nour Haddad)" in Latin on the Arabic photo h05 that line blanking missed; now painted before sending.
-NEXT      Fresh session: AI reads report details (dates, lab name), with a real-API test; Codex + Gemini review of Stage 1+2+0.4.0 after 15 Dec; then Stage 3.
+STATE     0.4.1 committed (Ali: "commit, and continue work in a new session", 2026-12-12). 0.4.0 committed (24a9e3b).
+CHANGED   ai/vision-rows.ts: rows prompt + schema ask for details (lab_name, collected, reported, as printed), parseDetailsJson; services/airead.ts: mergeDetails/mergeDate/mergeLabName/aiPrintedDate/ambiguousDatesOn; extract/types.ts PrintedDate.disputed; import.ts resolveDate (disputed always asks; options carry the reading); review.ts (disputed wording, no format learned); ReviewScreen disputed wording; ai/vision.ts reportDatePhrase (report-date column left visible when the birth date is known); shared/types DateQuestion option `printed?`. Tests: ai-details.test.ts (new), ai-first.test.ts (+3), ai-first-real.test.ts (collected/lab columns). Docs: ARCHITECTURE AI-first (report details), blanking (report-date columns); CHANGELOG 0.4.1.
+TESTS     typecheck 0; unit 559 (29 opt-in skipped); e2e 18/18 built app; real AI 13 samples 0 missed 0 wrong added, 53 added, 0 wrong dates ($0.65 final run; ~$1.5 this session with diagnosis runs).
+FINDINGS  h12's dates sat on the same printed line as the patient's name and birth date, so line blanking hid them from the model; fixed generally (date-only columns spared). h03 in 0.4.0 silently took the report date (13 Jan) as collection date; the AI now reads the ambiguous "12/01/2025" so it is asked.
+OPEN      t12 lab name not read (not investigated). Earlier OPEN items unchanged (catalogue 107 tests, lab name not editable, installer not built). package-lock.json still says 0.2.0 (pre-existing).
+NEXT      Fresh session: Codex + Gemini review after 15 Dec; then Stage 3.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -185,3 +193,5 @@ NEXT      Fresh session: AI reads report details (dates, lab name), with a real-
 - 2026-12-11 Real-AI measurement (opt-in, key from Credential Manager): AI rows mode on 13 non-Arabic scan/photo samples x2: tune 118 readings 0 missed 0 wrong; holdout without h11 130 readings 0/0; h11 failed (sideways + over-blanking). OCR check on faked misreads: strict caught 182/246 digits, 0 false alarms; loose 244/246, 12/248 false alarms. 55 calls, $2.39. Ali chose AI-first + auto-add (N-018) and to commit Stage 2.
 - 2026-12-11 0.4.0 AI-first reading + automatic adding (N-018) by Claude and one helper (straightening/blanking; it stopped on a network error, its work reviewed and finished). Real API after: 13 samples, 121 rows, 0 missed, 0 wrong added, 46 added automatically, 75 waiting (whole reports held: 5 date, 1 amended), 13 calls, $0.58. Before (same day): h11 failed. Tests: typecheck 0, unit 545, e2e 18/18. Version 0.4.0. Nothing committed.
 - 2026-12-12 Ali checked 0.4.0: "looks good commit and continue building in a new session". Committed.
+- 2026-12-12 0.4.1: AI reads report details (dates, lab name) in the same call; merged by HealthLine's date parser; report-date columns spared by blanking. Real API 13 samples: 0 missed, 0 wrong added, 53 added (was 46), held for a date 4 (all truly ambiguous; was 5 incl. h11, h12), 0 wrong collection dates, $0.65 (session ~$1.5). Tests: typecheck 0, unit 559, e2e 18/18. Nothing committed.
+- 2026-12-12 Ali: "commit, and continue work in a new session". 0.4.1 committed.

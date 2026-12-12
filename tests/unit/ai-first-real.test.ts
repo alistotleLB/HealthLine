@@ -79,6 +79,9 @@ interface Line {
   extra: string[]
   held: string | null
   aiFirst: boolean
+  /** Collection date: ok, asked (a question waits), or WRONG <date>. Lab name: ok or the name stored. */
+  date?: string
+  lab?: string
   seconds: number
   error?: string
 }
@@ -158,6 +161,10 @@ describe.skipIf(!REAL)('AI-first import with automatic adding, real API (opt-in 
         const { found, used } = matchRows({ rows }, { rows: want })
         const line: Line = { id, truth: want.length, added: 0, addedWrong: [], waitingRight: [], waitingWrong: [], missed: [], extra: [], held: null, aiFirst: report.extract?.aiFirst === true, seconds }
         line.held = report.status === 'pending_review' ? holdReason(store, o.reportId, o.failedPages ?? []) : null
+        const tr = truth as unknown as { collection?: { date: string }; lab?: { name: string } }
+        const q = store.listDateQuestions(o.reportId).find((x) => x.field === 'collectedAt' && !x.answer)
+        line.date = q ? `asked "${q.printed}"${q.options.some((x) => x.printed) ? ' (readers disagree)' : q.options.length ? '' : ' (none read)'}` : report.collectedAt.slice(0, 10) === tr.collection?.date ? 'ok' : `WRONG ${report.collectedAt}`
+        line.lab = report.labName === tr.lab?.name ? 'ok' : `"${report.labName}"`
         for (const t of want) {
           const r = found.get(t)
           if (!r) {
@@ -177,6 +184,7 @@ describe.skipIf(!REAL)('AI-first import with automatic adding, real API (opt-in 
         lines.push(line)
         // The rule that matters: nothing wrong is ever added without a check.
         expect(line.addedWrong).toEqual([])
+        expect(line.date?.startsWith('WRONG')).toBe(false)
       } finally {
         store.close()
         rmSync(dir, { recursive: true, force: true })
@@ -192,12 +200,12 @@ function markdown(): string {
     '',
     `Model ${DEFAULT_MODEL}; ${calls} calls, input ${inTok}, output ${outTok} tokens, $${spent.toFixed(2)} at $4/$20 per MTok.`,
     '',
-    '| sample | AI read | truth rows | added | added wrong | waiting, right | waiting, wrong (caught) | missed | extra | report held | s |',
-    '|---|---|---|---|---|---|---|---|---|---|---|'
+    '| sample | AI read | truth rows | added | added wrong | waiting, right | waiting, wrong (caught) | missed | extra | report held | collected | lab name | s |',
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|'
   ]
   for (const l of lines)
-    out.push(`| ${l.id} | ${l.aiFirst ? 'yes' : 'no'} | ${l.truth} | ${l.added} | ${l.addedWrong.length} | ${l.waitingRight.length} | ${l.waitingWrong.length} | ${l.missed.length} | ${l.extra.length} | ${l.held ?? '-'}${l.error ? ` (${l.error})` : ''} | ${l.seconds.toFixed(0)} |`)
-  out.push(`| **all** | | ${sum((l) => l.truth)} | ${sum((l) => l.added)} | ${sum((l) => l.addedWrong.length)} | ${sum((l) => l.waitingRight.length)} | ${sum((l) => l.waitingWrong.length)} | ${sum((l) => l.missed.length)} | ${sum((l) => l.extra.length)} | | |`)
+    out.push(`| ${l.id} | ${l.aiFirst ? 'yes' : 'no'} | ${l.truth} | ${l.added} | ${l.addedWrong.length} | ${l.waitingRight.length} | ${l.waitingWrong.length} | ${l.missed.length} | ${l.extra.length} | ${l.held ?? '-'}${l.error ? ` (${l.error})` : ''} | ${l.date ?? '-'} | ${l.lab ?? '-'} | ${l.seconds.toFixed(0)} |`)
+  out.push(`| **all** | | ${sum((l) => l.truth)} | ${sum((l) => l.added)} | ${sum((l) => l.addedWrong.length)} | ${sum((l) => l.waitingRight.length)} | ${sum((l) => l.waitingWrong.length)} | ${sum((l) => l.missed.length)} | ${sum((l) => l.extra.length)} | | | | |`)
   out.push('')
   for (const l of lines) {
     const d = [...l.addedWrong.map((x) => `added wrong: ${x}`), ...l.waitingWrong.map((x) => `waiting wrong: ${x}`), ...l.waitingRight.map((x) => `waiting right: ${x}`), ...l.missed.map((x) => `missed: ${x}`), ...l.extra.map((x) => `extra: ${x}`)]

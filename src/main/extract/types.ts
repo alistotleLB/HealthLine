@@ -6,6 +6,8 @@ export interface PrintedDate {
   printed: string
   iso: string | null // yyyy-mm-dd, or yyyy-mm-ddThh:mm when a time is printed
   candidates: string[] // both readings when ambiguous, e.g. ["2025-05-04", "2025-04-05"]
+  /** Two readers read different dates (services/airead.ts mergeDate): each reading; always asked, never settled by layout memory. */
+  disputed?: { printed: string; candidates: string[] }[]
 }
 
 export interface ExtractedRow {
