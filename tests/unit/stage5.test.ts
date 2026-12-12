@@ -214,6 +214,27 @@ describe('Ask my records', () => {
     expect(res.answer.table.map((r) => r.resultId)).toEqual([id])
   })
 
+  it('a "can\'t answer" sentence may repeat the question\'s numbers; a cited one may not take numbers from the question', async () => {
+    const p = ensureDemoProfile(store)
+    const id = store.confirmedResults(p.id)[0].id
+    let answer: unknown = {
+      answerable: false,
+      sentences: [
+        { text: 'Your records have no potassium result and no reports from 2015.', evidence: [] },
+        { text: 'Your potassium was 4.7 in 2015.', evidence: [] }
+      ],
+      showResults: []
+    }
+    const ai = createAiService(store, { provider: new Fixed(() => answer) })
+    const res = await ai.ask(p.id, 'What was my potassium in 2015?')
+    expect(res.kind).toBe('ok')
+    if (res.kind !== 'ok') return
+    expect(res.answer.sentences.map((s) => s.text)).toEqual(['Your records have no potassium result and no reports from 2015.'])
+    // The person's number is not evidence: "Was it 98765?" must not let "It was 98765" through.
+    answer = { answerable: true, sentences: [{ text: 'It was 98765.', evidence: [id] }], showResults: [] }
+    expect((await ai.ask(p.id, 'Was it 98765?')).kind).toBe('failed')
+  })
+
   it('carries the last exchanges for a follow-up, but numbers must still come from the records', async () => {
     const p = ensureDemoProfile(store)
     const id = store.confirmedResults(p.id)[0].id

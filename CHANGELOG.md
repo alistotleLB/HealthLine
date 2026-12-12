@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 (unreleased)
+
+- Ask my records now says plainly when your records can't answer a question about a year or number you typed (for example "What was my potassium in 2015?"), instead of asking you to try again.
+- A number you type in a question is never treated as one of your results.
+
 ## 0.7.0 (unreleased)
 
 - Ask my records: ask about your results in your own words, like a chat. Each answer shows the results it is based on, with their exact values, and you can ask follow-up questions.

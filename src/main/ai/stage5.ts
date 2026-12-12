@@ -323,18 +323,21 @@ export interface CheckedAnswer {
 export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown): CheckedAnswer {
   const j = json as { answerable?: unknown; sentences?: unknown; showResults?: unknown }
   const answerable = j?.answerable !== false
-  // Numbers must come from the records as they are now, never from an earlier answer in the conversation.
-  const { earlier: _earlier, ...records } = (input ?? {}) as Record<string, unknown>
+  // Numbers must come from the records as they are now, never from an earlier answer in the conversation, and
+  // never from the person's question ("Was my LDL 200?" must not let "Your LDL was 200" through).
+  const { earlier: _earlier, question, ...records } = (input ?? {}) as Record<string, unknown>
   const allowed = allowedNumbers(records)
+  // A "can't answer" sentence may repeat the question's own numbers ("no reports from 2015") and nothing else.
+  const fromQuestion = allowedNumbers({ question: typeof question === 'string' ? question : '' })
   const sentences: CheckedAnswer['sentences'] = []
   for (const s of Array.isArray(j?.sentences) ? j.sentences : []) {
     const text = typeof (s as { text?: unknown })?.text === 'string' ? (s as { text: string }).text.trim() : ''
     const ev = (s as { evidence?: unknown })?.evidence
     if (!text || text.length > MAX_SENTENCE || !Array.isArray(ev)) continue
     if (!ev.every((id) => typeof id === 'string' && validIds.has(id))) continue
-    // Only a "can't answer" sentence may stand without evidence, and it may hold no numbers at all.
-    if (ev.length === 0 && (answerable || /\d/.test(text))) continue
-    if (!numbersAllowed(text, allowed)) continue
+    // Only a "can't answer" sentence may stand without evidence, and only with numbers the person typed.
+    if (ev.length === 0 && (answerable || !numbersAllowed(text, fromQuestion))) continue
+    if (ev.length > 0 && !numbersAllowed(text, allowed)) continue
     sentences.push({ text, resultIds: [...new Set(ev as string[])] })
   }
   const cited = sentences.flatMap((s) => s.resultIds)

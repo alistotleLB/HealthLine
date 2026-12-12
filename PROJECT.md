@@ -7,12 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Stage 5 = 0.7.0, built and tested, NOT committed (waiting for Ali's checklist and yes). Ask my records is a chat (N-023, direction A) with follow-ups, result chips and HealthLine-built value tables; Before your visit (#/visit) shows HealthLine's findings (AI rewording on request) and the editable Questions for my doctor list; Explain this report now carries the EFLM change verdicts; number guard on every AI sentence; migration 11. Full suite: typecheck 0, unit 728 (29 skipped), e2e 25/25. Real-API run of the Stage 5 prompts not done yet.
-Works:   0.6.0 (Stage 4) committed (Ali: "yes", 2026-12-12; checklist results not reported yet). All results sheet (newest report first, grouped by category, search), Compare two reports side by side (from the "Previous: date | Compare" chip on Latest), history with verdicts ("bigger than usual day-to-day variation"), change since your first result, an "unusual" mark for likely typing slips, a personal target band, filters, and calculated values (eGFR, non-HDL, LDL Friedewald, TG/HDL, HOMA-IR, AST/ALT, transferrin saturation, corrected calcium, anion gap) kept as their own series beside any printed by the lab (N-021). Codex review of the back end: 10 findings, all fixed.
-Broken:  nothing failing. typecheck 0, unit 703 (29 opt-in skipped), e2e 23/23 on the built app. One e2e click timeout seen once in 4 full runs, not reproduced in 69 later runs.
-Not checked: the "unusual" mark, "+1" and own-unit cells and history filters with real-looking data (demo data never triggers them); Compare's "Open source page"; 200% zoom of the history side column.
-Next:    Ali's 0.6.0 checklist; Codex + Gemini review after 15 Dec; then Stage 5.
-Waiting on Ali: 0.6.0 checklist results; "Add by hand" header button.
+Works:   0.7.0 (Stage 5) committed. 0.7.1 built and tested, NOT committed: the Ask my records number-guard fix found by the first real-API run of the Stage 5 prompts (all 8 answers sensible; medicine question sent to the doctor; nothing made up).
+Broken:  nothing failing: typecheck 0, unit 729 (37 opt-in skipped), e2e 25/25 on the built app.
+Not checked: 200% zoom of #/ask and #/visit; Stage 4 items listed under OPEN.
+Next:    Stage 6 mockups: Astra hit its usage limit (resets 20:55, 2026-12-12); brief ready in docs/mockups/stage6-brief.txt (Timeline, three directions A departures board / B lanes / C chart with events). Then Ali chooses, then build.
+Waiting on Ali: yes to commit 0.7.1; 0.6.0 and 0.7.0 checklist results; "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -78,6 +77,7 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
 - A known change of method or specimen breaks the history line into segments; the rate uses only the last segment; Compare marks such rows "not comparable" instead of giving a change.
 - Calculated series' display units live in their own table (calc_display_units, migration 10) because display_units points at the catalogue; personal targets in personal_targets.
 
+- Number guard, Ask my records (Claude, 2026-12-12, after the real-API run): sentences citing results may use only numbers from the records, never from the person's question; a "can't answer" sentence (no evidence) may use only numbers the person typed. Why: the real model's correct "no reports from 2015" was thrown away, and the question's numbers let "Was my LDL 200?" through as a fact.
 - Stage 5 plan (Claude, 2026-12-12; Ali: "Start Stage 5"). Why for each:
   - Review my history: HealthLine finds the patterns itself in `src/core/findings.ts` (pure, unit-tested): repeated out-of-range, sustained change (>= 4 exact results, Stage 4 trend), shift from your own baseline beyond the EFLM change limit even inside the range, and one unusual result. Each finding carries its result ids, count and months. The AI only words and orders them, using the wording for the finding's kind. Why: BUILD.md "the AI explains numbers the app has already calculated"; the evidence count can't be invented.
   - With AI off, findings still show in HealthLine's own plain sentences (guess: cheap to undo). Why: "the rest of the app works" without the model.
@@ -98,6 +98,7 @@ Test:  `npm test` (typecheck, unit tests, then end-to-end tests against the buil
 - npm here blocks install scripts until approved (`npm install-scripts approve <pkg>`).
 - PowerShell execution policy blocks npx.ps1/npm.ps1 for Ali -> give him `npm.cmd start`, never `npx`.
 - Windows PowerShell 5.1: `Set-Content -Encoding utf8NoBOM` does not exist -> use `[IO.File]::WriteAllText`.
+- Codex (Astra) usage limit hit twice on 2026-12-12 (mockups): the error says when it resets -> queue the mockup brief and run it after that time; the Stage 6 brief is kept in docs/mockups/stage6-brief.txt.
 
 ## Ground rules
 Never: use real medical records during development (synthetic only); commit or publish without asking; use system dialogs (app's own dialogs only, native file pickers excepted).
@@ -118,6 +119,7 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 | Test-name matching, blind set (311 names en/fr) | `npx vitest run tests/unit/match-blind.test.ts` | 0 wrong matches; >= 240 right | Claude | PASS 2026-12-12: first blind run 243 right / 8 wrong; after general fixes 248 / 0 (set no longer unseen) |
 | Stage 5 findings, guard, AI services (stand-in) | `npx vitest run tests/unit/findings.test.ts tests/unit/stage5.test.ts` | all pass; made-up numbers and ids dropped | Claude | PASS 25/25 2026-12-12 (unit total 728, 29 skipped) |
 | Stage 5 screens (chat, follow-up, chips, add to questions, visit page, AI off) | `npx playwright test tests/e2e/stage5.spec.ts` (after `npm run build`) | all pass on the built app, stand-in model | Claude | PASS 2/2 2026-12-12 (e2e total 25/25) |
+| Stage 5 AI features, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/stage5-real.test.ts` (report in `.test-data/stage5-real/`) | every answer kept or refused correctly; no number dropped that was in the records | Claude | PASS 2026-12-12 after fix: 8 calls $0.43 + 1 re-run $0.04; 0 sentences dropped wrongly once the "2015" case was fixed |
 | E2E Stage 2 (built app) | `npx playwright test tests/e2e/stage2.spec.ts` | pass | Claude | PASS 6/6 2026-12-11 |
 | AI-first import, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/ai-first-real.test.ts` (report in `.test-data/ai-first-measure/`) | 0 missed, 0 wrong added, no wrong collection date | Ali (N-018) | PASS 2026-12-12 (0.4.1): 13 samples, 121 rows, 0 missed, 0 wrong added, 53 added, 68 waiting (all right), 0 wrong dates, 4 asked (all truly ambiguous), $0.65 |
 | Blanking of name/birth date | `npx vitest run tests/unit/vision-redaction.test.ts` | OCR of the image sent finds none; no result value painted | Ali (N-018) | PASS 2026-12-11 (h11 sideways and tilted included) |
@@ -210,6 +212,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-021 | 2026-12-12 | Stage 4 answers: lab prints a calculated value (eGFR 88) and HealthLine's own gives 91: "Both 88 and 91"; change verdicts without the lab's own imprecision: "Use published typical values" | done 0.6.0 (not yet checked by Ali) |
 | N-022 | 2026-12-12 | Stage 4 mockups: All results "A · Cumulative sheet"; Compare two reports "C · Side by side reports" (docs/mockups/all-results-direction-a.png, compare-direction-c.png) | done 0.6.0 (not yet checked by Ali) |
 | N-023 | 2026-12-12 | Stage 5 mockups (A ledger / B ask first / C visit briefing): "Ask my records should be a simpler chat-like interface." Then, where findings and doctor questions go: "Own page (Recommended)" (a separate "Before your visit" page like mockup C parts 1-2; Ask my records is only the chat); chat mockups: "Build A" | done 0.7.0 (not yet checked by Ali) |
+| N-024 | 2026-12-12 | Stage 6 answers: reminders "Inside the app only"; medicines "Structured (Recommended)"; typed measurements "Yes, own charts (Recommended)"; real-API run of Stage 5 prompts "Yes, run it" | open (Stage 6 plan) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -221,13 +224,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STAGE 5   0.7.0 built and tested, NOT committed. Screens: AskScreen (#/ask, chat A, docs/mockups/ask-chat-a.png), VisitScreen (#/visit). e2e tests/e2e/stage5.spec.ts; screenshots docs/screenshots/stage5-*. Not done: real-API run of the Stage 5 prompts (needs Ali's OK, costs a little), 200% zoom check of the two new pages. Next: Ali's 0.7.0 checklist, then commit on his yes.
-STATE     0.6.0 (Stage 4) built, tested and committed; waiting for Ali's checklist results.
-CHANGED   core: derived.ts (9 formulas), variation.ts (EFLM CVI table, change limits), unusual.ts; units exact mode. main: services/derived.ts, insight.ts, sheets.ts (All results, Compare); latest/history use derived values, verdicts, baseline, unusual, segments, targets; migration 10 (personal_targets, calc_display_units); catalogue tg-hdl-ratio, ast-alt-ratio. renderer: AllResultsScreen, CompareScreen, history target band/filters/Change column, Masthead Compare chip. docs/CALCULATIONS.md.
-TESTS     typecheck 0; unit 703 (29 skipped); e2e 23/23 built app (one one-off click timeout in 4 full runs).
-FINDINGS  EFLM CVI values checked on biologicalvariation.eu 2026-12-12 (needs a browser; plain fetch fails). Payne formula checked on PubMed 4758544. display_units has a foreign key to tests, so calculated series need their own table.
-OPEN      Unusual mark, own-unit cells and history filters not seen with real-looking data; Compare "Open source page" not looked at; 200% zoom of history side column not checked. Total ALP and NT-proBNP have no EFLM value, so no verdict.
-NEXT      Ali's 0.6.0 checklist results; fresh session for the Codex + Gemini UI review (after 15 Dec), then Stage 5.
+STATE     0.7.0 committed; 0.7.1 (guard fix) built, tested, waiting for Ali's yes to commit.
+CHANGED   src/main/ai/stage5.ts checkAnswer: cited sentences use only record numbers (question excluded); "can't answer" sentences may use only the question's numbers. New opt-in tests/unit/stage5-real.test.ts. Ali's Stage 6 answers recorded (N-024).
+TESTS     typecheck 0; unit 729 (37 skipped); e2e 25/25; real API Stage 5: 9 calls, $0.47 in total.
+OPEN      Stage 6 mockups not made (Codex limit). Stage 4 OPEN items unchanged (unusual mark, own-unit cells, filters with real-looking data; Compare "Open source page"; 200% zoom of history side column).
+FINDINGS  Real model output on the demo profile (.test-data/stage5-real/stage5-real.md): no sentence needed dropping for made-up numbers; the only loss was the guard's own over-strictness.
+NEXT      After 20:55 run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.claude\bin\ask-codex.ps1" -PromptFile docs\mockups\stage6-brief.txt -Hard -Write -Dir docs\mockups -Image docs\mockups\approved-home.webp,docs\screenshots\stage5-visit-1440.png ; look at the three images, show Ali. Stage 6 scope: timeline (structured medicines, own-chart measurements), documents library + search, visit PDF, in-app reminders only (N-024).
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -250,3 +252,4 @@ NEXT      Ali's 0.6.0 checklist results; fresh session for the Codex + Gemini UI
 - 2026-12-12 Asked "Shall I commit 0.6.0 once the checklist passes?"; Ali: "yes". 0.6.0 committed; checklist results not yet reported.
 - 2026-12-12 Stage 5 started (Ali: "Start Stage 5"). Back end by Claude: src/core/findings.ts (repeated out of range, sustained change, change from first result, one unusual result), services/findings.ts (HealthLine's own wording), ai/guard.ts (numbers must be in the input; also applied to Explain this report), ai/stage5.ts + stage5-service.ts (review wording, doctor-question drafts, Ask my records with app-built tables), services/questions.ts, migration 11 doctor_questions, API + IPC + preload. Demo profile gives 3 findings (LDL high 3 in a row, vitamin D low 3 in a row, ferritin falling 126 -> 38 over 29 months). Tests: typecheck 0, unit 727 (29 skipped). Astra mockups failed: Codex usage limit until 15:53; re-queued. Nothing committed.
 - 2026-12-12 Stage 5 screens (0.7.0): Ali N-023 "Ask my records should be a simpler chat-like interface", "Own page (Recommended)", "Build A". Built AskScreen (chat, follow-ups with up to 3 earlier exchanges, chips, value tables, add to doctor questions, AI-off state) and VisitScreen (findings, AI rewording, questions list: add, edit, move, remove via own dialog). Explain this report input v3 with EFLM verdicts. Fixed visit-page column overlap after the screenshot look. Full suite: typecheck 0, unit 728 (29 skipped), e2e 25/25. Not committed; real-API run and 200% zoom not done.
+- 2026-12-12 Stage 6 questions answered (N-024). Real-API run of Stage 5 (demo profile): Explain this report, Review my history, 3 questions drafted, 5 Ask questions; 8 calls, $0.43. Found the guard dropping a correct "no reports from 2015" answer, and that question numbers counted as evidence; fixed (0.7.1) and re-run ($0.04). Astra mockups failed: usage limit until 20:55. Tests: typecheck 0, unit 729 (37 skipped), e2e 25/25. Nothing committed.
