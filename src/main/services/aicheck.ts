@@ -53,6 +53,11 @@ export async function runAiCheck(store: Store, ai: AiCheckAi, reportId: string, 
   if (!report) throw new Error('Report not found.')
   // A confirmed or replaced report is never changed by a check.
   if (report.status !== 'pending_review') throw new Error(AICHECK_MESSAGES.notPending)
+  // Read by the AI already (N-018): there is no OCR reading to cross-check.
+  if (report.extract?.aiFirst) {
+    store.setAiCheck(reportId, 'done', null)
+    return
+  }
   const d = deps ?? (await defaultDeps())
   const readings = d.pageReadings(store, reportId)
   const ocrPages = readings.filter((p) => p.source === 'ocr')

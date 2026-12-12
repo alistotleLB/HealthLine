@@ -38,8 +38,14 @@ function summary(r: StoredReport): ReportSummary {
     status: r.status,
     confirmedAt: r.confirmedAt,
     sourceKind: r.sourceKind,
-    pendingNote: r.pendingNote
+    pendingNote: r.pendingNote,
+    ...(r.extract?.autoAdded ? { addedAutomatically: true } : {})
   }
+}
+
+/** Reports waiting for Ali: pending ones, then added ones with rows still to check (N-018). */
+function waitingReports(store: Store, profileId: string): ReportSummary[] {
+  return [...store.listReports(profileId, 'pending_review'), ...store.listReportsWithWaitingRows(profileId)].map(summary)
 }
 
 
@@ -197,7 +203,7 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
   // hand-entered report only when no lab report exists. Newer hand-entered results get their own small list.
   const labReports = confirmedReports.filter((r) => r.sourceKind !== 'manual')
   const latest = labReports[0] ?? confirmedReports[0]
-  if (!latest) return { kind: 'empty', profile, pending: store.listReports(profileId, 'pending_review').map(summary) }
+  if (!latest) return { kind: 'empty', profile, pending: waitingReports(store, profileId) }
   const previousReport = (labReports.length ? labReports : confirmedReports).find((r) => r.collectedAt < latest.collectedAt) ?? null
 
   const tests = new Map(store.listTests().map((t) => [t.id, t]))
@@ -263,7 +269,7 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
         outsideRange: labRows.filter((r) => r.status === 'low' || r.status === 'high').length
       },
       rows,
-      pending: store.listReports(profileId, 'pending_review').map(summary),
+      pending: waitingReports(store, profileId),
       aiSummary,
       nextRetest: retest ? { testId: retest.testId, testName: retest.testName, dueDate: retest.dueDate } : null,
       addedByHand

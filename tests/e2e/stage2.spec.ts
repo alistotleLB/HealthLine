@@ -22,7 +22,9 @@ const SHOTS = resolve(ROOT, 'docs/screenshots')
 
 let L: Launched
 test.beforeEach(async ({}, info) => {
-  L = await launch(info.title, { HEALTHLINE_AI_STANDIN: '1' })
+  // The OCR fallback (no key or offline): the stand-in refuses to read pages, as with AI off (N-018).
+  const fallback = /printed lines not read|without AI/i.test(info.title)
+  L = await launch(info.title, { HEALTHLINE_AI_STANDIN: '1', ...(fallback ? { HEALTHLINE_AI_STANDIN_ROWS: 'off' } : {}) })
   await setContentSize(L.app, 1440, 1000)
 })
 test.afterEach(async () => {
@@ -340,7 +342,7 @@ test('Stage 2: add results by hand from a paper report', async () => {
   expect(errors).toEqual([])
 })
 
-test('Stage 2: printed lines not read are outlined, then added or dismissed before confirming', async () => {
+test('Stage 2: printed lines not read are outlined, then added or dismissed before confirming (without AI)', async () => {
   test.setTimeout(240_000)
   const { page, errors } = L
   const profileId = await createProfile(page)
@@ -427,5 +429,61 @@ test('Stage 2: printed lines not read are outlined, then added or dismissed befo
   await acceptAllAndConfirm(page)
   const h = await page.evaluate((pid) => window.healthline.history.test(pid, 'ferritin'), profileId)
   expect(JSON.stringify(h)).toContain('85')
+  expect(errors).toEqual([])
+})
+
+test('AI-first: a photo is read by the AI and its clear results are added automatically', async () => {
+  test.setTimeout(240_000)
+  const { page, errors } = L
+  const profileId = await createProfile(page)
+
+  await dropFiles(page, [T08])
+  const dlg = finished(page)
+  await expect(dlg).toBeVisible({ timeout: 120_000 })
+  const item = dlg.locator('.import-item').filter({ hasText: 't08-zeitoun-fr-photo.png' })
+  await expect(item).toContainText(/Added: \d+ results?/)
+  await shots('ai-import-added')
+
+  await dlg.getByRole('button', { name: 'Review t08-zeitoun-fr-photo.png' }).click()
+  await expect(page.locator('.review h1')).toContainText(/zeitoun/i)
+  const view = await page.evaluate(async () => {
+    const id = decodeURIComponent(window.location.hash.replace('#/review/', ''))
+    return window.healthline.review.get(id)
+  })
+  expect(view.aiFirst).toBe(true)
+  expect(view.report.status).toBe('confirmed')
+  expect(view.unreadLines).toEqual([])
+  const added = view.rows.filter((r) => r.added)
+  expect(added.length).toBeGreaterThan(0)
+  expect(view.autoAdded).toBe(added.length)
+  await expect(page.locator('.notice').filter({ hasText: 'Added automatically' })).toBeVisible()
+  await expect(page.locator('.read-once')).toHaveCount(0)
+  await expect(page.locator('table.review-table .accepted').filter({ hasText: 'Added' })).toHaveCount(added.length)
+  await shots('ai-review-added')
+
+  // Every added result can be removed (the app's own dialog), and leaves the record.
+  const first = page.locator('table.review-table tbody tr').filter({ has: page.locator('.accepted', { hasText: 'Added' }) }).first()
+  await first.locator('[data-field="value"]').click()
+  await first.getByRole('button', { name: /^Remove / }).click()
+  const dialog = page.getByRole('alertdialog', { name: 'Remove this result?' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Remove result' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('table.review-table .accepted').filter({ hasText: 'Added' })).toHaveCount(added.length - 1)
+
+  // Rows still waiting are checked, then added; the report leaves the waiting list.
+  const waiting = view.rows.filter((r) => !r.added).length
+  if (waiting > 0) {
+    await chooseGlucose(page)
+    await acceptAll(page)
+    await page.getByRole('button', { name: 'Add checked rows' }).click()
+    await expect(page.locator('.review')).toHaveCount(0)
+  }
+  const latest = await page.evaluate((pid) => window.healthline.home.latest(pid), profileId)
+  expect(latest.kind).toBe('report')
+  if (latest.kind === 'report') {
+    expect(latest.view.pending).toEqual([])
+    expect(latest.view.report.addedAutomatically).toBe(true)
+  }
   expect(errors).toEqual([])
 })

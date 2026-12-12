@@ -133,6 +133,45 @@ describe('straighten', () => {
     expect(findPaper(makeRaster(400, 500, 4, 250))).toBeNull()
   })
 
+  it('finds the paper when a shadow cuts off one of its corners', () => {
+    const W = 800
+    const H = 1000
+    const photo = makeRaster(W, H, 4, 60)
+    for (let i = 0; i < W * H; i++) photo.data[i * 4 + 3] = 255
+    // Paper turned about 6 degrees, a soft-edged shadow across its lower left corner (paper there darker than
+    // the global threshold, still brighter than the background).
+    const corners = { tl: { x: 120, y: 130 }, tr: { x: 660, y: 75 }, br: { x: 720, y: 900 }, bl: { x: 180, y: 955 } }
+    const quad = [corners.tl, corners.tr, corners.br, corners.bl]
+    const inside = (x: number, y: number) => quad.every((a, i) => {
+      const b = quad[(i + 1) % 4]
+      return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) >= 0
+    })
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const shade = Math.min(1, Math.max(0, (y - x - 380) / 60)) // 0 outside the shadow, 1 deep inside
+        const v = inside(x, y) ? 235 - 135 * shade : 60 - 35 * shade
+        photo.data.set([v, v, v - 5], (y * W + x) * 4)
+      }
+    }
+    const found = findPaper(photo)
+    expect(found).not.toBeNull()
+    for (const k of ['tl', 'tr', 'br', 'bl'] as const) {
+      expect(Math.abs(found![k].x - corners[k].x)).toBeLessThan(12)
+      expect(Math.abs(found![k].y - corners[k].y)).toBeLessThan(12)
+    }
+  })
+
+  it('keeps the sample photos and scans upright, the shadowed h11 photo included', async () => {
+    const files = ['holdout/h11-glycines-fr-photo-cumul.png', 'holdout/h02-corniche-en-photo.jpg', 'holdout/h07-arz-en-photo-prevfirst.jpg', 'holdout/h09-nakhla-ar-photo-cumulative.jpg', 'tune/t08-zeitoun-fr-photo.png', 'tune/t13-zeitoun-fr-photo-tilted.jpg', 'tune/t15-qadisha-en-photo-amended.jpg']
+    for (const f of files) {
+      const img = await decodeImage(new Uint8Array(readFileSync(join(__dirname, '..', '..', 'samples', f))), f.endsWith('.png') ? 'image/png' : 'image/jpeg')
+      const s = straighten(img)
+      expect([f, s.rotation, s.perspective]).toEqual([f, 0, true])
+      // Level after straightening: what is left of the skew is small.
+      expect(Math.abs(estimateSkew(s.gray))).toBeLessThan(0.5)
+    }
+  }, 60_000)
+
   it('cuts a page into one piece per line, ignoring isolated specks', () => {
     const page = fakePage(600, 300)
     for (let y = 5; y < 295; y += 7) page.data[y * 600 + 20] = 120 // faint grain down the margin

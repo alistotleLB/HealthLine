@@ -181,11 +181,28 @@ export async function readImagePage(
   // Read well: mostly confident, with real words (a page read sideways gives confident single marks).
   const words3 = (o: PageOcr) => o.words.filter((w) => w.conf >= 0.75 && (w.text.match(/[\p{L}\p{N}]/gu) ?? []).length >= 3).length
   const good = (o: PageOcr) => (o.meanConf ?? 0) >= 0.7 && words3(o) >= 8 && words3(o) >= 0.25 * o.words.length
+  const tried = new Set<number>([first.rotation])
+  // The sideways test can take a table's columns for text lines: a page it turned is also read as it came, and
+  // OCR decides (one extra reading, only for pages judged sideways).
+  if (first.rotation === 90 || first.rotation === 270) {
+    if (signal?.aborted) throw abortError()
+    const s = straighten(img, { quarter: 0 })
+    const ocr = await read(s.gray)
+    tried.add(0)
+    if (score(ocr) > score(best.ocr)) best = { s, ocr }
+  }
   if (!good(best.ocr)) {
-    // The other way up first, then both sideways turns.
-    const q = (first.rotation / 90) as 0 | 1 | 2 | 3
-    const tries: (() => Straightened)[] = [() => flip(first), () => straighten(img, { quarter: ((q + 1) % 4) as 0 | 1 | 2 | 3 }), () => straighten(img, { quarter: ((q + 3) % 4) as 0 | 1 | 2 | 3 })]
-    for (const make of tries) {
+    // The other way up first, then both sideways turns (each orientation read once).
+    const base = best.s
+    const q = (base.rotation / 90) as 0 | 1 | 2 | 3
+    const tries: [number, () => Straightened][] = [
+      [(base.rotation + 180) % 360, () => flip(base)],
+      [((q + 1) % 4) * 90, () => straighten(img, { quarter: ((q + 1) % 4) as 0 | 1 | 2 | 3 })],
+      [((q + 3) % 4) * 90, () => straighten(img, { quarter: ((q + 3) % 4) as 0 | 1 | 2 | 3 })]
+    ]
+    for (const [rotation, make] of tries) {
+      if (tried.has(rotation)) continue
+      tried.add(rotation)
       if (signal?.aborted) throw abortError()
       const s = make()
       const ocr = await read(s.gray)

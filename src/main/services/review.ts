@@ -13,6 +13,7 @@ import type {
   ReaderName,
   ReviewPage,
   DateQuestion,
+  DuplicateQuestion,
   Measure,
   Profile,
   RefRange,
@@ -315,7 +316,9 @@ export function getReview(store: Store, reportId: string): ReviewView {
       fieldBoxes: r.review?.fieldBoxes ?? {},
       issues: [...(r.review?.issues ?? [])].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1)),
       corrected: REVIEW_FIELDS.filter((f) => corrected.has(f)),
-      accepted: r.accepted,
+      // A row already in the record needs no accepting (it can still be corrected or removed).
+      accepted: r.accepted || r.status === 'confirmed',
+      added: r.status === 'confirmed',
       ...readingOf(readings.get(r.id), aiCheck.state)
     }
   })
@@ -341,6 +344,10 @@ export function getReview(store: Store, reportId: string): ReviewView {
     if (unread) blockers.push(report.extract?.noTable ? NO_TABLE_NOTE : unread)
     // Rows of a scan are only final once the AI check has settled them (or settled that it could not run).
     if (aiCheck.state === 'running') blockers.push('The AI check is still reading the page images. Wait for it to finish.')
+  } else if (report.status === 'confirmed') {
+    // N-018: a report added automatically with rows waiting; each is accepted, corrected or removed, then added.
+    const open = waitingRows(rows, duplicates).filter(needsChecking).length
+    if (open > 0) blockers.push(`${open} ${open === 1 ? 'row still needs' : 'rows still need'} checking. Accept, correct or remove each one.`)
   }
 
   const p = report.extract?.printedPatient
@@ -371,14 +378,29 @@ export function getReview(store: Store, reportId: string): ReviewView {
     aiCheck,
     duplicates,
     supersedes: supersedesView(store, report.id),
-    unreadLines
+    unreadLines,
+    autoAdded: report.extract?.autoAdded ?? null,
+    aiFirst: report.extract?.aiFirst === true
   }
+}
+
+/** Rows of an added report still waiting to be added (a row Ali left out as a duplicate never is). */
+export function waitingRows<R extends Pick<ReviewRow, 'resultId' | 'added'>>(rows: R[], duplicates: Pick<DuplicateQuestion, 'resultId' | 'answer'>[]): R[] {
+  const skipped = new Set(duplicates.filter((d) => d.answer === 'skip_new').map((d) => d.resultId))
+  return rows.filter((r) => !r.added && !skipped.has(r.resultId))
 }
 
 /** Review's note for a scan or photo imported without a results table (ReportExtract.noTable). */
 export const NO_TABLE_NOTE = 'HealthLine could not find the results table on this page. Add each result line below, or dismiss it.'
 
 export function refreshNote(store: Store, report: StoredReport): void {
+  if (report.status === 'confirmed') {
+    // An added report with rows waiting (N-018): the note counts them until none is left.
+    const view = getReview(store, report.id)
+    const n = waitingRows(view.rows, view.duplicates).length
+    store.setPendingNote(report.id, n > 0 ? `${n} ${n === 1 ? 'row' : 'rows'} to check` : null)
+    return
+  }
   if (report.status !== 'pending_review') return
   const view = getReview(store, report.id)
   const open = view.dateQuestions.filter((q) => !q.answer).length
@@ -391,8 +413,10 @@ export function acceptRows(store: Store, reportId: string, resultIds: unknown): 
   const report = requireReport(store, reportId)
   if (!Array.isArray(resultIds) || resultIds.some((id) => typeof id !== 'string')) throw new Error('Row ids must be a list of text.')
   if (report.status === 'superseded') throw new Error('This report was replaced by an amended report.')
-  if (report.status === 'pending_review') {
-    store.setAccepted(report.id, resultIds as string[])
+  if (report.status === 'pending_review' || report.status === 'confirmed') {
+    // On an added report only rows still waiting can be accepted.
+    const ids = report.status === 'confirmed' ? (resultIds as string[]).filter((id) => store.getResult(id)?.status === 'pending') : (resultIds as string[])
+    store.setAccepted(report.id, ids)
     refreshNote(store, report)
   }
   return getReview(store, report.id)
@@ -536,7 +560,7 @@ export function confirmReport(store: Store, reportId: string, opts: unknown): { 
   const report = requireReport(store, reportId)
   const patientConfirmed = (opts as { patientConfirmed?: unknown } | null)?.patientConfirmed === true
   if (report.status === 'superseded') throw new Error('This report was replaced by an amended report and cannot be confirmed again.')
-  if (report.status === 'confirmed') return { confirmed: 0 }
+  if (report.status === 'confirmed') return addWaitingRows(store, report)
   const view = getReview(store, report.id)
   if (view.blockers.length > 0) throw new Error(view.blockers.join(' '))
   if (view.patientWarning && !patientConfirmed) throw new Error(`${view.patientWarning} Confirm that it belongs in this profile first.`)
@@ -552,6 +576,42 @@ export function confirmReport(store: Store, reportId: string, opts: unknown): { 
     store.confirmReport(report.id) // also marks the profile's AI summaries outdated
   })
   return { confirmed: view.rows.length }
+}
+
+/** An added report's waiting rows, once each is checked, join the record (N-018). */
+function addWaitingRows(store: Store, report: StoredReport): { confirmed: number } {
+  const view = getReview(store, report.id)
+  const waiting = waitingRows(view.rows, view.duplicates)
+  if (waiting.length === 0) return { confirmed: 0 }
+  if (view.blockers.length > 0) throw new Error(view.blockers.join(' '))
+  store.transaction(() => {
+    const lang = langOf(report.extract?.language ?? 'en')
+    for (const row of waiting) {
+      if (!row.corrected.includes('test') || !row.testId || !report.labName) continue
+      if (!canLearnLabAlias(row.reportedName, row.testId)) continue
+      store.addLabAlias(row.testId, row.reportedName, lang, report.labName)
+    }
+    store.confirmWaitingRows(
+      report.id,
+      waiting.map((r) => r.resultId)
+    )
+    store.setPendingNote(report.id, null)
+  })
+  return { confirmed: waiting.length }
+}
+
+/**
+ * Removes one row from a pending or added report (N-018: every result can be removed). Its page stays; an
+ * amended report's replaced original is never touched. Returns the updated review.
+ */
+export function removeRow(store: Store, reportId: string, resultId: string): ReviewView {
+  const report = requireReport(store, reportId)
+  if (report.status === 'superseded') throw new Error('This report was replaced by an amended report and cannot be changed.')
+  const result = store.getResult(resultId)
+  if (!result || result.reportId !== report.id) throw new Error('That row is no longer in this report.')
+  store.deleteResult(result.id)
+  refreshNote(store, store.getReport(report.id)!)
+  return getReview(store, report.id)
 }
 
 export function discardReport(store: Store, reportId: string): void {

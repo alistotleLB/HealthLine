@@ -113,6 +113,42 @@ function fitLine(points: [number, number][]): { m: number; c: number } | null {
 }
 
 /**
+ * The straight edge v = m*u + c (|m| <= maxSlope) that runs through the most points, within `tol`, then refined
+ * by least squares on those points. A shadow that cuts off a corner of the paper bends the outline: the long
+ * straight part of each side still wins, and the corner is found where the sides meet. Deterministic.
+ */
+function dominantLine(points: [number, number][], tol: number, maxSlope = 0.6): { m: number; c: number } | null {
+  const n = points.length
+  if (n < 10) return null
+  let lo = Infinity
+  let hi = -Infinity
+  for (const [u] of points) (lo = Math.min(lo, u)), (hi = Math.max(hi, u))
+  const minDu = 0.15 * (hi - lo)
+  let seed = 2024
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+  let best: { m: number; c: number } | null = null
+  let bestN = 0
+  for (let it = 0; it < 500; it++) {
+    const a = points[Math.floor(rand() * n)]
+    const b = points[Math.floor(rand() * n)]
+    const du = b[0] - a[0]
+    if (Math.abs(du) < Math.max(1, minDu)) continue
+    const m = (b[1] - a[1]) / du
+    if (Math.abs(m) > maxSlope) continue
+    const c = a[1] - m * a[0]
+    let k = 0
+    for (const [u, v] of points) if (Math.abs(v - (m * u + c)) <= tol) k++
+    if (k > bestN) {
+      bestN = k
+      best = { m, c }
+    }
+  }
+  if (!best || bestN < 0.25 * n) return null
+  const { m, c } = best
+  return fitLine(points.filter(([u, v]) => Math.abs(v - (m * u + c)) <= tol)) ?? best
+}
+
+/**
  * Find the paper's four corners when it lies on a darker background (a phone photo). Returns null for scans
  * and photos where the paper fills the frame or cannot be told apart from the background.
  */
@@ -189,10 +225,17 @@ export function findPaper(img: Raster): Quad | null {
     const m = 0.12 * (hi - lo)
     return pts.filter(([u]) => u >= lo + m && u <= hi - m)
   }
-  const topL = fitLine(inner(top, tl0.x, tr0.x))
-  const botL = fitLine(inner(bottom, bl0.x, br0.x))
-  const leftL = fitLine(inner(left, tl0.y, bl0.y))
-  const rightL = fitLine(inner(right, tr0.y, br0.y))
+  const sides = [inner(top, tl0.x, tr0.x), inner(bottom, bl0.x, br0.x), inner(left, tl0.y, bl0.y), inner(right, tr0.y, br0.y)]
+  let [topL, botL, leftL, rightL] = sides.map((pts) => fitLine(pts))
+  // A shadow across a corner bends the outline: the rough corner lands on the shadow's edge and a side's fit no
+  // longer follows its outline. Then each side is the straight line through most of its outline points (sides
+  // within about 30 degrees of the frame's axes), and the corners are where the sides meet.
+  const tol = Math.max(1.5, 0.004 * Math.max(w, h))
+  const follows = (pts: [number, number][], l: { m: number; c: number } | null) =>
+    !!l && pts.length >= 5 && pts.filter(([u, v]) => Math.abs(v - (l.m * u + l.c)) <= tol).length >= 0.8 * pts.length
+  if (![topL, botL, leftL, rightL].every((l, i) => follows(sides[i], l))) {
+    ;[topL, botL, leftL, rightL] = [top, bottom, left, right].map((pts) => dominantLine(pts, tol))
+  }
   if (!topL || !botL || !leftL || !rightL) return null
   // Horizontal edge y = m x + c meets vertical edge x = m' y + c'.
   const meet = (hz: { m: number; c: number }, vt: { m: number; c: number }): Pt | null => {

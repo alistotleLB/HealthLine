@@ -60,6 +60,8 @@ export interface ExtractedReport {
   rows: ExtractedRow[]
   /** A scan or photo with no results table found: imported with no rows, every number-holding line offered as an unread line. */
   noTable?: boolean
+  /** Scanned or photographed pages read by the AI rows reading (N-018, services/airead.ts). */
+  aiFirst?: boolean
 }
 
 /** Thrown for files Stage 1 cannot read (image-only pages, encrypted, corrupt). message is one plain sentence. */

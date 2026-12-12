@@ -61,10 +61,13 @@ export interface HealthlineApi {
     accept(reportId: string, resultIds: string[]): Promise<ReviewView>
     correct(input: CorrectionInput): Promise<ReviewView>
     answerDate(reportId: string, field: 'collectedAt' | 'reportDate', iso: string): Promise<ReviewView>
-    /** Confirms the report. patientConfirmed must be true when the view had a patientWarning. Throws with a plain message when blocked. */
+    /** Confirms the report (or, for a report already added with rows waiting, adds those rows once checked).
+     *  patientConfirmed must be true when the view had a patientWarning. Throws with a plain message when blocked. */
     confirm(reportId: string, opts: { patientConfirmed: boolean }): Promise<{ confirmed: number }>
     /** Removes a pending report, its results and its stored file. */
     discard(reportId: string): Promise<void>
+    /** Removes one row (pending or already added) from its report; the page and the other rows stay. */
+    removeRow(reportId: string, resultId: string): Promise<ReviewView>
     /** Runs the AI vision cross-check on a scanned report's pages now (when it did not run at import). */
     checkWithAi(reportId: string): Promise<ReviewView>
     answerDuplicate(reportId: string, resultId: string, answer: 'keep_both' | 'skip_new'): Promise<ReviewView>
@@ -122,6 +125,7 @@ export const IPC = {
   reviewAnswerDate: 'review:answerDate',
   reviewConfirm: 'review:confirm',
   reviewDiscard: 'review:discard',
+  reviewRemoveRow: 'review:removeRow',
   filesOriginal: 'files:original',
   historyTest: 'history:test',
   historySetDisplayUnit: 'history:setDisplayUnit',

@@ -35,9 +35,19 @@ export interface FileRow {
   message: string | null
   rows: number | null
   needsReview: number | null
+  /** N-018: results added to the record automatically. */
+  added?: number
   retryable: boolean
   /** From the main process (FileProgress.canRetry): exactly what Retry redoes. */
   serverRetry?: boolean
+}
+
+/** The finished file's one line: what was added to the record, or what waits for review. */
+export function importedText(row: Pick<FileRow, 'rows' | 'needsReview' | 'added'>): string {
+  if (row.rows === null) return 'Imported'
+  const check = row.needsReview ? `, ${row.needsReview} to check` : ''
+  if (row.added) return `Added: ${plural(row.added, 'result', 'results')}${check}`
+  return `Imported: ${plural(row.rows, 'result', 'results')}${check}`
 }
 
 const OUTCOME_STATE: Record<ImportOutcome['kind'], FileState> = { imported: 'done', duplicate_file: 'duplicate', unsupported: 'unsupported', failed: 'failed' }
@@ -49,7 +59,7 @@ export function fileRows(run: ImportRun): FileRow[] {
   })
   const withOutcome = (row: FileRow, o: ImportOutcome | undefined): FileRow => {
     if (!o) return row
-    if (o.kind === 'imported') return { ...row, rows: o.rows, needsReview: o.needsReview, reportId: row.reportId ?? o.reportId }
+    if (o.kind === 'imported') return { ...row, rows: o.rows, needsReview: o.needsReview, added: o.added ?? 0, reportId: row.reportId ?? o.reportId }
     if (o.kind === 'failed') return { ...row, retryable: o.retryable }
     return row
   }
@@ -247,7 +257,7 @@ function RowStatus({ row, onReview }: { row: FileRow; onReview: (reportId: strin
       return (
         <span className="import-state">
           <LoaderCircle aria-hidden="true" size={16} className="spin" />
-          {row.state === 'checking' ? 'Checking the reading with AI…' : readingText(row)}
+          {row.state === 'checking' ? 'Reading the results with AI…' : readingText(row)}
         </span>
       )
     case 'done':
@@ -255,7 +265,7 @@ function RowStatus({ row, onReview }: { row: FileRow; onReview: (reportId: strin
         <>
           <span className="import-state">
             <CircleCheck aria-hidden="true" size={16} className="ok-icon" />
-            {row.rows === null ? 'Imported' : `Imported: ${plural(row.rows, 'result', 'results')}${row.needsReview ? `, ${row.needsReview} to check` : ''}`}
+            {importedText(row)}
           </span>
           {row.reportId && (
             <button type="button" className="btn btn-ink" onClick={() => onReview(row.reportId!)} aria-label={`Review ${row.fileName}`}>
@@ -371,7 +381,11 @@ export function ImportDialog({
         )
       })}
       {!running && all.some((r) => r.state === 'done') && (
-        <p className="caption">Imported reports wait for your review. Nothing appears in your results until you confirm it.</p>
+        <p className="caption">
+          {all.some((r) => r.state === 'done' && r.added)
+            ? 'Results with nothing to check are already in your records. Anything HealthLine is unsure of waits for your review.'
+            : 'Imported reports wait for your review. Nothing appears in your results until you confirm it.'}
+        </p>
       )}
     </Dialog>
   )

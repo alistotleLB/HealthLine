@@ -1,6 +1,8 @@
 // Import: one batch per call, one outcome per file, in order. Every file is handled on its own, so one failure never
 // undoes the others. Per file: sniff the type -> store the original (at batch start, so Retry and interrupted batches
-// can read it again) -> readDocument (text, OCR) -> readReport -> save report and pages -> AI check for OCR'd pages.
+// can read it again) -> readDocument (text, OCR) -> for scans and photos, the AI rows reading when AI is on
+// (services/airead.ts), else readReport over the OCR reading -> save report and pages -> AI-first reports: clear rows
+// added automatically (services/autoadd.ts); OCR-only reports: the AI cross-check.
 // Nothing here changes printed text: results keep reported_name/reported_text exactly as the reader found them.
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -11,6 +13,9 @@ import type { PageReading } from '../extract/page'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from '../extract/types'
 import { removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
 import { alreadyInMessage, applyAmendLink, identicalReport, planAmendment } from './amend'
+import type { AiModelProvider } from '../ai/types'
+import { aiFirstReport, detailsOf, identityOf } from './airead'
+import { autoAdd } from './autoadd'
 import { batchProgress, isRunning, markRunning, needsRetry } from './batch'
 import { findDuplicates } from './duplicates'
 import { refreshUnread } from './unread'
@@ -46,6 +51,11 @@ export interface ImportDeps {
   pageReadings?: (store: Store, reportId: string) => PageReading[]
   /** The AI vision cross-check (services/aicheck.ts runAiCheck with the AI service bound). Skipped when absent. */
   aiCheck?: (store: Store, reportId: string) => Promise<void>
+  /**
+   * AI-first reading of scans and photos (N-018): the model chosen in Settings. Absent: the OCR reading is used
+   * (and cross-checked by aiCheck). standIn: the offline stand-in model (tests).
+   */
+  aiRows?: { provider: () => AiModelProvider; standIn?: boolean }
   /** Live progress of the batch (ipc sends it to the window as IPC.importProgress). */
   emit?: (batch: BatchProgress) => void
 }
@@ -327,6 +337,11 @@ async function retryOne(ctx: Ctx, f: BatchFileRow): Promise<ImportOutcome> {
     return importedOutcome(ctx, f.fileName, report.id, [])
   }
   if (report && f.failedPages.length === 0) {
+    // Interrupted after an AI-first report was saved: only the automatic adding may be missing.
+    if (report.extract?.aiFirst) {
+      autoAdd(ctx.store, report.id, [])
+      return finishImported(ctx, f.idx, f.fileName, report.id, [], false)
+    }
     // Interrupted after the report was saved: only the AI check may be missing.
     return finishImported(ctx, f.idx, f.fileName, report.id, [], ctx.store.getReport(report.id)?.sourceKind !== 'pdf')
   }
@@ -406,8 +421,9 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
         const permanent = doc.failedPages.find((p) => p.retryable === false)
         return failed(ctx, idx, fileName, permanent?.message ?? 'No results were found in this file.', false)
       }
+      const ai = await readWithAi(ctx, idx, doc, opts)
       try {
-        ext = { ...(await buildReport(ctx.deps, doc.pages, opts, doc.second)), kind: doc.kind, pageCount: doc.pageCount }
+        ext = ai ?? { ...(await buildReport(ctx.deps, doc.pages, opts, doc.second)), kind: doc.kind, pageCount: doc.pageCount }
       } catch (err) {
         // No results table on a scan or photo: import it with its number-holding lines to add or dismiss.
         if (!(err instanceof ExtractError) || err.kind !== 'failed') throw err
@@ -444,8 +460,39 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
     if (doc && savePages) savePages(store, o.reportId, doc)
     return o.reportId
   })
+  if (ext.aiFirst) {
+    // The AI reading is the reading: no cross-check to wait for, no OCR rows or unread lines to show.
+    store.setAiCheck(reportId, 'done', null)
+    autoAdd(store, reportId, failedPages)
+    return finishImported(ctx, idx, fileName, reportId, failedPages, false)
+  }
   if (doc) refreshUnread(store, reportId, ext) // N-014: printed lines with a number that no row covers
   return finishImported(ctx, idx, fileName, reportId, failedPages, doc?.pages.some((p) => p.source === 'ocr') ?? false)
+}
+
+/**
+ * The AI rows reading of a document's scanned or photographed pages (N-018), or null to keep the OCR reading
+ * (AI off or unavailable, no such pages, or an answer that could not be used).
+ */
+async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: ReadOpts): Promise<ExtractedReport | null> {
+  const aiRows = ctx.deps.aiRows
+  if (!aiRows || !doc.pages.some((p) => p.source === 'ocr')) return null
+  let provider: AiModelProvider
+  try {
+    provider = aiRows.provider()
+  } catch {
+    return null
+  }
+  const details = detailsOf(doc.pages, opts)
+  set(ctx, idx, { state: 'checking' })
+  try {
+    const ext = await aiFirstReport(doc, details, opts, { provider, standIn: aiRows.standIn, identity: identityOf(ctx.store.getProfile(ctx.profileId), details) })
+    return ext ? { ...ext, aiFirst: true } : null
+  } catch {
+    return null // never fails the file: the OCR reading stands
+  } finally {
+    set(ctx, idx, { state: 'reading' })
+  }
 }
 
 /** Re-reads only the failed pages of a saved report and adds their rows to the same pending report. */
@@ -468,6 +515,24 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
   const all = [...pageReadings(store, reportId).filter((p) => !fresh.has(p.page)), ...doc.pages].sort((a, b) => a.page - b.page)
   const savePages = ctx.deps.savePages ?? (await import('./pages')).savePages
   const report = store.getReport(reportId)!
+  if (report.extract?.aiFirst) {
+    // A report read by the AI: its missing pages are read the same way; their rows go after the rows already here.
+    const aiExt = await readWithAi(ctx, f.idx, doc, opts)
+    if (aiExt) {
+      store.transaction(() => {
+        const tail = store.listReportResults(reportId).reduce((m, r) => Math.max(m, r.position + 1), 0)
+        const fresh = aiExt.rows.filter((r) => r.current).map((r, i) => ({ ...r, position: tail + i }))
+        addRows(store, reportId, fresh, report.fasting ?? aiExt.fasting)
+        savePages(store, reportId, { ...doc, pageCount: report.pages })
+        mergeHeader(store, ctx.profileId, reportId, aiExt)
+        const open = store.listDateQuestions(reportId).filter((q) => !q.answer).length
+        const toCheck = store.listReportResults(reportId).filter((r) => (r.review?.issues.length ?? 0) > 0).length
+        store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
+      })
+      autoAdd(store, reportId, still)
+      return finishImported(ctx, f.idx, f.fileName, reportId, still, false)
+    }
+  }
   let ext: ExtractedReport
   try {
     ext = await buildReport(ctx.deps, all, opts)
@@ -582,8 +647,10 @@ async function finishImported(ctx: Ctx, idx: number, fileName: string, reportId:
 
 function importedOutcome(ctx: Ctx, fileName: string, reportId: string, failedPages: number[]): ImportOutcome {
   const results = ctx.store.listReportResults(reportId)
-  const needsReview = results.filter((r) => (r.review?.issues.length ?? 0) > 0).length
-  return { kind: 'imported', fileName, reportId, rows: results.length, needsReview, ...(failedPages.length ? { failedPages } : {}) }
+  const added = ctx.store.getReport(reportId)?.status === 'confirmed' ? results.filter((r) => r.status === 'confirmed').length : 0
+  // Rows still waiting for Ali: with an issue, among those not added (rows accepted automatically need no click).
+  const needsReview = results.filter((r) => r.status !== 'confirmed' && !r.accepted && (r.review?.issues.length ?? 0) > 0).length
+  return { kind: 'imported', fileName, reportId, rows: results.length, needsReview, ...(added ? { added } : {}), ...(failedPages.length ? { failedPages } : {}) }
 }
 
 const SOURCE_KIND: Record<ExtractedReport['kind'], SourceKind> = { 'text-pdf': 'pdf', 'scan-pdf': 'scan', 'mixed-pdf': 'scan', photo: 'photo' }
@@ -627,6 +694,7 @@ function saveReport(
     amended: ext.amended,
     decimalComma: ext.decimalComma ?? null,
     ...(ext.noTable ? { noTable: true } : {}),
+    ...(ext.aiFirst ? { aiFirst: true } : {}),
     previousRows: ext.rows
       .filter((r) => !r.current)
       .map((r) => ({ reportedName: r.reportedName, reportedText: r.reportedText, unit: r.unit, testId: r.testId }))

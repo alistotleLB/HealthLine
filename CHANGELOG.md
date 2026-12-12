@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 (unreleased)
+
+- Added for you: with an AI key set, a scanned or photographed lab report is read by the AI, and every result with nothing to check is added to your records straight away.
+- Only real questions wait: a result HealthLine is unsure of waits on Review, and so does a whole report that may be someone else's, has a date to choose or may repeat results.
+- Fix or remove anything: every added result stays linked to its page, and can be corrected or removed on Review.
+- Sideways and tilted photos: photos taken at an angle come out upright, and the parts blanked for privacy no longer hide results.
+
 ## 0.3.0 (unreleased)
 
 - Scans and photos: import scanned PDFs and phone photos (JPG, PNG, HEIC), several at once, with progress for each file. Photos are straightened and read on your computer, offline.

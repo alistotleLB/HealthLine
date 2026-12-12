@@ -69,6 +69,10 @@ export interface ReportExtract {
   previousRows: { reportedName: string; reportedText: string; unit: string | null; testId: string | null }[]
   /** No results table was found on the scan or photo: its lines were offered as unread lines (Review says so). */
   noTable?: boolean
+  /** Scans and photos read by the AI rows reading (N-018): OCR rows and unread lines are not shown. */
+  aiFirst?: boolean
+  /** Rows HealthLine added automatically when the report was imported (N-018), when it did. */
+  autoAdded?: number
 }
 
 export interface StoredReport extends ReportSummary {
@@ -632,6 +636,57 @@ export class Store {
       if (report.supersedesReportId)
         this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
       this.markAiOutdated(report.profileId)
+    })
+  }
+
+  /**
+   * Automatic adding (N-018): confirms a pending report with only the listed rows; its other rows stay pending
+   * ("waiting") inside the confirmed report until Ali checks them on Review. Same side effects as confirmReport.
+   */
+  confirmReportRows(reportId: string, resultIds: string[], confirmedAt: string = now()): void {
+    this.transaction(() => {
+      const report = this.getReport(reportId)
+      if (!report) throw new Error('Report not found.')
+      if (report.status !== 'pending_review') throw new Error('Only a report waiting for review can be added.')
+      this.db.prepare("UPDATE reports SET status = 'confirmed', confirmed_at = ?, pending_note = NULL WHERE id = ?").run(confirmedAt, reportId)
+      const stmt = this.db.prepare("UPDATE results SET status = 'confirmed' WHERE id = ? AND report_id = ?")
+      for (const id of resultIds) stmt.run(id, reportId)
+      if (report.supersedesReportId) this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
+      this.markAiOutdated(report.profileId)
+    })
+  }
+
+  /** Adds waiting rows of a confirmed report (Ali checked them on Review). */
+  confirmWaitingRows(reportId: string, resultIds: string[]): void {
+    this.transaction(() => {
+      const report = this.getReport(reportId)
+      if (!report || report.status !== 'confirmed') throw new Error('Only rows of an added report can be added this way.')
+      const stmt = this.db.prepare("UPDATE results SET status = 'confirmed' WHERE id = ? AND report_id = ? AND status = 'pending'")
+      for (const id of resultIds) stmt.run(id, reportId)
+      this.markAiOutdated(report.profileId)
+    })
+  }
+
+  /** Confirmed reports of a profile that still have rows waiting to be checked, newest first. */
+  listReportsWithWaitingRows(profileId: string): StoredReport[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM reports p WHERE p.profile_id = ? AND p.status = 'confirmed'
+           AND EXISTS (SELECT 1 FROM results r WHERE r.report_id = p.id AND r.status = 'pending'
+             AND r.id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new'))
+         ORDER BY p.collected_at DESC, p.created_at DESC`
+      )
+      .all(profileId)
+    return (rows as Row[]).map(toReport)
+  }
+
+  /** Removes one result (Ali: "Remove" on Review). Its corrections and reading info go with it. */
+  deleteResult(resultId: string): void {
+    this.transaction(() => {
+      const r = this.getResult(resultId)
+      if (!r) return
+      this.db.prepare('DELETE FROM results WHERE id = ?').run(resultId)
+      if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
     })
   }
 

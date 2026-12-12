@@ -39,6 +39,7 @@ const api: HealthlineApi = {
     answerDate: (reportId, field, iso) => call(IPC.reviewAnswerDate, reportId, field, iso),
     confirm: (reportId, opts) => call(IPC.reviewConfirm, reportId, opts),
     discard: (reportId) => call(IPC.reviewDiscard, reportId),
+    removeRow: (reportId, resultId) => call(IPC.reviewRemoveRow, reportId, resultId),
     checkWithAi: (reportId) => call(IPC.reviewCheckWithAi, reportId),
     answerDuplicate: (reportId, resultId, answer) => call(IPC.reviewAnswerDuplicate, reportId, resultId, answer),
     answerUnread: (reportId, id, answer) => call(IPC.reviewAnswerUnread, reportId, id, answer)

@@ -28,7 +28,8 @@ export function Masthead({ view }: { view: LatestView }) {
   if (time) meta.push(`Collected ${time}`)
   if (r.fasting !== null) meta.push(`Fasting: ${r.fasting ? 'Yes' : 'No'}`)
   meta.push(plural(r.pages, 'page', 'pages'))
-  if (r.status === 'confirmed' && r.confirmedAt) meta.push(`Confirmed by you on ${fmtShortDate(r.confirmedAt, r.collectedAt)}`)
+  if (r.status === 'confirmed' && r.confirmedAt)
+    meta.push(r.addedAutomatically ? `Added automatically on ${fmtShortDate(r.confirmedAt, r.collectedAt)}` : `Confirmed by you on ${fmtShortDate(r.confirmedAt, r.collectedAt)}`)
   else if (r.status === 'pending_review') meta.push('Waiting for your review')
 
   const c = view.counts

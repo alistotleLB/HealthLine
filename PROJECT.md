@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   Stage 2 built (0.3.0, not committed): batch import of text PDFs, scanned PDFs, mixed PDFs and photos (JPG, PNG, HEIC) with per-file/per-page progress, failed pages kept and retried alone, interrupted batches resumed; photos straightened (rotation, tilt, perspective, lighting) and read offline by PaddleOCR PP-OCRv5 (onnxruntime-web, no native module; tesseract.js fallback and for Arabic script); one table reader for PDF text, OCR and AI vision (src/main/extract/page.ts); unread printed lines outlined on Review and answered before confirming; scans with no table found open with their lines to add; AI vision cross-check (stand-in in tests; name/birth date/phone blanked); duplicates asked, never merged; amended reports supersede with "what changed"; Review with page switcher, straightened page images, both readings where they differ; manual entry "Copy a paper report" (N-013).
-Broken:  nothing failing. typecheck 0, unit 538 passed (15 opt-in skipped: real-AI and Credential Manager), e2e 17/17 on the built app.
-Limits:  OCR alone does not understand new table layouts: on never-seen scans/photos some rows are missed (holdout table below); the unread-lines step makes them visible but Ali must add them. The AI vision reading (needs Ali's key) is the planned fix; it has never run against the real API. Arabic out of scope (N-015).
-Next:    Ali tries Stage 2 (checklist below), decides on the header's new "Add by hand" button (locked look) and commits. Then Codex+Gemini review of Stage 1+2 (after 15 Dec), then Stage 3.
-Waiting on Ali: Stage 2 check; "Add by hand" header button; an Anthropic API key when ready.
+Works:   0.4.0 AI-first import (N-018, committed after Ali's check 2026-12-12): scans and photos are read by the AI vision model (rows mode) when a key is set; local OCR runs silently for blanking, highlight boxes and a loose digit/unit check. Rows with nothing to check are added automatically; flagged rows wait on Review (Added marker, Remove, "Add checked rows"). Reports with a patient warning, a date question, an amendment, a possible duplicate or failed pages wait whole, clear rows pre-accepted. No key, offline or AI error: the Stage 2 OCR path runs unchanged. Text PDFs keep the exact PDF reader. h11 sideways photo straightened; blanking stays one line tall and a last OCR check of the image sent paints any leftover name/birth date.
+Broken:  nothing failing. typecheck 0, unit 545 passed (29 opt-in skipped), e2e 18/18 on the built app.
+Limits:  real AI (13 samples, 121 rows): 0 missed, 0 wrong added; 46 added automatically, 75 waiting, mostly whole reports held for a date: 3 truly ambiguous (03/09 style; the lab's format is remembered after one answer), 2 where the detail reader did not find the collection date (h11 "Échantillon recueilli le …", h12 "OBTAINED Nov 20, 2026"). Lab name garbled by OCR on t08. ~20-48 s per report. Arabic out of scope (N-015).
+Next:    Fresh session. Candidate follow-up: let the AI also read the report details (collection/report date, lab name) so fewer reports wait for a date.
+Waiting on Ali: "Add by hand" header button.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -81,12 +81,14 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 | Test | How to run | Target | Set by | Status |
 |------|------------|--------|--------|--------|
 | Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-11 |
-| Unit tests | `npm run test:unit` | all pass | Claude | PASS 354/354 2026-12-11 |
-| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 12/12 2026-12-11 |
+| Unit tests | `npm run test:unit` | all pass | Claude | PASS 545 (29 opt-in skipped) 2026-12-11 |
+| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 18/18 2026-12-11 |
 | Conversion pairs (BUILD.md s3) | `npx vitest run tests/unit/units.test.ts` | all pass | Ali | PASS 2026-12-11 (conventional to SI exact; SI creatinine back shows 1.00) |
 | Extraction accuracy, text PDFs (BUILD.md s8) | `npx vitest run tests/unit/extract-accuracy.test.ts` | 0 missed, 0 unflagged wrong | Ali | PASS 2026-12-11: tune 9 reports/110 rows 0/0/2 sent to review needlessly/100%; holdout h01+h06 first blind run 0 missed, 12 unflagged wrong (merged header columns), after a general fix 0/0/2/100% (holdout no longer fully unseen) |
 | E2E Stage 1 slice (built app) | `npx playwright test tests/e2e/stage1.spec.ts` | pass | Claude | PASS 2026-12-11 |
-| E2E Stage 2 (built app) | `npx playwright test tests/e2e/stage2.spec.ts` | pass | Claude | PASS 5/5 2026-12-11 |
+| E2E Stage 2 (built app) | `npx playwright test tests/e2e/stage2.spec.ts` | pass | Claude | PASS 6/6 2026-12-11 |
+| AI-first import, real API (opt-in, costs money) | `$env:HEALTHLINE_REAL_AI='1'; npx vitest run tests/unit/ai-first-real.test.ts` (report in `.test-data/ai-first-measure/`) | 0 missed, 0 wrong added | Ali (N-018) | PASS 2026-12-11: 13 samples, 121 rows, 0 missed, 0 wrong added, 46 added, 75 waiting (all right), $0.58 |
+| Blanking of name/birth date | `npx vitest run tests/unit/vision-redaction.test.ts` | OCR of the image sent finds none; no result value painted | Ali (N-018) | PASS 2026-12-11 (h11 sideways and tilted included) |
 | Extraction accuracy, scans and photos, OCR alone (BUILD.md s8) | tune: `npx vitest run tests/unit/extract-accuracy.test.ts`; holdout: set `HEALTHLINE_ACCURACY=holdout` | 0 missed, 0 unflagged wrong on unseen layouts | Ali | Tune PASS 0/0 (189 rows, 93.1%; scan 88.9%, photo 79.2%; en 94.7, fr 88.9, ar 89.7). Holdout FAIL on misses, see table below |
 
 ### Stage 2 accuracy, OCR alone (no AI key; PaddleOCR PP-OCRv5 mobile), 2026-12-11
@@ -105,11 +107,19 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 
 ### Known failures
 - OCR alone misses rows on unfamiliar layouts (table above). Not silent: unread lines and "no results table" are shown on Review. Planned fix: AI vision reading with Ali's key.
-- The real Anthropic image request has never been tried (stand-in only).
+- With AI: reports whose collection date the detail reader can't find wait for a date (h11, h12). Without a key the OCR-alone limits above still apply.
 
 ### Target changes          (old target stays written here)
 
 ### Ali's checklists
+0.4.0 AI-first import (open with `npm.cmd start`; your AI key must be set in Settings):
+1. Import `samples\tune\t08-zeitoun-fr-photo.png`. The import window should say "Added: 7 results" (or "Added: N results, M to check") and Latest should show them at once, marked "Added automatically on …".
+2. Press Review on that report: added rows carry a green "Added" mark. Select one and press Remove, confirm in the HealthLine dialog, and check it is gone from Latest.
+3. Import `samples\holdout\h11-glycines-fr-photo-cumul.png` (the sideways photo): the page on Review should be upright. HealthLine will ask for the collection date (answer 14 Nov 2026), then "Add checked rows" adds them.
+4. Import `samples\tune\t15-qadisha-en-photo-amended.jpg`: as an amended report it should wait whole, its clear rows already ticked.
+5. Remove the key in Settings and import `samples\holdout\h12-northgate-en-scan-panels.pdf`: the Stage 2 behaviour (orange outlines on unread lines) should come back.
+6. Tell me if you're happy for me to commit 0.4.0.
+
 Stage 2 (open with `npm.cmd start`; samples in `samples\tune` and `samples\holdout`):
 1. Import reports, choose `t03-qadisha-en-scan-si.pdf`, `t08-zeitoun-fr-photo.png`, `t11-qadisha-en-mixed.pdf` and `t12-hillside-en-photo-heic.heic` together: each file should show its own progress ("Reading page 1 of 2") and then a result.
 2. Review the t08 photo: the page shown is the straightened photo, and the yellow outline sits on the value you select. Rows marked "Read once" can be accepted with "Accept all clear rows"; rows marked in red need one by one.
@@ -147,7 +157,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-015 | 2026-12-11 | "Forget about arabic scans, I will not be using arabic reports." | done 2026-12-11 (Arabic dropped from accuracy targets and new samples; existing Arabic reading kept as is) |
 | N-016 | 2026-12-11 | OCR engine: "lets test 4" (PaddleOCR models in the app via onnxruntime-web); after the test, make PaddleOCR the main engine: "yes .. is there a way to improve paddleocr?"; "can you test the different approaches?1, 2 and 3 and 4" | done 2026-12-11 (PaddleOCR PP-OCRv5 mobile is the default; four approaches measured, see N-017) |
 | N-017 | 2026-12-11 | After the four-approach test: "let's go with B" (PaddleOCR alone; word splitting, number re-read, dual engines and server models stay off, switchable) | done 2026-12-11 |
-| N-018 | 2026-12-11 | "Ideally, once I upload a lab report, I want a zero friction process, everything should be automatically added to the app." / "It looks like OCR is useless for my use case. Im thinking of sticking strictly to AI" / after the real-AI test: AI-first "Yes, build it"; "Commit Stage 2, then a fresh session" | open (next session: AI-first reading + automatic adding) |
+| N-018 | 2026-12-11 | "Ideally, once I upload a lab report, I want a zero friction process, everything should be automatically added to the app." / "It looks like OCR is useless for my use case. Im thinking of sticking strictly to AI" / after the real-AI test: AI-first "Yes, build it"; "Commit Stage 2, then a fresh session" | done 0.4.0, Ali checked 2026-12-12 |
 | N-019 | 2026-12-11 | Questions on catalogue breadth, spellings/units, date and lab name; answers recorded in Handoff OPEN (unknown tests kept as their own series, ~300-test catalogue, editable/merged lab names) | open (Stage 3 candidates) |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -157,12 +167,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-11 Result/vs-previous columns looked misaligned to Ali while the e2e alignment test passed and the screenshot review said OK / cause: the test measured invisible sizing boxes, not the visible text, and the review looked only at a downscaled full-window screenshot / rule: alignment tests measure the visible text (Range over text nodes, plus gap/overlap checks); visual checks of dense columns use a 2x crop, never only the full screenshot.
 
 ## Handoff                   (replaced each session)
-STATE     Stage 2 committed (0.3.0, Ali's yes 2026-12-11); Ali has not yet tried the Stage 2 checklist. Stage 1 committed (b016865).
-CHANGED   Shared page-reading format (extract/page.ts) and readReport; scan.ts/paddle.ts/ocr.ts/image/* (decode, straighten, PaddleOCR PP-OCRv5 via onnxruntime-web, tesseract fallback); unread.ts + services/unread.ts; ai/vision.ts, extract/compare.ts, services/aicheck.ts; services/duplicates.ts, amend.ts, batch.ts, pages.ts, manual.ts; migrations 3-8; Review screen (pages, image view, both readings, not-read list), ImportFlow progress/retry, ManualEntryScreen, Latest "added by hand"; electron-builder.yml (tessdata, ocr-models, WASM unpacked); docs/ARCHITECTURE.md; samples t12-t15, h07-h12.
-TESTS     typecheck 0; unit 531/531 (+1 opt-in skipped); e2e 17/17 on the built app; tune accuracy 0 missed / 0 unflagged wrong.
-OPEN      Catalogue 107 tests; unknown tests can only be mapped to an existing one (keep as own series, grow to ~300: Stage 3); lab name not editable on Review, spelling variants count as different labs; AI reading ~25 s/page (try a faster model with its own accuracy test). OCR alone misses rows on new layouts (accuracy table); real Anthropic vision call untested; header "Add by hand" button needs Ali's yes (locked header); packaged installer not built (Stage 7), a --dir package loaded the models; @napi-rs adds 37 MB unpacked (not from Stage 2); h11 French photo unreadable.
-FINDINGS  Workflow: 3 reviewers, 15 findings fixed (redaction gaps, retry, amend discard, AI check states, reading choice). Late review: 8 fixed (unread finder dropping lines with words like "sex", manual "It's right" carrying over, unread rows without unit, AI duplicating added rows, retry loop on no-table scans, no tesseract fallback, dual-reader issues wiped, no AI reading on no-table scans).
-NEXT      Fresh session: AI-first reading + automatic adding (N-018): fix sideways straightening (h11) and over-blanking first; loose OCR check; never auto-add "?" rows; measure with HEALTHLINE_REAL_AI=1 (opt-in, ~$2-3); then Ali's check. Later: Codex + Gemini review of Stage 1+2 after 15 Dec; then Stage 3 (test matching and unit conversion across the catalogue). Suggest a fresh session for Stage 3.
+STATE     0.4.0 AI-first reading + automatic adding (N-018) committed after Ali's check ("looks good commit", 2026-12-12). Stage 2 committed (dd98546).
+CHANGED   New: ai/ocr-check.ts (loose digit/unit check), services/airead.ts (AI-first report), services/autoadd.ts (clear rows added, holds); extract/index.ts checkReadRows; import.ts AI branch + retry; review.ts (waiting rows on confirmed reports, removeRow, addWaitingRows); store.ts confirmReportRows/confirmWaitingRows/listReportsWithWaitingRows/deleteResult; latest.ts waiting reports; ImportFlow/ReviewScreen/Masthead/App wording and Remove dialog; image/straighten.ts (shadowed corner), scan.ts (sideways pages also read as they came); ai/vision.ts (line grouping along the text slope, one-line-tall boxes, sideways pages), vision-rows.ts verifyBlanked (OCR of the image sent). Docs: ARCHITECTURE import flow, AI-first, automatic adding, blanking.
+TESTS     typecheck 0; unit 545 passed (29 opt-in skipped); e2e 18/18 on the built app; real AI 13 samples 0 missed 0 wrong added ($0.58).
+OPEN      Detail reader misses some collection dates (h11, h12) so those reports wait for a date; OCR garbles some lab names (t08). Both could be read by the AI (follow-up). Stand-in test switch HEALTHLINE_AI_STANDIN_ROWS=off forces the OCR path. Earlier OPEN items (catalogue 107 tests, lab name not editable, installer not built, @napi-rs size) unchanged.
+FINDINGS  Last OCR check of the sent image caught "(Nour Haddad)" in Latin on the Arabic photo h05 that line blanking missed; now painted before sending.
+NEXT      Fresh session: AI reads report details (dates, lab name), with a real-API test; Codex + Gemini review of Stage 1+2+0.4.0 after 15 Dec; then Stage 3.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -173,3 +183,5 @@ NEXT      Fresh session: AI-first reading + automatic adding (N-018): fix sidewa
 - 2026-12-11 Stage 1 built by workflow (5 builders, integrator, 3 reviewers, fixer; 17 findings fixed), then display fixes by Claude. pdfjs-dist 6.5.438 added. Codex and Gemini out of quota. Tests: typecheck 0, unit 354/354, e2e 12/12. Version 0.2.0. Nothing committed.
 - 2026-12-11 Stage 2 built by workflow (6 builders, integrator, 3 reviewers, fixer; 15 findings fixed), then by helpers: OCR reader generalised twice, unread lines (N-014), manual entry C (N-013), PaddleOCR engine test and switch (N-016/N-017), late review (8 findings fixed). Blind holdout runs: 40/59, 28/34, 33/33 rows missed by OCR alone, 0 unflagged wrong each time. Arabic dropped (N-015). Tests: typecheck 0, unit 531/531, e2e 17/17. Version 0.3.0. Nothing committed.
 - 2026-12-11 Real-AI measurement (opt-in, key from Credential Manager): AI rows mode on 13 non-Arabic scan/photo samples x2: tune 118 readings 0 missed 0 wrong; holdout without h11 130 readings 0/0; h11 failed (sideways + over-blanking). OCR check on faked misreads: strict caught 182/246 digits, 0 false alarms; loose 244/246, 12/248 false alarms. 55 calls, $2.39. Ali chose AI-first + auto-add (N-018) and to commit Stage 2.
+- 2026-12-11 0.4.0 AI-first reading + automatic adding (N-018) by Claude and one helper (straightening/blanking; it stopped on a network error, its work reviewed and finished). Real API after: 13 samples, 121 rows, 0 missed, 0 wrong added, 46 added automatically, 75 waiting (whole reports held: 5 date, 1 amended), 13 calls, $0.58. Before (same day): h11 failed. Tests: typecheck 0, unit 545, e2e 18/18. Version 0.4.0. Nothing committed.
+- 2026-12-12 Ali checked 0.4.0: "looks good commit and continue building in a new session". Committed.

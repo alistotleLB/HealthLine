@@ -19,7 +19,7 @@ import { importFiles, retryBatch, type ImportDeps } from './services/import'
 import { buildLatest } from './services/latest'
 import { readPageImage } from './services/pages'
 import { addManual, addManualReport } from './services/manual'
-import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview } from './services/review'
+import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
 
 let store: Store | null = null
 
@@ -101,7 +101,9 @@ export function registerIpc(): void {
     emit: (batch) => {
       if (!sender.isDestroyed()) sender.send(IPC.importProgress, batch)
     },
-    aiCheck: async (st, reportId) => (await import('./services/aicheck')).runAiCheck(st, ai, reportId)
+    aiCheck: async (st, reportId) => (await import('./services/aicheck')).runAiCheck(st, ai, reportId),
+    // N-018: scans and photos are read by the AI model chosen in Settings when it is on.
+    aiRows: { provider: () => ai.provider() }
   })
   ipcMain.handle(IPC.importFiles, (e, profileId: unknown, files: unknown) =>
     importFiles(s, text(profileId, 'Profile id'), importFileList(files), importDeps(e.sender))
@@ -134,6 +136,7 @@ export function registerIpc(): void {
     return getReview(s, id)
   })
   ipcMain.handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, text(reportId, 'Report id')))
+  ipcMain.handle(IPC.reviewRemoveRow, (_e, reportId: unknown, resultId: unknown) => removeRow(s, text(reportId, 'Report id'), text(resultId, 'Row id')))
   ipcMain.handle(IPC.filesOriginal, (_e, sourceFileId: unknown) => readOriginal(s, text(sourceFileId, 'File id')))
   ipcMain.handle(IPC.filesPageImage, (_e, imageId: unknown) => readPageImage(s, text(imageId, 'Image id')))
 

@@ -1,5 +1,5 @@
-// AI-first reading of one straightened page image as result rows (measured for auto-add of scans and photos;
-// not wired into the import yet). The page is redacted exactly as for the vision cross-check (vision.ts), scaled
+// AI-first reading of one straightened page image as result rows: the main reading of scans and photos (N-018,
+// services/airead.ts). The page is redacted exactly as for the vision cross-check (vision.ts), scaled
 // to the size the model reads at, and the model returns one JSON row per printed result with boxes.
 // The model only copies printed text: no arithmetic, unit conversion or correction. Numbers are parsed here,
 // by src/core/parse, from the printed text the model copied.
@@ -11,7 +11,7 @@ import type { PageReading } from '../extract/page'
 import type { ExtractedRow } from '../extract/types'
 import { readReport } from '../extract/index'
 import { STANDIN_MODEL } from './providers'
-import { VisionError, VISION_MESSAGES, redactPng, type VisionOptions } from './vision'
+import { VisionError, VISION_MESSAGES, paintPng, personalItems, redactPng, type PatientIdentity, type VisionOptions } from './vision'
 
 export const ROWS_SYSTEM_PROMPT = `You read one page of a medical laboratory report from an image and list its test results.
 Return one entry per printed result value, top to bottom, for every results table on the page:
@@ -133,12 +133,51 @@ export function prepareRowsImage(png: Uint8Array, ocr: PageReading, identity: Vi
   return { png: encodePng(resize(raster, size.width, size.height)), width: size.width, height: size.height }
 }
 
+/**
+ * The last guard before a page leaves the computer: the exact image to send is read again by local OCR, and any
+ * word still printing the patient's name or birth date (a line the first reading missed, e.g. Latin text on a
+ * page read as Arabic) is painted white; checked again after painting. Throws VisionError when it cannot be
+ * made clean, so the page is never sent.
+ */
+export async function verifyBlanked(sent: { png: Uint8Array; width: number; height: number }, identity: PatientIdentity | undefined): Promise<{ png: Uint8Array; width: number; height: number }> {
+  if (!identity || (identity.names.length === 0 && identity.birthDates.length === 0)) return sent
+  const [{ paddleOcrPage }, { decodeImage }, { wordsToItems }] = await Promise.all([import('../extract/paddle'), import('../extract/image/decode'), import('../extract/ocr')])
+  let png = sent.png
+  for (let round = 0; round < 3; round++) {
+    let left
+    try {
+      left = personalItems(wordsToItems((await paddleOcrPage(await decodeImage(png, 'image/png'))).words), identity)
+    } catch {
+      throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
+    }
+    if (left.length === 0) return { ...sent, png }
+    if (round === 2) break
+    png = paintPng(
+      png,
+      left.map((i) => {
+        const pad = Math.max(2, 0.3 * (i.bottom - i.top))
+        return { x0: i.x0 - pad, y0: i.top - pad, x1: i.x1 + pad, y1: i.bottom + pad }
+      })
+    )
+  }
+  throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
+}
+
+/** The image that is sent: blanked, scaled, then checked again (verifyBlanked). */
+export async function prepareSentImage(png: Uint8Array, ocr: PageReading, identity: VisionOptions['identity']): Promise<{ png: Uint8Array; width: number; height: number }> {
+  return verifyBlanked(prepareRowsImage(png, ocr, identity), identity)
+}
+
 // ---------------------------------------------------------------------------
 
 /** Reads one straightened page PNG as result rows. Throws VisionError on any failure; never a partial answer. */
 export async function visionReadRows(png: Uint8Array, ocr: PageReading, opts: VisionOptions): Promise<VisionRowsResult> {
   const standIn = opts.standIn ?? (process.env.HEALTHLINE_AI_STANDIN === '1' || opts.provider.model === STANDIN_MODEL)
-  if (standIn) return { page: ocr.page, rows: standInRows(ocr), model: STANDIN_MODEL, sent: null }
+  if (standIn) {
+    // Tests of the fallback path: the stand-in behaves as if no key were set (HEALTHLINE_AI_STANDIN_ROWS=off).
+    if (process.env.HEALTHLINE_AI_STANDIN_ROWS === 'off') throw new VisionError({ state: 'off', reason: 'no_key', message: 'AI reading is off in this test.' })
+    return { page: ocr.page, rows: standInRows(ocr), model: STANDIN_MODEL, sent: null }
+  }
 
   const st = await opts.provider.status()
   if (st.state !== 'ready') throw new VisionError(st)
@@ -151,6 +190,7 @@ export async function visionReadRows(png: Uint8Array, ocr: PageReading, opts: Vi
     // Never send an unredacted page because redaction failed.
     throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
   }
+  sent = await verifyBlanked(sent, opts.identity)
   const res = await opts.provider.generate({
     system: ROWS_SYSTEM_PROMPT,
     user: `List every printed test result on this page as rows. The image is ${sent.width} x ${sent.height} pixels.`,

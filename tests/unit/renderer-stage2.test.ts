@@ -35,6 +35,7 @@ function row(id: string, extra: Partial<ReviewRow> = {}): ReviewRow {
     issues: [],
     corrected: [],
     accepted: false,
+    added: false,
     readBy: ['ocr'],
     readOnce: false,
     otherReading: null,

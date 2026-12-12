@@ -29,6 +29,7 @@ function row(id: string, issues: ReviewIssue[] = [], accepted = false): ReviewRo
     issues,
     corrected: [],
     accepted,
+    added: false,
     readBy: ['text'],
     readOnce: false,
     otherReading: null,

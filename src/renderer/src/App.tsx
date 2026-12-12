@@ -266,9 +266,9 @@ export function App() {
         reportId={route.reportId}
         profile={profile}
         onBack={backToLatest}
-        onConfirmed={(count) => {
+        onConfirmed={(count, addedRows) => {
           go('#/')
-          void reload(true).then(() => setFlash(`Report confirmed. ${plural(count, 'result', 'results')} added to your records.`))
+          void reload(true).then(() => setFlash(`${addedRows ? '' : 'Report confirmed. '}${plural(count, 'result', 'results')} added to your records.`))
         }}
         onDiscarded={() => {
           go('#/')

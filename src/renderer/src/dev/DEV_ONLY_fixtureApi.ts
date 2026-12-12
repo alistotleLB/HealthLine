@@ -302,6 +302,7 @@ export function createDevFixtureApi(): HealthlineApi {
         issues: spec.issues ?? [],
         corrected: [],
         accepted: false,
+        added: false,
         readBy: ['text'],
         readOnce: false,
         otherReading: null,
@@ -415,7 +416,9 @@ export function createDevFixtureApi(): HealthlineApi {
       aiCheck: r.aiCheck,
       duplicates: r.duplicates.map((d) => ({ ...d })),
       supersedes: null,
-      unreadLines: r.unreadLines.map((l) => ({ ...l }))
+      unreadLines: r.unreadLines.map((l) => ({ ...l })),
+      autoAdded: null,
+      aiFirst: false
     }
   }
 
@@ -786,6 +789,12 @@ export function createDevFixtureApi(): HealthlineApi {
         reports.delete(reportId)
         files.delete(r.fileId)
       },
+      removeRow: async (reportId, resultId) => {
+        await delay()
+        const r = getReport(reportId)
+        r.rows = r.rows.filter((x) => x.resultId !== resultId)
+        return reviewView(r)
+      },
       checkWithAi: async (reportId) => {
         const r = getReport(reportId)
         await wait(1500)
@@ -836,6 +845,7 @@ export function createDevFixtureApi(): HealthlineApi {
           ],
           corrected: [],
           accepted: false,
+          added: false,
           readBy: ['ocr'],
           readOnce: true,
           otherReading: null,

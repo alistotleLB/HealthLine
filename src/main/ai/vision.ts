@@ -168,7 +168,7 @@ export function toPageReading(lines: VisionCell[][], ocr: PageReading): PageRead
 // Redaction: every line that carries the patient's name, birth date or a phone number is painted white.
 // Whole lines are painted (a name can sit before or after its label, and Arabic lines run right to left), plus
 // the line under a label that stands alone. Lines repeating the known name or birth date are painted wherever
-// they are on the page.
+// they are on the page. Every painted box is about one text line tall, also on a tilted or sideways page.
 
 /** What is known about the patient: the profile's name and birth date, and what OCR read as printed. */
 export interface PatientIdentity {
@@ -242,26 +242,174 @@ function isLabelLine(text: string): boolean {
 
 interface OcrLine {
   items: TextItem[]
+  /** The line's words printed together (see phrases), left to right. */
+  phrases: TextItem[][]
 }
 
-/** Groups OCR items into lines by vertical overlap. */
-export function ocrLines(items: TextItem[]): OcrLine[] {
-  const sorted = [...items].sort((a, b) => a.top - b.top || a.x0 - b.x0)
-  const lines: { top: number; bottom: number; items: TextItem[] }[] = []
-  for (const it of sorted) {
-    const mid = (it.top + it.bottom) / 2
-    const line = lines.find((l) => mid >= l.top && mid <= l.bottom)
-    if (line) {
-      line.items.push(it)
-      line.top = Math.min(line.top, it.top)
-      line.bottom = Math.max(line.bottom, it.bottom)
-    } else lines.push({ top: it.top, bottom: it.bottom, items: [it] })
+const mid = (i: TextItem) => (i.top + i.bottom) / 2
+const height = (i: TextItem) => i.bottom - i.top
+
+function median(xs: number[]): number {
+  const s = [...xs].sort((a, b) => a - b)
+  return s.length ? s[Math.floor(s.length / 2)] : 0
+}
+
+/**
+ * Slope (dy/dx) of the text lines, from the items' centres: the slope within +-10 degrees at which they pile up
+ * most sharply (items weighted by width, soft bins a third of a line high). Level unless a slope is clearly better.
+ */
+export function lineSlope(items: TextItem[]): number {
+  if (items.length < 4) return 0
+  const bin = Math.max(1, median(items.map(height)) / 3)
+  const score = (t: number) => {
+    const hist = new Map<number, number>()
+    for (const it of items) {
+      const v = (mid(it) - ((it.x0 + it.x1) / 2) * t) / bin
+      const k = Math.floor(v)
+      const f = v - k
+      const w = Math.max(1, it.x1 - it.x0)
+      hist.set(k, (hist.get(k) ?? 0) + w * (1 - f))
+      hist.set(k + 1, (hist.get(k + 1) ?? 0) + w * f)
+    }
+    let s = 0
+    for (const n of hist.values()) s += n * n
+    return s
   }
-  return lines.map((l) => ({ items: l.items.sort((a, b) => a.x0 - b.x0) }))
+  const level = score(0)
+  let best = 0
+  let bestScore = level
+  for (let deg = -10; deg <= 10 + 1e-9; deg += 0.25) {
+    const t = Math.tan((deg * Math.PI) / 180)
+    const s = score(t)
+    if (s > bestScore) {
+      bestScore = s
+      best = t
+    }
+  }
+  return bestScore > 1.05 * level ? best : 0
 }
 
-/** Boxes (image pixels) to paint white: every line with personal details, whole. */
-export function redactionBoxes(ocr: PageReading, identity?: PatientIdentity): { x0: number; y0: number; x1: number; y1: number }[] {
+/**
+ * Words printed together: neighbours on the same text line (they overlap by most of their height) with a gap of
+ * at most one and a half line heights. Table cells stay apart; "Né(e) le 12/03/1984" stays whole.
+ */
+function phrases(items: TextItem[]): TextItem[][] {
+  const sorted = [...items].sort((a, b) => a.x0 - b.x0)
+  const parent = sorted.map((_, i) => i)
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])))
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i]
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j]
+      const hh = Math.max(height(a), height(b))
+      if (b.x0 - a.x1 > 1.5 * hh) {
+        if (b.x0 - a.x0 > 50 * hh) break
+        continue
+      }
+      const overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top)
+      if (overlap >= 0.6 * Math.min(height(a), height(b))) parent[find(j)] = find(i)
+    }
+  }
+  const groups = new Map<number, TextItem[]>()
+  sorted.forEach((it, i) => {
+    const r = find(i)
+    groups.set(r, [...(groups.get(r) ?? []), it])
+  })
+  return [...groups.values()]
+}
+
+/**
+ * Groups OCR items into lines, tolerant of a tilted page: words printed together form phrases; a phrase's centre is
+ * measured along the page's line slope, and it joins the line whose first phrase's centre is within half a line
+ * height. The band never grows, so one "line" cannot chain down through the rows of a table. Lines top to bottom,
+ * items and phrases left to right.
+ */
+export function ocrLines(items: TextItem[]): OcrLine[] {
+  const t = lineSlope(items)
+  const at = (p: TextItem[]) => p.reduce((s, i) => s + mid(i) - ((i.x0 + i.x1) / 2) * t, 0) / p.length
+  const ps = phrases(items).map((p) => ({ c: at(p), h: Math.max(...p.map(height)), items: p }))
+  ps.sort((a, b) => a.c - b.c || a.items[0].x0 - b.items[0].x0)
+  const lines: { c: number; h: number; phrases: TextItem[][] }[] = []
+  for (const p of ps) {
+    let line: (typeof lines)[number] | undefined
+    for (let k = lines.length - 1; k >= 0 && k >= lines.length - 8; k--) {
+      const l = lines[k]
+      if (Math.abs(p.c - l.c) <= 0.5 * Math.max(l.h, p.h) && (!line || Math.abs(p.c - l.c) < Math.abs(p.c - line.c))) line = l
+    }
+    if (line) line.phrases.push(p.items)
+    else lines.push({ c: p.c, h: p.h, phrases: [p.items] })
+  }
+  return lines
+    .sort((a, b) => a.c - b.c)
+    .map((l) => ({ items: l.phrases.flat().sort((a, b) => a.x0 - b.x0), phrases: l.phrases.sort((a, b) => a[0].x0 - b[0].x0) }))
+}
+
+type Box = { x0: number; y0: number; x1: number; y1: number }
+
+/**
+ * The white boxes over one line, each about one text line tall. A level line is one box from its first to its
+ * last item. On a tilted line the items are taken in runs that stay within one and a half line heights, and the
+ * gaps between runs are filled with narrow steps that follow the slope, so no box reaches into the rows above
+ * or below.
+ */
+function lineBoxes(items: TextItem[], pad: number, W: number, H: number): Box[] {
+  const hMax = Math.max(...items.map(height))
+  const limit = 1.5 * hMax
+  const out: Box[] = []
+  const push = (x0: number, y0: number, x1: number, y1: number) =>
+    out.push({ x0: Math.max(0, x0 - pad), y0: Math.max(0, y0 - pad), x1: Math.min(W, x1 + pad), y1: Math.min(H, y1 + pad) })
+  const runs: TextItem[][] = []
+  for (const it of items) {
+    const run = runs[runs.length - 1]
+    if (run && Math.max(it.bottom, ...run.map((i) => i.bottom)) - Math.min(it.top, ...run.map((i) => i.top)) <= limit) run.push(it)
+    else runs.push([it])
+  }
+  runs.forEach((run, k) => {
+    push(Math.min(...run.map((i) => i.x0)), Math.min(...run.map((i) => i.top)), Math.max(...run.map((i) => i.x1)), Math.max(...run.map((i) => i.bottom)))
+    const next = runs[k + 1]
+    if (!next) return
+    // Fill the gap to the next run in steps, each drifting at most a quarter of a line.
+    const a = run[run.length - 1]
+    const b = next[0]
+    const gx0 = Math.max(...run.map((i) => i.x1))
+    const gx1 = Math.min(...next.map((i) => i.x0))
+    if (gx1 <= gx0) return
+    const steps = Math.max(1, Math.ceil(Math.max(Math.abs(b.top - a.top), Math.abs(b.bottom - a.bottom)) / (0.25 * hMax)))
+    for (let s = 0; s < steps; s++) {
+      const f0 = s / steps
+      const f1 = (s + 1) / steps
+      const top = Math.min(a.top + (b.top - a.top) * f0, a.top + (b.top - a.top) * f1)
+      const bottom = Math.max(a.bottom + (b.bottom - a.bottom) * f0, a.bottom + (b.bottom - a.bottom) * f1)
+      push(gx0 + (gx1 - gx0) * f0, top, gx0 + (gx1 - gx0) * f1, bottom)
+    }
+  })
+  return out
+}
+
+/**
+ * Boxes (image pixels) to paint white: every line with personal details, whole. Each box is about one text line
+ * tall; a box that would still cover the centre of a word of a line left unpainted (OCR boxes that overlap) is
+ * replaced by the painted line's own word boxes, so blanking never spreads over the results table.
+ */
+export function redactionBoxes(ocr: PageReading, identity?: PatientIdentity): Box[] {
+  // A page still sideways: its words stand up and down. Lines are then worked out with x and y swapped, so a
+  // painted line is a narrow upright strip, not a band across the whole page.
+  if (!uprightText(ocr.items)) {
+    const swap = (i: TextItem): TextItem => ({ ...i, x0: i.top, x1: i.bottom, top: i.x0, bottom: i.x1, h: (i.x1 - i.x0) / 1.15 })
+    const boxes = paintBoxes({ ...ocr, width: ocr.height, height: ocr.width, items: ocr.items.map(swap) }, identity)
+    return boxes.map((b) => ({ x0: b.y0, x1: b.y1, y0: b.x0, y1: b.x1 }))
+  }
+  return paintBoxes(ocr, identity)
+}
+
+/** Most words of three or more letters or digits are wider than tall (text runs across the page). */
+function uprightText(items: TextItem[]): boolean {
+  const long = items.filter((i) => (i.str.match(/[\p{L}\p{N}]/gu) ?? []).length >= 3)
+  if (long.length < 5) return true
+  return long.filter((i) => i.bottom - i.top > 1.5 * (i.x1 - i.x0)).length < 0.6 * long.length
+}
+
+function paintBoxes(ocr: PageReading, identity?: PatientIdentity): Box[] {
   const lines = ocrLines(ocr.items)
   const names = nameWords(identity)
   const dates = identity?.birthDates ?? []
@@ -271,7 +419,8 @@ export function redactionBoxes(ocr: PageReading, identity?: PatientIdentity): { 
     const lineWords = words(text)
     const known = lineWords.some((w) => names.has(w)) || hasBirthDate(text, dates)
     if (known) paint.add(li)
-    if (!isLabelLine(text)) return
+    // A label can also start a phrase in the middle of the line ("Dossier n° ...    M. Rami HADDAD").
+    if (!isLabelLine(text) && !(line.phrases.length > 1 && line.phrases.some((p) => isLabelLine(p.map((i) => i.str).join(' '))))) return
     paint.add(li)
     // A label with its value printed below it ("PATIENT NAME" over "Rami Haddad", "Patient ......"): the next line too.
     const next = lines[li + 1]
@@ -280,18 +429,57 @@ export function redactionBoxes(ocr: PageReading, identity?: PatientIdentity): { 
     if ((nextText.match(TABLE_WORDS) ?? []).length >= 2) return
     paint.add(li + 1)
   })
-  const out: { x0: number; y0: number; x1: number; y1: number }[] = []
+  const kept = lines.filter((_, li) => !paint.has(li)).flatMap((l) => l.items)
+  const out: Box[] = []
   for (const li of [...paint].sort((a, b) => a - b)) {
     const part = lines[li].items
-    const pad = Math.max(2, Math.max(...part.map((i) => i.bottom - i.top)) * 0.25)
-    out.push({
-      x0: Math.max(0, Math.min(...part.map((i) => i.x0)) - pad),
-      y0: Math.max(0, Math.min(...part.map((i) => i.top)) - pad),
-      x1: Math.min(ocr.width, Math.max(...part.map((i) => i.x1)) + pad),
-      y1: Math.min(ocr.height, Math.max(...part.map((i) => i.bottom)) + pad)
-    })
+    const pad = Math.max(2, Math.max(...part.map(height)) * 0.25)
+    for (const b of lineBoxes(part, pad, ocr.width, ocr.height)) {
+      const hits = kept.some((i) => {
+        const x = (i.x0 + i.x1) / 2
+        const y = mid(i)
+        return x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1
+      })
+      if (!hits) {
+        out.push(b)
+        continue
+      }
+      // Guard: only the painted line's own words inside this box.
+      for (const i of part) {
+        if (i.x1 < b.x0 || i.x0 > b.x1) continue
+        out.push({ x0: Math.max(0, i.x0 - pad), y0: Math.max(0, i.top - pad), x1: Math.min(ocr.width, i.x1 + pad), y1: Math.min(ocr.height, i.bottom + pad) })
+      }
+    }
   }
   return out
+}
+
+/**
+ * Words of an OCR reading that print the patient's name, or sit on a line printing the birth date: the check of
+ * the image actually sent (vision-rows.ts verifyBlanked). Empty when nothing personal is visible.
+ */
+export function personalItems(items: TextItem[], identity?: PatientIdentity): TextItem[] {
+  const names = nameWords(identity)
+  const dates = identity?.birthDates ?? []
+  const out = new Set<TextItem>()
+  for (const i of items) if (words(i.str).some((w) => names.has(w))) out.add(i)
+  for (const line of ocrLines(items)) {
+    if (!hasBirthDate(line.items.map((i) => i.str).join(' '), dates)) continue
+    for (const i of line.items) if (/\d/.test(i.str)) out.add(i)
+  }
+  return [...out]
+}
+
+/** A copy of the PNG with these boxes (pixels of the PNG) painted white. */
+export function paintPng(png: Uint8Array, boxes: { x0: number; y0: number; x1: number; y1: number }[]): Uint8Array {
+  if (boxes.length === 0) return png
+  const img = PNG.sync.read(Buffer.from(png))
+  for (const b of boxes) {
+    for (let y = Math.max(0, Math.floor(b.y0)); y < Math.min(img.height, Math.ceil(b.y1)); y++) {
+      for (let x = Math.max(0, Math.floor(b.x0)); x < Math.min(img.width, Math.ceil(b.x1)); x++) img.data.fill(255, (y * img.width + x) * 4, (y * img.width + x) * 4 + 4)
+    }
+  }
+  return new Uint8Array(PNG.sync.write(img))
 }
 
 /** A copy of the PNG with the personal-detail lines painted white. Throws if the PNG cannot be read. */

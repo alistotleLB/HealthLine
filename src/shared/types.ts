@@ -69,6 +69,8 @@ export interface ReportSummary {
   confirmedAt: string | null
   sourceKind: 'pdf' | 'scan' | 'photo' | 'manual' | 'csv'
   pendingNote: string | null // e.g. "3 fields uncertain", "possible duplicate"
+  /** N-018: added automatically at import (a scan or photo read by the AI with nothing to answer). */
+  addedAutomatically?: boolean
 }
 
 export interface RateBasis {
@@ -165,7 +167,7 @@ export interface ImportFile {
 }
 
 export type ImportOutcome =
-  | { kind: 'imported'; fileName: string; reportId: string; rows: number; needsReview: number; failedPages?: number[] }
+  | { kind: 'imported'; fileName: string; reportId: string; rows: number; needsReview: number; failedPages?: number[]; added?: number }
   /** Identical file, or the same report again (same accession, date and rows), already in this profile.
    *  message (Stage 2): plain sentence naming the existing report. */
   | { kind: 'duplicate_file'; fileName: string; existingReportId: string | null; message?: string }
@@ -223,6 +225,8 @@ export interface ReviewRow {
   issues: ReviewIssue[] // empty = clear row
   corrected: ReviewField[] // fields changed by a correction
   accepted: boolean
+  /** Already in the record (N-018): added automatically at import, or added from Review. Corrections still apply. */
+  added: boolean
   // Stage 2
   /** Which readers found this row: ['text'] for text PDFs; ['ocr'], ['vision'] or ['ocr','vision'] for scans and photos. */
   readBy: ReaderName[]
@@ -299,6 +303,10 @@ export interface ReviewView {
   supersedes: { reportId: string; labName: string; collectedAt: string; changes: AmendChange[] } | null
   /** Printed lines holding a number that HealthLine did not read into a row (N-014). Unanswered ones block confirming. */
   unreadLines: UnreadLine[]
+  /** N-018: rows HealthLine added automatically when the report was imported (null when it did not). */
+  autoAdded: number | null
+  /** N-018: the AI read the scanned or photographed pages (rows come from the AI reading, OCR stays silent). */
+  aiFirst: boolean
 }
 
 /** A printed line holding a number that no row covers: Ali adds it as a result or says it is not one. */

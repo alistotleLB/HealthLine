@@ -6,8 +6,10 @@ commit as the code it describes.
 ## Reading a report (import)
 
 ```
-file -> sniff type -> store the original -> readDocument (scan.ts) -> table reader (readReport) -> cross-check
-     -> save report, rows and pages -> unread lines -> AI check (scanned pages, when a key is set)
+file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or straighten + OCR)
+  scans/photos, AI on:  AI rows reading (services/airead.ts) -> checks + silent OCR check -> save -> automatic adding
+  AI off or failed:     table reader (readReport) -> cross-check -> save -> unread lines -> AI check when a key is set
+  text PDFs:            table reader (readReport) -> save
 ```
 
 - `src/main/services/import.ts` runs one batch, one file at a time; a failure never undoes the other files.
@@ -22,8 +24,13 @@ file -> sniff type -> store the original -> readDocument (scan.ts) -> table read
 
 Pure JS, in the main process, no native module. `decode.ts` decodes the picture; `scan.ts` fits it within 3200 px;
 `straighten.ts` turns it the right way up (quarter turns), removes the small skew and, for photos of a sheet,
-corrects the perspective from the page's four corners. When OCR reads a page poorly it is tried the other way up
-and sideways, keeping the orientation that reads best.
+corrects the perspective from the page's four corners. The paper is told from the darker background by one threshold
+and each side is fitted to its outline between rough corners. When a fitted side does not follow its outline (a
+shadow that cuts off a corner, h11), each side is instead the straight line through most of its outline points
+(sides within about 30 degrees of the frame) and the corners are where the sides meet. The sideways test
+(`looksSideways`, text lines against columns) can be fooled by a table's columns, so a page it turns is also read by
+OCR as it came and the better reading wins (one extra reading, only for such pages). When OCR reads a page poorly it
+is tried the other way up and sideways, each orientation once, keeping the one that reads best.
 
 ### OCR engines
 
@@ -102,7 +109,30 @@ reading's. The second reading is either the AI vision model (`services/aicheck.t
 import when a key is set; it replaces any earlier cross-check) or, with `HEALTHLINE_OCR_DUAL=1`, the other local
 OCR engine (reader `ocr2`). With no second reading, OCR rows are marked read once.
 
-### AI rows reading (`src/main/ai/vision-rows.ts`, measured only, not wired into import)
+### AI-first reading of scans and photos (N-018, `services/airead.ts`)
+
+When the AI is on (a key in Settings, or the stand-in in tests), every scanned or photographed page is read by the
+AI rows reading below; it is the reading. OCR, already run by readDocument, stays silent: it gives the report
+details (lab, patient, dates, accession; `detailsOf`), the patient lines blanked before sending, and the loose
+check of each row (`ai/ocr-check.ts` `ocrCheck`: OCR does not show the AI's value, comparator or unit on that line
+-> a "check" issue, never named as OCR). `extract/index.ts` `checkReadRows` gives each AI row the table reader's
+checks (test match, unit, range, plausibility, decimals, flag; "?" anywhere is a check). Printed-text pages of a
+mixed PDF keep the PDF text reader's rows. Any failure (AI off, offline, bad answer, no rows) returns null and the
+import keeps the OCR path exactly as before (`HEALTHLINE_AI_STANDIN_ROWS=off` makes the stand-in refuse, for
+tests of that path). AI-first reports store `extract.aiFirst`, AI check state `done`, rows read by `vision`, and
+no unread lines; "Check with AI" (the old cross-check) never runs on them.
+
+### Automatic adding (N-018, `services/autoadd.ts`)
+
+After an AI-first import, a row is clear when it has a test, a value and no issue of any kind. If the report
+itself needs no answer (not someone else's, no date to choose, not an amendment, no possible duplicate, no
+missing pages: `holdReason`), the report is confirmed with only its clear rows (`store.confirmReportRows`);
+flagged rows stay `pending` inside the confirmed report ("waiting"), listed on Latest's waiting list
+(`listReportsWithWaitingRows`), and Review adds them once checked ("Add checked rows", `confirmWaitingRows`).
+Otherwise the report waits whole with its clear rows already accepted. Every row can be corrected or removed
+(`review.removeRow`). Charts and AI still read only confirmed rows of confirmed reports (`confirmedResults`).
+
+### AI rows reading (`src/main/ai/vision-rows.ts`)
 
 `visionReadRows` sends one straightened page, redacted by `vision.ts` `redactPng` and then scaled to the size the
 model reads (`sentImageSize`: Claude 4.7+ tier, 2576 px edge, 4784 visual tokens), and asks for one JSON row per
@@ -111,6 +141,20 @@ in pixels of the sent image, stored as 0-1000). `parseRowsJson` is strict (any m
 `rowsToExtracted` keeps the printed text and parses numbers with `core/parse` (decimal style from the page). The
 opt-in real-API measurement is `tests/unit/ai-rows-real.test.ts` (`HEALTHLINE_REAL_AI=1`, skipped otherwise); it
 scores with `tests/unit/accuracy-score.ts`, the scorer shared with `extract-accuracy.test.ts`.
+
+Blanking (`vision.ts` `redactionBoxes`): before any page image goes to the model, every line printing the patient's
+name, birth date or a personal label is painted white. OCR words are grouped into phrases (neighbours on one text
+line, small gaps), then into lines along the page's text slope (`lineSlope`, +-10 degrees) with a band of half a
+line height that never grows, so one line cannot chain down a table. A label may start any phrase of the line
+("Dossier n° ... M. Rami HADDAD"). Each painted box is about one text line tall: a tilted line is painted in runs
+plus narrow steps that follow the slope, and a box that would still cover a word of an unpainted line is replaced by
+the line's own word boxes. A page still sideways (most words taller than wide) is worked with x and y swapped.
+Last guard (`vision-rows.ts` `verifyBlanked`): the exact image to send is read again by local OCR; any word still
+printing the name, or a birth-date line, is painted and the image read again (up to two rounds). If it cannot be
+made clean the page is not sent (the OCR path takes over). It caught Latin "(Nour Haddad)" on the Arabic photo h05.
+Checked on every scanned and photographed sample, h11 sideways and tilted included
+(`tests/unit/vision-redaction.test.ts`): OCR of the image actually sent finds no name or birth date, and no truth
+value is painted over.
 
 ## Database migrations (`src/main/db/database.ts`)
 

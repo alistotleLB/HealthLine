@@ -972,6 +972,91 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
   }
 }
 
+/** The report's fasting note from all its printed text: true (printed yes), false (printed no) or null. */
+export function fastingNoteOf(allText: string): boolean | null {
+  // "Fasting state: No" is a no; "Fasting sample: not required" says nothing. Only a printed yes means fasting.
+  if (/\bnon[- ]?fasting\b|\bnot\s+fasting\b|\bfasting(?:\s+(?:sample|state|specimen))?\s*(?::|-)?\s*(?:no|n)\b|à jeun\s*:?\s*non\b|a jeun\s*:?\s*non\b/i.test(allText)) return false
+  if (/\bfasting(?:\s+(?:sample|state|specimen))?\s*(?::|-)?\s*(?:yes|y)\b|à jeun\s*:?\s*oui\b|a jeun\s*:?\s*oui\b|صائم\s*:?\s*نعم/i.test(allText)) return true
+  return null
+}
+
+/**
+ * The import checks for rows the AI rows reading produced (ai/vision-rows.ts rowsToExtracted), as readReport
+ * gives its own rows: test identity, unit, range, plausibility and the reader checks (decimals that do not match
+ * the range, a value far outside its own range, a unit this test is never reported in, an unreadable flag). A
+ * character the model marked unreadable ("?") is always a check. Printed text is never changed. Pure.
+ */
+export function checkReadRows(
+  rows: ExtractedRow[],
+  opts: { catalogue: TestDef[]; labAliases?: LabAlias[] },
+  ctx: { labName: string | null; fasting: boolean | null; decimalComma: boolean | null }
+): ExtractedRow[] {
+  const numOpts: NumberOptions = { decimalComma: ctx.decimalComma }
+  const labAliases = opts.labAliases ?? []
+  const checked = new Map<ExtractedRow, ExtractedRow>()
+  const currentOf = new Map<string, ExtractedRow>()
+  const key = (r: ExtractedRow) => `${r.box?.page ?? 0}|${r.reportedName}`
+  // Current rows first, so a Previous-column value printed before its current one still finds its row.
+  for (const r of [...rows.filter((x) => x.current), ...rows.filter((x) => !x.current)]) {
+    const issues: ReviewIssue[] = []
+    const match = r.reportedName && !/^\?+$/.test(r.reportedName.trim())
+      ? matchTest(r.reportedName, opts.catalogue, labAliases, { labName: ctx.labName, unit: r.unit, fasting: ctx.fasting, section: r.section })
+      : { testId: null, candidates: [], via: 'none' as const }
+    if (!r.current) {
+      // A Previous-column value: context only, never a result. Its row's checks apply to it.
+      const row = currentOf.get(key(r))
+      const prevIssues: ReviewIssue[] = [issueFor('value', 'previous_column', 'check', 'This value is from the Previous column; it is not a new result.')]
+      if (r.value === null && r.qualitative === null) prevIssues.push(issueFor('value', 'unparsed', 'meaning', `The previous value "${r.reportedText}" could not be read as a number.`))
+      if (row) {
+        const prev: ValueRead = { reportedText: r.reportedText, value: r.value, comparator: r.comparator, decimals: r.decimals, qualitative: r.qualitative, flag: r.labFlag, extraUnit: null, valueItems: [], flagItems: [], unparsed: r.value === null && r.qualitative === null }
+        prevIssues.push(...previousChecks(prev, [], row))
+      }
+      checked.set(r, { ...r, testId: row?.testId ?? match.testId, candidates: row?.candidates ?? match.candidates, issues: dedupeIssues(prevIssues) })
+      continue
+    }
+    if (/\?/.test(r.reportedName)) issues.push(issueFor('test', 'low_confidence', 'check', 'Part of the test name could not be read; check it against the page.'))
+    if (!match.testId) {
+      const msg = match.candidates.length
+        ? `"${r.reportedName}" could be more than one test; choose the right one.`
+        : `"${r.reportedName || 'This row'}" is not a test HealthLine knows yet.`
+      issues.push(issueFor('test', 'unknown_test', 'check', msg))
+    } else if (match.via === 'qualifier' && ctx.fasting !== null && !canLearnLabAlias(r.reportedName, match.testId)) {
+      const chosen = opts.catalogue.find((t) => t.id === match.testId)?.name ?? match.testId
+      issues.push(issueFor('test', 'unknown_test', 'check', `The label does not say fasting or random; HealthLine chose ${chosen} from the report's fasting note. Check it.`))
+    }
+    const unparsed = r.value === null && r.qualitative === null
+    if (unparsed) issues.push(issueFor('value', 'unparsed', 'meaning', `The value "${r.reportedText}" could not be read as a number.`))
+    else if (/\?/.test(r.reportedText)) issues.push(issueFor('value', 'low_confidence', 'check', 'Part of the value could not be read; check it against the page.'))
+    if (r.unit && /\?/.test(r.unit)) issues.push(issueFor('unit', 'low_confidence', 'check', 'Part of the unit could not be read; check it against the page.'))
+    if (r.refText && /\?/.test(r.refText)) issues.push(issueFor('ref', 'low_confidence', 'check', 'Part of the range could not be read; check it against the page.'))
+    issues.push(...checkUnit(r.unit))
+    const def = match.testId ? opts.catalogue.find((t) => t.id === match.testId) : null
+    if (!r.unit && r.value !== null && def?.kind === 'quantitative' && def.defaultUnit && !['1', '[pH]', '{INR}'].includes(def.defaultUnit)) {
+      issues.push(issueFor('unit', 'unknown_unit', 'check', 'No unit was read for this value; check the unit on the page.'))
+    }
+    const range = r.refText ? parseRange(r.refText, numOpts) : null
+    if (r.refText && !range && !isQualitativeWord(r.refText)) issues.push(issueFor('ref', 'unparsed', 'check', `The reference range "${r.refText}" could not be read.`))
+    if (r.value !== null) {
+      issues.push(
+        ...checkPlausibility({ testId: match.testId, value: r.value, comparator: r.comparator, text: r.reportedText, decimals: r.decimals, unit: r.unit, refLow: range?.low ?? null, refHigh: range?.high ?? null })
+      )
+    }
+    const v: ValueRead = { reportedText: r.reportedText, value: r.value, comparator: r.comparator, decimals: r.decimals, qualitative: r.qualitative, flag: r.labFlag, extraUnit: null, valueItems: [], flagItems: [], unparsed }
+    issues.push(...readerChecks({ fieldItems: [], v, unit: r.unit, refText: r.refText, range, labFlag: r.labFlag, testId: match.testId, defaultUnit: def?.defaultUnit ?? null, numOpts }))
+    const row: ExtractedRow = {
+      ...r,
+      refLow: range?.low ?? r.refLow,
+      refHigh: range?.high ?? r.refHigh,
+      testId: match.testId,
+      candidates: match.candidates,
+      issues: sortIssues(dedupeIssues([...r.issues, ...issues]))
+    }
+    if (!currentOf.has(key(r))) currentOf.set(key(r), row)
+    checked.set(r, row)
+  }
+  return rows.map((r) => checked.get(r)!)
+}
+
 /**
  * The report details (lab, patient, dates, accession, language) of pages where readReport found no results
  * table, with no rows: a scan or photo is then imported with every number-holding line offered as an unread

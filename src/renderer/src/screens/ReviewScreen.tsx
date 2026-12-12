@@ -6,7 +6,7 @@
 // 1 / 2 keep one reading. Confirming is the one main (yellow) action. Printed lines HealthLine did not read
 // (N-014) are outlined on the page with a number and listed under the rows, each to add or dismiss.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowLeft, CalendarDays, Check, CircleAlert, Copy, FileWarning, History, Loader2, Plus, RefreshCw, ScanEye, Trash2, UserRound, X } from 'lucide-react'
+import { ArrowLeft, CalendarDays, Check, CircleAlert, CircleCheck, Copy, FileWarning, History, Loader2, Plus, RefreshCw, ScanEye, Trash2, UserRound, X } from 'lucide-react'
 import type { Profile, ReviewField, ReviewRow, ReviewView, SourceBox, UnreadLine } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
@@ -36,7 +36,7 @@ import {
 import '../styles/review-stage2.css'
 
 type Editing = { resultId: string; field: ReviewField; draft: string; error: string | null; busy: boolean }
-type Modal = 'date' | 'patient' | 'discard' | null
+type Modal = 'date' | 'patient' | 'discard' | 'remove' | null
 
 const COLUMNS: ReviewField[] = ['test', 'value', 'unit', 'ref', 'labFlag']
 
@@ -77,7 +77,7 @@ export function ReviewScreen({
   reportId: string
   profile: Profile | null
   onBack: () => void
-  onConfirmed: (count: number) => void
+  onConfirmed: (count: number, addedRows?: boolean) => void
   onDiscarded: () => void
 }) {
   const [view, setView] = useState<ReviewView | null>(null)
@@ -87,6 +87,8 @@ export function ReviewScreen({
   const [editing, setEditing] = useState<Editing | null>(null)
   const [flagEcho, setFlagEcho] = useState<Record<string, string>>({})
   const [modal, setModal] = useState<Modal>(null)
+  /** The row "Remove" was pressed on, while its dialog is open. */
+  const [removing, setRemoving] = useState<ReviewRow | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [aiBusy, setAiBusy] = useState(false)
@@ -306,11 +308,20 @@ export function ReviewScreen({
       const api = await getApi()
       const res = await api.review.confirm(reportId, { patientConfirmed })
       setModal(null)
-      onConfirmed(res.confirmed)
+      onConfirmed(res.confirmed, view.report.status === 'confirmed')
     } catch (e) {
       setModal(null)
       setActionError(errorText(e))
       setBusy(false)
+    }
+  }
+
+  const removeRow = async (row: ReviewRow): Promise<void> => {
+    const api = await getApi()
+    const ok = await run(() => api.review.removeRow(reportId, row.resultId))
+    if (ok) {
+      setModal(null)
+      setRemoving(null)
     }
   }
 
@@ -366,6 +377,11 @@ export function ReviewScreen({
   const q = view.dateQuestions.find((d) => !d.answer) ?? view.dateQuestions[0] ?? null
   const qOpen = q && !q.answer
   const canConfirm = view.blockers.length === 0
+  // N-018: a report already added (automatically) whose remaining rows wait here; none left = nothing to confirm.
+  const isAdded = r.status === 'confirmed'
+  const addedCount = rows.filter((x) => x.added).length
+  const waitingCount = rows.length - addedCount
+  const removable = r.status === 'pending_review' || r.status === 'confirmed'
   const cq = view.dateQuestions.find((d) => d.field === 'collectedAt')
   const meta = [
     cq && !cq.answer ? `Collected ${cq.printed} (date to choose)` : `Collected ${fmtDate(r.collectedAt)}`,
@@ -490,6 +506,18 @@ export function ReviewScreen({
               <p>
                 {failedPages.length === 1 ? `Page ${failedPages[0].page} couldn't be read` : `Pages ${failedPages.map((p) => p.page).join(', ')} couldn't be read`}, so{' '}
                 {failedPages.length === 1 ? 'its' : 'their'} results are missing below. You can retry from the import list, or add them by hand.
+              </p>
+            </div>
+          )}
+          {isAdded && (
+            <div className="notice" role="status">
+              <CircleCheck aria-hidden="true" size={20} className="notice-icon" />
+              <p>
+                {view.autoAdded ? 'Added automatically: ' : 'Added: '}
+                {plural(addedCount, 'result from this report is', 'results from this report are')} in {profile ? `${profile.name}'s` : 'your'} records.
+                {waitingCount > 0
+                  ? ` ${plural(waitingCount, 'row waits', 'rows wait')} for you to check below.`
+                  : ' You can still correct or remove any of them here.'}
               </p>
             </div>
           )}
@@ -678,7 +706,12 @@ export function ReviewScreen({
                                 <span className="sr-only">. {READ_ONCE_HELP}</span>
                               </span>
                             )}
-                            {x.accepted ? (
+                            {x.added ? (
+                              <span className="accepted">
+                                <CircleCheck aria-hidden="true" size={16} strokeWidth={2.5} />
+                                Added
+                              </span>
+                            ) : x.accepted ? (
                               <span className="accepted">
                                 <Check aria-hidden="true" size={16} strokeWidth={2.5} />
                                 Accepted
@@ -697,6 +730,21 @@ export function ReviewScreen({
                                 aria-label={`Accept ${x.testName ?? (x.reportedName || 'this row')}`}
                               >
                                 Accept
+                              </button>
+                            )}
+                            {selected && removable && (
+                              <button
+                                type="button"
+                                className="btn btn-secondary btn-small"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  setRemoving(x)
+                                  setModal('remove')
+                                }}
+                                aria-label={`Remove ${x.testName ?? (x.reportedName || 'this row')}`}
+                              >
+                                <Trash2 aria-hidden="true" size={14} />
+                                Remove
                               </button>
                             )}
                           </div>
@@ -792,13 +840,15 @@ export function ReviewScreen({
                   {actionError}
                 </p>
               )}
-              {canConfirm ? (
+              {isAdded && waitingCount === 0 ? (
+                <p>Every result from this report is in {profile ? `${profile.name}'s` : 'your'} records.</p>
+              ) : canConfirm ? (
                 <p>
-                  Ready: {plural(rows.length, 'result', 'results')} will be added to {profile ? `${profile.name}'s` : 'your'} records.
+                  Ready: {plural(isAdded ? waitingCount : rows.length, 'result', 'results')} will be added to {profile ? `${profile.name}'s` : 'your'} records.
                 </p>
               ) : (
                 <>
-                  <p className="confirm-blocked">Can't confirm yet:</p>
+                  <p className="confirm-blocked">{isAdded ? "Can't add yet:" : "Can't confirm yet:"}</p>
                   <ul className="blockers">
                     {view.blockers.map((b) => (
                       <li key={b}>{b}</li>
@@ -808,20 +858,28 @@ export function ReviewScreen({
               )}
             </div>
             <div className="confirm-actions">
-              <button type="button" className="btn btn-secondary" onClick={() => setModal('discard')} disabled={busy}>
-                <Trash2 aria-hidden="true" size={18} />
-                Discard report
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-large"
-                onClick={() => void confirm(false)}
-                disabled={!canConfirm || busy}
-                aria-describedby={canConfirm ? undefined : 'confirm-why'}
-              >
-                <Check aria-hidden="true" size={18} />
-                {busy ? 'Confirming…' : 'Confirm report'}
-              </button>
+              {!isAdded && (
+                <button type="button" className="btn btn-secondary" onClick={() => setModal('discard')} disabled={busy}>
+                  <Trash2 aria-hidden="true" size={18} />
+                  Discard report
+                </button>
+              )}
+              {isAdded && waitingCount === 0 ? (
+                <button type="button" className="btn btn-primary btn-large" onClick={onBack}>
+                  Done
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-large"
+                  onClick={() => void confirm(false)}
+                  disabled={!canConfirm || busy}
+                  aria-describedby={canConfirm ? undefined : 'confirm-why'}
+                >
+                  <Check aria-hidden="true" size={18} />
+                  {isAdded ? (busy ? 'Adding…' : 'Add checked rows') : busy ? 'Confirming…' : 'Confirm report'}
+                </button>
+              )}
               {!canConfirm && (
                 <span id="confirm-why" className="sr-only">
                   {view.blockers.join(' ')}
@@ -891,6 +949,40 @@ export function ReviewScreen({
             <dt>This profile</dt>
             <dd>{profile ? `${profile.name}, born ${fmtDate(profile.dateOfBirth)}` : 'No profile'}</dd>
           </dl>
+        </Dialog>
+      )}
+
+      {modal === 'remove' && removing && (
+        <Dialog
+          title="Remove this result?"
+          alert
+          onClose={() => {
+            setModal(null)
+            setRemoving(null)
+          }}
+          actions={
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setModal(null)
+                  setRemoving(null)
+                }}
+                autoFocus
+              >
+                Cancel
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => void removeRow(removing)}>
+                Remove result
+              </button>
+            </>
+          }
+        >
+          <p>
+            {removing.testName ?? removing.reportedName} {removing.reportedText}
+            {removing.added ? ' will be taken out of your records.' : ' will not be added.'} The report and its page stay. This can't be undone.
+          </p>
         </Dialog>
       )}
 
