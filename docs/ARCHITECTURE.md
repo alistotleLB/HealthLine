@@ -252,6 +252,15 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   follow-up adds up to 3 `earlier` exchanges (the renderer sends their answer ids; only the profile's own `ask`
   outputs are used). Numbers in `earlier` are not allowed by the guard. The exact-value table under an answer is
   built by HealthLine from the cited ids (`tableFor`), never typed by the model.
+- Ask my records and the timeline (0.11.0, input/prompt version `ASK_PROMPT_VERSION` 3): the input also holds
+  `timeline` = every Timeline entry except lab reports (their results are already given by test), oldest first, with
+  the Timeline's own entry keys as `entryId`, plus each medicine's doses and the entry ids of its start/dose/stop.
+  Document titles and kinds only, never their text. A sentence may cite result ids and entry ids; `checkAnswer`
+  splits them into `resultIds` and `entryKeys` and drops a sentence citing an unknown id. The answer carries the
+  cited entries (`AskAnswer.entries`), shown as chips that open `#/timeline/<key>`. The prompt allows timing
+  ("after you started") but never a cause. Any change to the timeline or documents marks only `ask` outputs outdated
+  (`AI_KINDS_USING_TIMELINE` in services/timeline.ts, checked against `ASK_KIND` by a unit test); Explain this report,
+  Review my history and Questions do not use the timeline yet. Answers saved before 0.11.0 load with no entries.
 - `src/main/services/questions.ts` + migration 11 `doctor_questions`: the ordered questions list; an AI draft
   becomes the person's text once edited.
 - Screens: `AskScreen.tsx` (`#/ask`, chat, conversation kept per profile while the app is open) and

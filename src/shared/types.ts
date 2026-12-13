@@ -687,8 +687,11 @@ export type QuestionsResult = { kind: 'ok'; questions: DoctorQuestion[] } | { ki
 export interface AskAnswer {
   id: string
   question: string
-  /** Each sentence with the results behind it (empty only for a "can't answer from your records" sentence). */
-  sentences: { text: string; resultIds: string[] }[]
+  /** Each sentence with the results and timeline entries behind it (both empty only for a "can't answer from your
+   *  records" sentence). entryKeys are TimelineEntry keys; answers saved before 0.11.0 have none. */
+  sentences: { text: string; resultIds: string[]; entryKeys: string[] }[]
+  /** The cited timeline entries, as the Timeline shows them, for the sentence chips (built by HealthLine). */
+  entries: AskEntry[]
   /** Results to show under the answer as exact values, built by HealthLine from the cited ids. */
   table: { resultId: string; testName: string; collectedAt: string; labName: string; measure: Measure | null; text: string; ref: RefRange | null; status: RangeStatus }[]
   answerable: boolean
@@ -697,6 +700,17 @@ export interface AskAnswer {
   outdated: boolean
   /** How many confirmed results the model was given. */
   basedOnResults: number
+  /** How many timeline entries the model was given (0 for answers saved before 0.11.0). */
+  basedOnEntries: number
+}
+
+/** A timeline entry cited by an Ask my records answer. */
+export interface AskEntry {
+  key: string
+  kind: TimelineEntryKind
+  date: string
+  title: string
+  detail: string | null
 }
 
 export type AskResult = { kind: 'ok'; answer: AskAnswer } | { kind: 'failed'; status: AiStatus }

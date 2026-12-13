@@ -11,6 +11,8 @@ import { StatusPill } from '../components/StatusPill'
 import { errorText } from '../lib/errors'
 import '../styles/ask.css'
 import { fmtDate, fmtValue, plural, rangeText, unitLabel } from '../lib/format'
+import { KIND_ICON, KIND_LABEL } from '../lib/timelineKinds'
+import { fmtDay } from '../../../core/days'
 
 type Turn =
   | { key: string; question: string; state: 'asking' }
@@ -24,7 +26,8 @@ const SUGGESTED = ['Which tests were flagged more than once?', 'What changed sin
 const MAX_QUESTION = 500
 let turnSeq = 0
 
-type Basis = { results: number; lastOn: string | null }
+/** What answers can draw on: confirmed results and timeline entries (lab reports aside). */
+type Basis = { results: number; lastOn: string | null; entries: number }
 
 export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: Profile | null; onOpenVisit: () => void; onOpenSettings: () => void }) {
   const profileId = profile?.id ?? null
@@ -52,14 +55,19 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
     if (!profileId) return
     try {
       const api = await getApi()
-      const [s, history, review] = await Promise.all([api.ai.status(), api.ai.askHistory(profileId), api.history.review(profileId)])
+      const [s, history, review, timeline] = await Promise.all([api.ai.status(), api.ai.askHistory(profileId), api.history.review(profileId), api.timeline.get(profileId)])
       setStatus(s)
       setEarlier(history)
-      setBasis({ results: review.basedOn.results, lastOn: review.basedOn.lastOn })
+      // Answers kept in this conversation pick up "outdated" when the records changed while away from this screen.
+      const fresh = new Map(history.map((h) => [h.id, h.outdated]))
+      setTurns((prev) =>
+        prev.map((t) => (t.state === 'answered' && fresh.has(t.answer.id) && fresh.get(t.answer.id) !== t.answer.outdated ? { ...t, answer: { ...t.answer, outdated: fresh.get(t.answer.id)! } } : t))
+      )
+      setBasis({ results: review.basedOn.results, lastOn: review.basedOn.lastOn, entries: timeline.entries.filter((e) => e.kind !== 'lab_report').length })
     } catch (e) {
       setStatus({ state: 'unavailable', message: `Couldn't check the AI settings. ${errorText(e)}` })
     }
-  }, [profileId])
+  }, [profileId, setTurns])
 
   useEffect(() => {
     void check()
@@ -119,6 +127,8 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
 
   const off = status?.state === 'off'
   const noResults = basis?.results === 0
+  // A timeline alone is enough to ask about; suggestions are about results, so they need results.
+  const noRecords = noResults && basis?.entries === 0
 
   return (
     <div className="ask-page">
@@ -143,10 +153,10 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
 
         {profile && turns.length === 0 && (
           <div className="ask-empty">
-            <p className="ask-lead">Ask about your results in your own words. Each answer shows the results it is based on.</p>
-            {noResults ? (
-              <p className="ask-lead">There are no confirmed results yet. Import and confirm a report first.</p>
-            ) : (
+            <p className="ask-lead">Ask about your results and your timeline in your own words. Each answer shows the results and entries it is based on.</p>
+            {noRecords ? (
+              <p className="ask-lead">There is nothing to ask about yet. Import and confirm a report, or add to your timeline, first.</p>
+            ) : noResults ? null : (
               !off && (
                 <ul className="ask-suggested" aria-label="Suggested questions">
                   {SUGGESTED.map((s) => (
@@ -233,9 +243,9 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
                   className="ask-input"
                   rows={1}
                   maxLength={MAX_QUESTION}
-                  placeholder="Ask about your results"
+                  placeholder="Ask about your results or your timeline"
                   value={draft}
-                  disabled={noResults}
+                  disabled={noRecords}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
@@ -244,7 +254,7 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
                     }
                   }}
                 />
-                <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim() || noResults || status?.state !== 'ready'}>
+                <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim() || noRecords || status?.state !== 'ready'}>
                   {busy ? 'Answering…' : 'Ask'}
                 </button>
               </form>
@@ -253,8 +263,11 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
             {basis && basis.results > 0 && (
               <p className="caption">
                 Answers use only your {plural(basis.results, 'confirmed result', 'confirmed results')}
-                {basis.lastOn ? ` up to ${fmtDate(basis.lastOn)}` : ''}. They explain your results and do not diagnose.
+                {basis.lastOn ? ` up to ${fmtDate(basis.lastOn)}` : ''} and your timeline. They explain your records and do not diagnose.
               </p>
+            )}
+            {basis && basis.results === 0 && basis.entries > 0 && (
+              <p className="caption">Answers use only your timeline; you have no confirmed lab results yet. They explain your records and do not diagnose.</p>
             )}
           </div>
         )}
@@ -282,6 +295,7 @@ function Answer({
 }) {
   const a = turn.answer
   const rows = new Map(a.table.map((r) => [r.resultId, r]))
+  const entries = new Map(a.entries.map((e) => [e.key, e]))
   const sel = (id: string): string => `${a.id}:${id}`
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
   const pick = (id: string): void => {
@@ -310,12 +324,33 @@ function Answer({
     <div className="ask-answer-wrap">
       <div className="ai-box ask-answer">
         <span className="caption ai-tag">AI-generated</span>
-        {a.outdated && <p className="ai-outdated">Outdated: your confirmed results changed after this answer. Ask again for a fresh one.</p>}
+        {a.outdated && <p className="ai-outdated">Outdated: your records changed after this answer. Ask again for a fresh one.</p>}
         {a.sentences.map((s, i) => {
           const cited = s.resultIds.map((id) => rows.get(id)).filter((r): r is Row => !!r)
+          const onTimeline = s.entryKeys.map((k) => entries.get(k)).filter((e): e is AskAnswer['entries'][number] => !!e)
           return (
             <div key={i} className="ask-sentence">
               <p className="ai-text">{s.text}</p>
+              {onTimeline.length > 0 && (
+                <ul className="ask-chips" aria-label="Timeline entries behind this sentence">
+                  {onTimeline.map((e) => {
+                    const Icon = KIND_ICON[e.kind]
+                    return (
+                      <li key={e.key}>
+                        <a
+                          className="ask-chip ask-chip-entry"
+                          href={`#/timeline/${encodeURIComponent(e.key)}`}
+                          aria-label={`${KIND_LABEL[e.kind]}: ${e.title}${e.detail ? `, ${e.detail}` : ''}, ${fmtDay(e.date)}. Open on your timeline.`}
+                          title={e.detail ?? undefined}
+                        >
+                          <Icon aria-hidden="true" size={14} strokeWidth={2} />
+                          {fmtDay(e.date)} · {e.title}
+                        </a>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
               {cited.length > 0 && (
                 <ul className="ask-chips" aria-label="Results behind this sentence">
                   {cited.map((r) => (

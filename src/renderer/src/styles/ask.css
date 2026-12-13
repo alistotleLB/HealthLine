@@ -153,6 +153,15 @@
   border-color: var(--ink);
 }
 
+/* A timeline entry behind a sentence: opens it on the Timeline (an icon and the entry's day and title). */
+.ask-chip-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  text-decoration: none;
+}
+
 .ask-chip.is-selected {
   background: var(--signal-pale);
   border-color: var(--signal-edge);

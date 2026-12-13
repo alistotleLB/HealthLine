@@ -9,7 +9,7 @@ import { errorText } from '../lib/errors'
 export const DEFAULT_MODEL = 'claude-opus-5-5'
 
 const PROVIDERS: { value: AiProvider; label: string; help: string }[] = [
-  { value: 'anthropic', label: 'Anthropic Claude', help: 'Sends only your confirmed results, age and sex to Anthropic. Needs an API key.' },
+  { value: 'anthropic', label: 'Anthropic Claude', help: 'Sends only your confirmed results, age and sex to Anthropic; Ask my records also sends your timeline (medicines, measurements, symptoms, illnesses, doctor\u2019s notes and document titles). Never your name. Needs an API key.' },
   { value: 'local', label: 'A model on this computer', help: 'Nothing leaves this computer. Needs a local model to be set up.' },
   { value: 'none', label: 'None (AI off)', help: 'No summaries are written. Everything else works as usual.' }
 ]

@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.10.0 Stage 6 part 3, search across everything, committed 2026-12-13 (Ali: "commit"): one search over confirmed results, lab reports, medicines, measurements, symptoms, illnesses, doctor's notes and document text; each hit opens where it lives. Ali chose "Both" (header box + Search page). 0.9.0 Documents committed 2026-12-13; 0.8.0 Timeline 2026-12-12.
-Broken:  nothing failing: typecheck 0, unit 767 (37 opt-in skipped), e2e 30/30 on the built app.
-Not checked: screen reader on the Search page; a 100-document library in the real app (matching alone timed at ~8 ms for 3 MB of text); 200% zoom of #/documents; a real HEIC photo; Stage 4 items listed under OPEN.
-Next:    visit PDF, in-app reminders, timeline events in the AI input.
-Waiting on Ali: 0.10.0 checklist results; two open Documents questions (date suggested from the document or typed; more kinds); 0.9.0, 0.8.0, 0.7.0 and 0.6.0 checklist results.
+Works:   0.11.0 Stage 6 part 4 (not committed): Ask my records gets the timeline (medicines with doses, measurements, symptoms, illnesses, doctor's notes, document titles), cites entries as chips that open them on the Timeline, and marks answers outdated when the timeline changes. 0.10.0 search committed 2026-12-13; 0.9.0 Documents; 0.8.0 Timeline.
+Broken:  nothing failing: typecheck 0, unit 777 (37 opt-in skipped), e2e 31/31 on the built app.
+Not checked: real-model run of the new Ask prompt (v3); screen reader on the timeline chips; earlier items (Search screen reader, 100-document library, 200% zoom of #/documents, real HEIC, Stage 4 OPEN items).
+Next:    build the visit report in direction A "Checklist beside page", then reminders in direction A "Strip on Latest" (N-028), in a new session.
+Waiting on Ali: 0.11.0 checklist; 0.10.0, 0.9.0, 0.8.0, 0.7.0, 0.6.0 checklist results; two open Documents questions.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -101,6 +101,13 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
   - Only confirmed results; a lab name or a date alone lists lab reports, not every test on them; numbers match whole numbers only; a corrected value is found by its working value. Why: "Accuracy of every number shown".
   - No search index: every search reads the store, so deleting an item removes it from search at once (BUILD.md s6). Revisit if a large library gets slow.
   - Calculated series are not searched (guess: they are HealthLine's numbers, not records; cheap to add).
+
+- Timeline in the AI input (Claude, 2026-12-13, 0.11.0; details in docs/ARCHITECTURE.md):
+  - Only Ask my records gets the timeline for now. Why: BUILD.md "the timeline events it needs"; questions like "since starting this medication" need it, while Explain this report, Review and Questions are about results and the app's own findings. Cheap to extend later (medicine changes around a report).
+  - Entries are cited by the Timeline's own entry keys, so a chip opens the very row. Lab-report entries are left out (their results are given by test). Documents go as title and kind only: not their text, not who they are from.
+  - Checked in code, not only by the prompt (Codex review): a sentence may use only numbers from the results/entries it cites (plus today, age, report dates); a sentence citing or naming a medicine, supplement, symptom or illness is dropped if it uses cause words (lowered, improved, because...); a "can't answer" sentence must read as a refusal and give no instruction, else HealthLine's own sentence replaces it.
+  - A timeline or document change marks only Ask answers outdated and moves only the Ask data version, so a summary being written meanwhile is not wrongly marked.
+  - Settings now says Ask my records also sends the timeline to Anthropic.
 
 ## How to build and run
 Build: `npm run build`
@@ -258,6 +265,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-025 | 2026-12-12 | Timeline mockups (A departures board / B lanes / C chart with events): "Lets build B" | done 0.8.0 (not yet checked by Ali) |
 | N-026 | 2026-12-13 | Documents mockups (A list with reader / B shelves / C search first): "lets  go with design B" (other questions on search, adding and kinds not answered; safe defaults used, see Decisions) | built 0.9.0 (not yet checked by Ali) |
 | N-027 | 2026-12-13 | Where search lives: "Both (Recommended)" (a box in the header on every screen, opening a Search page that fills in as you type, with Ctrl+F) | done 0.10.0, committed (not yet checked by Ali; below 1600 px wide the header shows a magnifier button instead of the box) |
+| N-028 | 2026-12-13 | Visit report mockups: "A · Checklist beside page"; reminders mockups: "A · Strip on Latest"; "Commit 0.11.0" | committed 0.11.0; visit report A and reminders A to build (keep "Overdue" out of the lab-flag column) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -269,12 +277,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.10.0 search across everything committed (20d8cb9, Ali: "commit"). Ali chose "Both" (N-027).
-CHANGED   core/search.ts (whole figures inside words, fast foldText, markWords, dayWords); services/search.ts (new, searchEverything); services/documents.ts (document date searchable); shared types/api, preload, ipc (`search:everything`); SearchScreen.tsx + styles/search.css (#/search/<words>); Header.tsx (HeaderSearch: box >= 1600 px, magnifier below); App.tsx (routes, Ctrl+F, #/timeline/<entry key>); TimelineScreen.tsx (focusKey, "no longer on your timeline"); app.css (nav padding 14 -> 12 px); docs/ARCHITECTURE.md "Search across everything"; CHANGELOG 0.10.0; package.json 0.10.0.
-TESTS     typecheck 0; unit 767 (37 skipped); e2e 30/30 on the built app; screenshots docs/screenshots/stage6-search-*.png looked at (1440, 900, 1700, empty, 200%); fixed after looking: one-letter words marked inside other words; the header wrapping to two rows at 1440; lost keystrokes typing in the header box; dates now marked when they matched.
-OPEN      Older, unchanged: no profile check in main (Back after switching profile can show another profile's report: Codex flagged it again via Search); header links leave Add by hand without asking (only its own Back asks; Ctrl+F now does nothing there); no single-instance lock; weight "83 kg" for 83.0.
-FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.10.0: 10 findings; 8 confirmed and fixed with tests where testable (Enter opened a stale list; dose and year matched from two medicine rows; corrected value found by its old printed number; "160mg" found 1160mg and "20/80" found 120/80; a result equal to the report's day hidden; document dates not searchable; a gone timeline entry passed off as the first row; slow folding, now ~8 ms for 3 MB). 2 older ones left in OPEN (profile check; Add by hand leave guard on header links).
-NEXT      Visit PDF, in-app reminders, timeline events in the AI input; in a new session.
+STATE     0.11.0 Stage 6 part 4, timeline in Ask my records, committed (Ali: "Commit 0.11.0"). Ali chose visit report A "Checklist beside page" and reminders A "Strip on Latest" (N-028).
+CHANGED   ai/stage5.ts (ASK_PROMPT_VERSION 3, timelineInput, prompt, checkAnswer with evidence-scoped numbers, cause-word and refusal checks, CANT_ANSWER); stage5-service.ts (entries, Ask-only data version, old answers load); services/timeline.ts + documents.ts (changes mark Ask outdated); db/store.ts (markAiOutdated kinds, aiDataVersion kind); providers.ts (stand-in "since starting"); shared/types.ts (AskAnswer.entries, entryKeys, basedOnEntries, AskEntry); AskScreen.tsx (entry chips, timeline-only profiles can ask, outdated refreshed on return); lib/timelineKinds.ts (shared kind words/icons); SettingsScreen.tsx (privacy line); tests (5+5 unit, e2e stage6-ask-timeline); ARCHITECTURE, CHANGELOG, package.json 0.11.0; docs/mockups/stage6-visit-*, stage6-reminders-*, brief.
+TESTS     typecheck 0; unit 777 (37 skipped); e2e 31/31 on the built app after the review fixes; screenshot stage6-ask-timeline-1440 looked at.
+OPEN      Ask conversation answers older than the newest 20 don't pick up "outdated" while the conversation is open (Codex #6, minor). Explain this report / Review / Questions don't use the timeline. Older: no profile check in main; header links leave Add by hand without asking; no single-instance lock; weight "83 kg" for 83.0.
+FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.11.0: 8 findings, 7 fixed (privacy wording + document authors left out; cause words checked in code; unchecked "can't answer" advice; numbers pooled across all records; timeline-only profiles couldn't ask; timeline edits staled in-flight summaries; stand-in picked the wrong medicine), 1 left OPEN (#6). Mockup notes: reminders A puts "Overdue" in the lab-flag column and B colours "Later" green: both would break one colour = one meaning; fix whichever is chosen.
+NEXT      New session: build the visit report (direction A, docs/mockups/stage6-visit-a.png; reads the Stage 5 questions list), then reminders (direction A, stage6-reminders-a.png).
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -306,3 +314,5 @@ NEXT      Visit PDF, in-app reminders, timeline events in the AI input; in a new
 - 2026-12-13 Ali: "Commit 0.9.0". Committed as 450351d.
 - 2026-12-13 Search across everything (side session). Ali: "Both (Recommended)" (N-027). Built as 0.10.0: back end, Search page, header box/button, Ctrl+F, timeline deep links. Codex review: 10 findings, 8 fixed, 2 older ones left OPEN. Tests: typecheck 0, unit 767 (37 skipped), e2e 30/30. Nothing committed.
 - 2026-12-13 Ali: "commit". 0.10.0 committed as 20d8cb9.
+- 2026-12-13 Stage 6 part 4: timeline in Ask my records built as 0.11.0; Astra made 3 visit-report and 3 reminder mockups. Codex review: 8 findings, 7 fixed, 1 OPEN. Tests: typecheck 0, unit 777 (37 skipped), e2e 31/31. Not committed.
+- 2026-12-13 Ali chose visit report "A · Checklist beside page" and reminders "A · Strip on Latest"; "Commit 0.11.0".

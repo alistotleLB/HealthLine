@@ -252,7 +252,8 @@ function humanDate(iso: string): string {
 }
 
 type S5Finding = { key: string; testName: string; appWording: string }
-type S5Test = { testName: string; counts: { outOfRange: number }; results: { resultId: string; status: string }[] }
+type S5Test = { testName: string; counts: { outOfRange: number }; results: { resultId: string; status: string; collectedOn?: string }[] }
+type S5Medicine = { name: string; takingNow: boolean; spans: { firstDay: string }[]; entryIds: string[] }
 
 /** Stage 5 stand-in answers: findings in HealthLine's own words, one plain question per finding, and an answer to
  *  "flagged more than once" style questions from the app's counts. Never calls a network. */
@@ -265,6 +266,19 @@ function standInStage5(input: { schema?: string } & Record<string, unknown>): un
   }
   if (input?.schema === ASK_SCHEMA) {
     const q = String(input.question ?? '').toLowerCase()
+    // "Since starting my medicine": the medicine's start entry, then the results collected from that day on.
+    const tl = input.timeline as { medicines?: S5Medicine[] } | undefined
+    const meds = tl?.medicines ?? []
+    const med = meds.find((m) => q.includes(m.name.toLowerCase())) ?? meds.find((m) => m.takingNow)
+    if (/since (starting|i started)/.test(q) && med) {
+      const first = med.spans[0].firstDay
+      const after = ((input.tests as S5Test[]) ?? []).flatMap((t) =>
+        t.results.filter((r) => (r.collectedOn ?? '') >= first).map((r) => ({ ...r, testName: t.testName }))
+      )
+      const sentences = [{ text: `You started ${med.name} on ${humanDate(first)}.`, evidence: med.entryIds.slice(0, 1) }]
+      for (const r of after.slice(0, 3)) sentences.push({ text: `${r.testName} was tested on ${humanDate(r.collectedOn!)}, after that start.`, evidence: [r.resultId] })
+      return { answerable: true, sentences, showResults: after.map((r) => r.resultId) }
+    }
     if (/medic|drug|pill|tablet|supplement|symptom/.test(q))
       return { answerable: false, sentences: [{ text: "HealthLine can't advise on medicines or supplements. That is a good question for your doctor.", evidence: [] }], showResults: [] }
     const tests = (input.tests as S5Test[]) ?? []

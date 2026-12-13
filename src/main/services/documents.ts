@@ -18,7 +18,7 @@ import { MEASUREMENTS, measurementText } from '../../core/measurements'
 import { findExcerpt, matchesAll, queryWords, dayWords } from '../../core/search'
 import type { Store, StoredDocument } from '../db/store'
 import { readOriginalBytes, removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
-import { today } from './timeline'
+import { AI_KINDS_USING_TIMELINE, today } from './timeline'
 
 export const DOCUMENT_KINDS: { kind: DocumentKind; label: string }[] = [
   { kind: 'prescription', label: 'Prescription' },
@@ -258,12 +258,14 @@ export function addDocuments(store: Store, profileId: string, items: unknown, de
       outcomes.push({ kind: 'failed', fileName: name, message: err instanceof Error ? err.message : 'This file could not be added.' })
     }
   }
+  if (outcomes.some((o) => o.kind === 'added')) store.markAiOutdated(profileId, AI_KINDS_USING_TIMELINE)
   return { outcomes, view: buildDocuments(store, profileId) }
 }
 
 export function updateDocument(store: Store, id: unknown, input: unknown): DocumentsView {
   const d = documentOf(store, id)
   store.updateDocument(d.id, details(input))
+  store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)
 }
 
@@ -278,6 +280,7 @@ export function removeDocument(store: Store, id: unknown): DocumentsView {
     throw new Error(`HealthLine couldn\u2019t delete its copy of \u201c${d.title}\u201d. Close any program that has it open and try again.`)
   }
   store.deleteDocument(d.id)
+  store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)
 }
 
@@ -294,12 +297,14 @@ export function linkDocument(store: Store, id: unknown, target: unknown): Docume
   const ref = linkRef(target)
   if (store.linkTargetProfile(ref) !== d.profileId) throw new Error('That timeline entry is no longer there.')
   store.addDocumentLink(d.id, ref)
+  store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)
 }
 
 export function unlinkDocument(store: Store, id: unknown, target: unknown): DocumentsView {
   const d = documentOf(store, id)
   store.removeDocumentLink(d.id, linkRef(target))
+  store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)
 }
 

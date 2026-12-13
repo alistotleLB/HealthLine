@@ -4,7 +4,7 @@
 // box so the lanes stay in view. Selecting anywhere (a lane mark, the lane background, a list row, or Left/Right on the
 // lanes and Up/Down on the list) moves the cursor and the list selection together, at once.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { Activity, FileText, FlaskConical, Paperclip, Pill, Plus, RefreshCw, Search, Stethoscope, Thermometer, X, type LucideIcon } from 'lucide-react'
+import { Activity, FlaskConical, Paperclip, Pill, Plus, RefreshCw, Search, Stethoscope, X, type LucideIcon } from 'lucide-react'
 import type { MeasurementKind, Profile, TimelineEntry, TimelineEntryKind, TimelineView } from '../../../shared/types'
 import { daysBetween, fmtDay } from '../../../core/days'
 import { MEASUREMENTS } from '../../../core/measurements'
@@ -13,6 +13,7 @@ import { AddEntryDialog, EntryDialog } from '../components/TimelineDialogs'
 import { errorText } from '../lib/errors'
 import { MeasurementScreen } from './MeasurementScreen'
 import { plural } from '../lib/format'
+import { KIND_ICON, KIND_LABEL } from '../lib/timelineKinds'
 import '../styles/timeline.css'
 
 type Load = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; view: TimelineView }
@@ -29,27 +30,7 @@ export const FILTERS: { key: KindFilter; label: string }[] = [
   { key: 'document', label: 'Documents' }
 ]
 
-export const KIND_LABEL: Record<TimelineEntryKind, string> = {
-  lab_report: 'Lab report',
-  medicine: 'Medicine',
-  supplement: 'Supplement',
-  measurement: 'Measurement',
-  symptom: 'Symptom',
-  illness: 'Illness',
-  note: "Doctor's note",
-  document: 'Document'
-}
-
-const KIND_ICON: Record<TimelineEntryKind, LucideIcon> = {
-  lab_report: FlaskConical,
-  medicine: Pill,
-  supplement: Pill,
-  measurement: Activity,
-  symptom: Stethoscope,
-  illness: Thermometer,
-  note: FileText,
-  document: Paperclip
-}
+export { KIND_LABEL }
 
 export function matchesFilter(e: TimelineEntry, f: KindFilter): boolean {
   if (f === 'all') return true

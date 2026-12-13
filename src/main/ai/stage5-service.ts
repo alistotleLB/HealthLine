@@ -48,7 +48,9 @@ export function historyReview(store: Store, profileId: string): HistoryReview {
 
 function toAnswer(o: StoredAiOutput): AskAnswer {
   const saved = JSON.parse(o.text) as Omit<AskAnswer, 'id' | 'model' | 'createdAt' | 'outdated'>
-  return { ...saved, id: o.id, model: o.model, createdAt: o.createdAt, outdated: o.outdated }
+  // Answers saved before 0.11.0 cite results only.
+  const sentences = (saved.sentences ?? []).map((x) => ({ ...x, resultIds: x.resultIds ?? [], entryKeys: x.entryKeys ?? [] }))
+  return { ...saved, sentences, entries: saved.entries ?? [], basedOnEntries: saved.basedOnEntries ?? 0, id: o.id, model: o.model, createdAt: o.createdAt, outdated: o.outdated }
 }
 
 export function createStage5(store: Store, call: Call, now: () => Date) {
@@ -113,29 +115,32 @@ export function createStage5(store: Store, call: Call, now: () => Date) {
 
   async function ask(profileId: string, question: unknown, earlierIds?: unknown): Promise<AskResult> {
     const q = cleanQuestion(question)
-    const version = store.aiDataVersion(profileId)
+    const version = store.aiDataVersion(profileId, ASK_KIND)
     const built = buildAskInput(store, profileId, q, now(), earlierExchanges(profileId, earlierIds))
-    if (built.resultCount === 0) return { kind: 'failed', status: failed('There are no confirmed results to ask about yet. Import and confirm a report first.') }
+    if (built.resultCount === 0 && built.entries.size === 0)
+      return { kind: 'failed', status: failed('There is nothing in your records to ask about yet. Import and confirm a report, or add to your timeline, first.') }
     const res = await call({ system: ASK_SYSTEM_PROMPT, user: JSON.stringify(built.input), input: built.input, schema: ASK_OUTPUT_SCHEMA, maxTokens: 2000 })
     if (res.kind === 'failed') return res
-    const checked = checkAnswer(res.json, new Set(built.rows.keys()), built.input)
-    if (checked.sentences.length === 0) return { kind: 'failed', status: failed('The AI answer had no statements backed by your results. Try asking another way.') }
+    const checked = checkAnswer(res.json, new Set(built.rows.keys()), built.input, new Set(built.entries.keys()))
+    if (checked.sentences.length === 0) return { kind: 'failed', status: failed('The AI answer had no statements backed by your records. Try asking another way.') }
     const body: Omit<AskAnswer, 'id' | 'model' | 'createdAt' | 'outdated'> = {
       question: q,
       sentences: checked.sentences,
       table: tableFor(checked.show, built.rows),
       answerable: checked.answerable,
-      basedOnResults: built.resultCount
+      basedOnResults: built.resultCount,
+      basedOnEntries: built.entries.size,
+      entries: [...new Set(checked.sentences.flatMap((x) => x.entryKeys))].map((k) => built.entries.get(k)!).filter(Boolean)
     }
     const createdAt = now().toISOString()
-    const outdated = store.aiDataVersion(profileId) !== version
+    const outdated = store.aiDataVersion(profileId, ASK_KIND) !== version
     const id = store.saveAiOutput({
       profileId,
       kind: ASK_KIND,
       text: JSON.stringify(body),
       model: res.model,
       input: built.input,
-      evidence: checked.sentences.map((s) => ({ label: s.text, resultIds: s.resultIds })),
+      evidence: checked.sentences.map((s) => ({ label: s.text, resultIds: s.resultIds, entryKeys: s.entryKeys })),
       createdAt,
       outdated
     })

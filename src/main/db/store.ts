@@ -233,6 +233,8 @@ export interface AiEvidence {
   label: string
   resultIds: string[]
   key?: string
+  /** Timeline entries behind the sentence (Ask my records, 0.11.0). */
+  entryKeys?: string[]
 }
 
 export interface NewAiOutput {
@@ -1037,14 +1039,27 @@ export class Store {
     }
   }
 
-  /** Changes whenever markAiOutdated runs for the profile: lets a slow AI call tell that its input went stale. */
-  aiDataVersion(profileId: string): number {
-    return this.aiVersions.get(profileId) ?? 0
+  /** Changes whenever markAiOutdated runs for the profile (for all kinds, or for this kind): lets a slow AI call tell
+   *  that its input went stale. A timeline change moves only the Ask version, so a report summary being written
+   *  meanwhile is not saved as outdated. */
+  aiDataVersion(profileId: string, kind?: string): number {
+    return (this.aiVersions.get(profileId) ?? 0) + (kind ? (this.aiVersions.get(`${profileId}\u0000${kind}`) ?? 0) : 0)
   }
 
-  markAiOutdated(profileId: string): void {
-    this.aiVersions.set(profileId, this.aiDataVersion(profileId) + 1)
-    this.db.prepare('UPDATE ai_outputs SET outdated = 1 WHERE profile_id = ? AND outdated = 0').run(profileId)
+  /** Marks the profile's AI outputs outdated: all of them, or only the given kinds (a timeline change touches only
+   *  outputs whose input held the timeline). */
+  markAiOutdated(profileId: string, kinds?: readonly string[]): void {
+    if (!kinds) {
+      this.aiVersions.set(profileId, this.aiDataVersion(profileId) + 1)
+      this.db.prepare('UPDATE ai_outputs SET outdated = 1 WHERE profile_id = ? AND outdated = 0').run(profileId)
+      return
+    }
+    const stmt = this.db.prepare('UPDATE ai_outputs SET outdated = 1 WHERE profile_id = ? AND kind = ? AND outdated = 0')
+    for (const k of kinds) {
+      const key = `${profileId}\u0000${k}`
+      this.aiVersions.set(key, (this.aiVersions.get(key) ?? 0) + 1)
+      stmt.run(profileId, k)
+    }
   }
 
   /** Newest outputs of a kind first (Stage 5: Ask my records history). */

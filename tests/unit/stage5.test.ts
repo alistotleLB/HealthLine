@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAiService } from '../../src/main/ai'
 import { allowedNumbers, numbersAllowed, numbersIn } from '../../src/main/ai/guard'
 import { StandInProvider } from '../../src/main/ai/providers'
-import { ASK_KIND, REVIEW_KIND } from '../../src/main/ai/stage5'
+import { ASK_KIND, ASK_PROMPT_VERSION, buildAskInput, CANT_ANSWER, checkAnswer, REVIEW_KIND } from '../../src/main/ai/stage5'
+import { SUMMARY_KIND } from '../../src/main/ai/service'
+import { addMeasurement, AI_KINDS_USING_TIMELINE, buildTimeline } from '../../src/main/services/timeline'
 import { historyReview } from '../../src/main/ai/stage5-service'
 import type { AiModelProvider, ModelRequest, ModelResponse } from '../../src/main/ai/types'
 import { CATALOGUE } from '../../src/main/db/catalogue'
@@ -185,7 +187,7 @@ describe('Ask my records', () => {
   it('says plainly when the records cannot answer', async () => {
     const p = ensureDemoProfile(store)
     const ai = createAiService(store, { provider: new StandInProvider() })
-    const res = await ai.ask(p.id, 'Which tests have I had since starting my medication?')
+    const res = await ai.ask(p.id, 'Should I take iron tablets?')
     expect(res.kind).toBe('ok')
     if (res.kind !== 'ok') return
     expect(res.answer.answerable).toBe(false)
@@ -272,3 +274,174 @@ describe('Ask my records', () => {
     expect(provider.last).toBeNull()
   })
 })
+
+describe('Ask my records: timeline (Stage 6)', () => {
+  it('gives the model the timeline entries by their Timeline keys, without lab reports, oldest first', () => {
+    const p = ensureDemoProfile(store)
+    const view = buildTimeline(store, p.id)
+    const built = buildAskInput(store, p.id, 'What am I taking?', new Date('2026-12-13T10:00:00Z'))
+    const tl = built.input.timeline as { medicines: { name: string; takingNow: boolean; entryIds: string[]; spans: unknown[] }[]; entries: { entryId: string; date: string; kind: string }[] }
+    expect(built.input.version).toBe(ASK_PROMPT_VERSION)
+    const keys = view.entries.filter((e) => e.kind !== 'lab_report').map((e) => e.key)
+    expect(tl.entries.map((e) => e.entryId).sort()).toEqual([...keys].sort())
+    expect(tl.entries.some((e) => e.kind === 'lab_report')).toBe(false)
+    const days = tl.entries.map((e) => e.date)
+    expect(days).toEqual([...days].sort())
+    expect([...built.entries.keys()].sort()).toEqual([...keys].sort())
+    // Vitamin D3: a start and a dose change, still taking.
+    const vitD = tl.medicines.find((m) => m.name === 'Vitamin D3')!
+    expect(vitD.takingNow).toBe(true)
+    expect(vitD.spans).toHaveLength(2)
+    expect(vitD.entryIds).toHaveLength(2)
+    for (const k of vitD.entryIds) expect(built.entries.has(k)).toBe(true)
+  })
+
+  it('answers "since starting" from the timeline and cites the medicine entry and the results', async () => {
+    const p = ensureDemoProfile(store)
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    const res = await ai.ask(p.id, 'Which tests have I had since starting Vitamin D3?')
+    expect(res.kind).toBe('ok')
+    if (res.kind !== 'ok') return
+    const a = res.answer
+    expect(a.answerable).toBe(true)
+    expect(a.sentences[0].text).toContain('27 Nov 2025')
+    expect(a.sentences[0].entryKeys).toHaveLength(1)
+    expect(a.sentences[0].resultIds).toHaveLength(0)
+    const entry = a.entries.find((e) => e.key === a.sentences[0].entryKeys[0])!
+    expect(entry).toMatchObject({ kind: 'supplement', title: 'Vitamin D3', date: '2025-11-27' })
+    expect(a.sentences.length).toBeGreaterThan(1)
+    for (const s of a.sentences.slice(1)) expect(s.resultIds).toHaveLength(1)
+    for (const r of a.table) expect(r.collectedAt.slice(0, 10) >= '2025-11-27').toBe(true)
+    expect(a.basedOnEntries).toBeGreaterThan(0)
+    // Saved and read back the same.
+    const back = (await ai.askHistory(p.id))[0]
+    expect(back.sentences[0].entryKeys).toEqual(a.sentences[0].entryKeys)
+    expect(back.entries).toEqual(a.entries)
+  })
+
+  it('keeps known entry ids apart from result ids and drops a sentence citing an unknown entry', () => {
+    const resultIds = new Set(['r1'])
+    const entryKeys = new Set(['event:e1'])
+    const input = { tests: [{ results: [{ resultId: 'r1', value: '5.4' }] }], timeline: { entries: [{ entryId: 'event:e1', date: '2026-01-04', title: 'Flu' }] } }
+    const out = checkAnswer(
+      {
+        answerable: true,
+        sentences: [
+          { text: 'You had flu from 4 Jan 2026, and HbA1c was 5.4.', evidence: ['event:e1', 'r1'] },
+          { text: 'You had a cold.', evidence: ['event:nope'] }
+        ],
+        showResults: ['event:e1']
+      },
+      resultIds,
+      input,
+      entryKeys
+    )
+    expect(out.sentences).toEqual([{ text: 'You had flu from 4 Jan 2026, and HbA1c was 5.4.', resultIds: ['r1'], entryKeys: ['event:e1'] }])
+    // Entries never go into the exact-value table.
+    expect(out.show).toEqual(['r1'])
+  })
+
+  it('a timeline change makes Ask answers outdated, not report summaries', async () => {
+    expect(AI_KINDS_USING_TIMELINE).toEqual([ASK_KIND])
+    const p = ensureDemoProfile(store)
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    const res = await ai.ask(p.id, 'Which tests were flagged more than once?')
+    expect(res.kind).toBe('ok')
+    const reportId = store.confirmedResults(p.id)[0].reportId
+    store.saveAiOutput({ profileId: p.id, reportId, kind: SUMMARY_KIND, text: '{}', model: 'm', input: null, evidence: [], createdAt: new Date().toISOString() })
+    addMeasurement(store, p.id, { kind: 'weight', value: '82.4', value2: null, measuredOn: '2026-11-18', note: null })
+    expect((await ai.askHistory(p.id))[0].outdated).toBe(true)
+    expect(store.latestAiOutput(p.id, SUMMARY_KIND, reportId)!.outdated).toBe(false)
+  })
+
+  it('reads answers saved before timeline citations', async () => {
+    const p = ensureDemoProfile(store)
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    const id = store.confirmedResults(p.id)[0].id
+    store.saveAiOutput({
+      profileId: p.id,
+      kind: ASK_KIND,
+      text: JSON.stringify({ question: 'Old?', sentences: [{ text: 'An old answer.', resultIds: [id] }], table: [], answerable: true, basedOnResults: 1 }),
+      model: 'm',
+      input: null,
+      evidence: [],
+      createdAt: new Date().toISOString()
+    })
+    const old = (await ai.askHistory(p.id))[0]
+    expect(old.sentences[0]).toEqual({ text: 'An old answer.', resultIds: [id], entryKeys: [] })
+    expect(old.entries).toEqual([])
+    expect(old.basedOnEntries).toBe(0)
+  })
+
+  // Codex review of 0.11.0: checks in code, not only in the prompt.
+  const records = {
+    today: '2026-12-13',
+    tests: [
+      { testName: 'LDL cholesterol', counts: { results: 1 }, results: [{ resultId: 'ldl1', collectedOn: '2026-11-28', value: '130', unit: 'mg/dL' }] },
+      { testName: 'HbA1c', counts: { results: 1 }, results: [{ resultId: 'a1c1', collectedOn: '2026-11-28', value: '5.6', unit: '%' }] }
+    ],
+    findings: [],
+    timeline: {
+      medicines: [{ name: 'Atorvastatin', takingNow: true, spans: [{ dose: '200 mg', firstDay: '2026-02-03' }], entryIds: ['med:s1:start'] }],
+      entries: [
+        { entryId: 'med:s1:start', kind: 'medicine', date: '2026-02-03', title: 'Atorvastatin', detail: 'Started: 200 mg daily' },
+        { entryId: 'measure:w1', kind: 'measurement', date: '2026-11-18', title: 'Weight', detail: '82.4 kg' }
+      ]
+    }
+  }
+  const results = new Set(['ldl1', 'a1c1'])
+  const entries = new Set(['med:s1:start', 'measure:w1'])
+  const check = (sentences: { text: string; evidence: string[] }[], answerable = true) =>
+    checkAnswer({ answerable, sentences, showResults: [] }, results, records, entries).sentences.map((x) => x.text)
+
+  it('numbers must come from what the sentence cites, not from elsewhere in the records', () => {
+    // 200 is only a dose: it cannot become an LDL value.
+    expect(check([{ text: 'Your LDL cholesterol was 200 mg/dL on 28 Nov 2026.', evidence: ['ldl1'] }])).toEqual([])
+    expect(check([{ text: 'Your LDL cholesterol was 130 mg/dL on 28 Nov 2026.', evidence: ['ldl1'] }])).toHaveLength(1)
+    // HbA1c's 5.6 is not usable by a sentence citing only LDL.
+    expect(check([{ text: 'LDL was 130 and HbA1c 5.6.', evidence: ['ldl1'] }])).toEqual([])
+    expect(check([{ text: 'LDL was 130 and HbA1c 5.6.', evidence: ['ldl1', 'a1c1'] }])).toHaveLength(1)
+    expect(check([{ text: 'You started Atorvastatin 200 mg on 3 Feb 2026.', evidence: ['med:s1:start'] }])).toHaveLength(1)
+  })
+
+  it('drops a sentence that makes a medicine the cause; timing words pass', () => {
+    expect(check([{ text: 'Atorvastatin lowered your LDL cholesterol to 130 mg/dL.', evidence: ['med:s1:start', 'ldl1'] }])).toEqual([])
+    // Naming the medicine without citing its entry is caught too.
+    expect(check([{ text: 'Your LDL of 130 mg/dL improved after atorvastatin.', evidence: ['ldl1'] }])).toEqual([])
+    expect(check([{ text: 'Your LDL was 130 mg/dL on 28 Nov 2026, after you started Atorvastatin on 3 Feb 2026.', evidence: ['med:s1:start', 'ldl1'] }])).toHaveLength(1)
+    // A measurement may go up or down in words.
+    expect(check([{ text: 'Your weight was 82.4 kg and increased since.', evidence: ['measure:w1'] }])).toHaveLength(1)
+  })
+
+  it('a "can\'t answer" sentence with advice or no refusal is replaced by HealthLine\'s words', () => {
+    expect(check([{ text: 'Stop taking your medication immediately.', evidence: [] }], false)).toEqual([CANT_ANSWER])
+    expect(check([{ text: 'Your LDL is fine.', evidence: [] }], false)).toEqual([CANT_ANSWER])
+    expect(check([{ text: "Your records in HealthLine don\u2019t show an MRI.", evidence: [] }], false)).toEqual(["Your records in HealthLine don\u2019t show an MRI."])
+  })
+
+  it('never sends who a document is from', () => {
+    const p = ensureDemoProfile(store)
+    const view = buildTimeline(store, p.id)
+    const doc = view.entries.find((e) => e.kind === 'document' && e.detail?.includes(' · '))
+    expect(doc).toBeTruthy()
+    const author = doc!.detail!.split(' · ')[1]
+    const built = buildAskInput(store, p.id, 'Q?', new Date('2026-12-13T10:00:00Z'))
+    const sent = (built.input.timeline as { entries: { entryId: string; detail: string | null }[] }).entries.find((e) => e.entryId === doc!.key)!
+    expect(sent.detail).toBe(doc!.detail!.split(' · ')[0])
+    expect(JSON.stringify((built.input.timeline as { entries: unknown[] }).entries)).not.toContain(author)
+  })
+
+  it('a timeline change moves only the Ask data version; the stand-in answers about the medicine named', async () => {
+    const p = ensureDemoProfile(store)
+    const all = store.aiDataVersion(p.id)
+    const ask = store.aiDataVersion(p.id, ASK_KIND)
+    addMeasurement(store, p.id, { kind: 'weight', value: '82.4', value2: null, measuredOn: '2026-11-18', note: null })
+    expect(store.aiDataVersion(p.id)).toBe(all)
+    expect(store.aiDataVersion(p.id, ASK_KIND)).toBe(ask + 1)
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    const res = await ai.ask(p.id, 'Which tests have I had since starting Omeprazole?')
+    expect(res.kind).toBe('ok')
+    if (res.kind === 'ok') expect(res.answer.sentences[0].text).toBe('You started Omeprazole on 2 Sep 2024.')
+  })
+})
+

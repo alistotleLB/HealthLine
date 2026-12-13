@@ -193,6 +193,15 @@ export function buildTimeline(store: Store, profileId: string, day: string = tod
 
 // ---------- checks ----------
 
+/** AI outputs whose input holds the timeline: Ask my records answers. Must match ASK_KIND in ai/stage5.ts (tested). */
+export const AI_KINDS_USING_TIMELINE = ['ask'] as const
+
+/** After any change: answers that used the timeline are outdated; returns the new view. */
+function changed(store: Store, profileId: string): TimelineView {
+  store.markAiOutdated(profileId, AI_KINDS_USING_TIMELINE)
+  return buildTimeline(store, profileId)
+}
+
 function text(v: unknown, what: string, max: number, required: true): string
 function text(v: unknown, what: string, max: number, required: false): string | null
 function text(v: unknown, what: string, max: number, required: boolean): string | null {
@@ -257,14 +266,14 @@ export function addMedicine(store: Store, profileId: string, input: unknown): Ti
   const startsOn = pastDay(i.startsOn, 'start date')
   const endsOn = endDay(i.endsOn, startsOn, 'stop date')
   store.addMedicine(profileId, { kind, name, note: text(i.note, 'note', 1000, false) }, { dose, frequency, startsOn, endsOn })
-  return buildTimeline(store, profileId)
+  return changed(store, profileId)
 }
 
 export function updateMedicine(store: Store, id: unknown, input: unknown): TimelineView {
   const m = medicineOf(store, id)
   const i = obj(input)
   store.updateMedicine(m.id, { kind: medicineKind(i.kind), name: text(i.name, 'name', 120, true), note: text(i.note, 'note', 1000, false) })
-  return buildTimeline(store, m.profileId)
+  return changed(store, m.profileId)
 }
 
 export function changeDose(store: Store, medicineId: unknown, input: unknown): TimelineView {
@@ -281,7 +290,7 @@ export function changeDose(store: Store, medicineId: unknown, input: unknown): T
     store.updateSpan(last.id, { dose: last.dose, frequency: last.frequency, startsOn: last.startsOn, endsOn: addDays(on, -1) })
     store.addSpan(m.id, { dose, frequency, startsOn: on, endsOn: null })
   })
-  return buildTimeline(store, m.profileId)
+  return changed(store, m.profileId)
 }
 
 export function stopMedicine(store: Store, medicineId: unknown, on: unknown): TimelineView {
@@ -291,7 +300,7 @@ export function stopMedicine(store: Store, medicineId: unknown, on: unknown): Ti
   const day = pastDay(on, 'last day taken')
   if (day < last.startsOn) throw new Error(`The last day taken can't be before the current dose started (${fmtDay(last.startsOn)}).`)
   store.updateSpan(last.id, { dose: last.dose, frequency: last.frequency, startsOn: last.startsOn, endsOn: day })
-  return buildTimeline(store, m.profileId)
+  return changed(store, m.profileId)
 }
 
 export function updateSpan(store: Store, spanId: unknown, input: unknown): TimelineView {
@@ -310,7 +319,7 @@ export function updateSpan(store: Store, spanId: unknown, input: unknown): Timel
   if (next && endsOn === null) throw new Error(`This dose needs an end date: the next dose starts on ${fmtDay(next.startsOn)}.`)
   if (next && endsOn !== null && endsOn >= next.startsOn) throw new Error(`This dose must end before the next one starts (${fmtDay(next.startsOn)}).`)
   store.updateSpan(spanId as string, { dose, frequency, startsOn, endsOn })
-  return buildTimeline(store, m.profileId)
+  return changed(store, m.profileId)
 }
 
 export function removeLastSpan(store: Store, medicineId: unknown): TimelineView {
@@ -325,13 +334,13 @@ export function removeLastSpan(store: Store, medicineId: unknown): TimelineView 
     store.deleteSpan(last.id)
     if (contiguous) store.updateSpan(prev.id, { dose: prev.dose, frequency: prev.frequency, startsOn: prev.startsOn, endsOn: last.endsOn })
   })
-  return buildTimeline(store, m.profileId)
+  return changed(store, m.profileId)
 }
 
 export function removeMedicine(store: Store, id: unknown): TimelineView {
   const m = medicineOf(store, id)
   store.deleteMedicine(m.id)
-  return buildTimeline(store, m.profileId)
+  return changed(store, m.profileId)
 }
 
 // ---------- measurements ----------
@@ -354,7 +363,7 @@ function measurementFrom(input: unknown): Omit<Measurement, 'id'> {
 export function addMeasurement(store: Store, profileId: string, input: unknown): TimelineView {
   profileExists(store, profileId)
   store.addMeasurement(profileId, measurementFrom(input))
-  return buildTimeline(store, profileId)
+  return changed(store, profileId)
 }
 
 function measurementProfile(store: Store, id: unknown): string {
@@ -366,13 +375,13 @@ function measurementProfile(store: Store, id: unknown): string {
 export function updateMeasurement(store: Store, id: unknown, input: unknown): TimelineView {
   const p = measurementProfile(store, id)
   store.updateMeasurement(id as string, measurementFrom(input))
-  return buildTimeline(store, p)
+  return changed(store, p)
 }
 
 export function removeMeasurement(store: Store, id: unknown): TimelineView {
   const p = measurementProfile(store, id)
   store.deleteMeasurement(id as string)
-  return buildTimeline(store, p)
+  return changed(store, p)
 }
 
 // ---------- symptoms, illnesses and notes ----------
@@ -392,7 +401,7 @@ export function addEvent(store: Store, profileId: string, input: unknown): Timel
   profileExists(store, profileId)
   const e = eventFrom(input)
   store.addTimelineEvent({ profileId, kind: e.kind, title: e.title, startsAt: e.startsOn, endsAt: e.endsOn, details: e.details })
-  return buildTimeline(store, profileId)
+  return changed(store, profileId)
 }
 
 function eventProfile(store: Store, id: unknown): string {
@@ -404,11 +413,11 @@ function eventProfile(store: Store, id: unknown): string {
 export function updateEvent(store: Store, id: unknown, input: unknown): TimelineView {
   const p = eventProfile(store, id)
   store.updateTimelineEvent(id as string, eventFrom(input))
-  return buildTimeline(store, p)
+  return changed(store, p)
 }
 
 export function removeEvent(store: Store, id: unknown): TimelineView {
   const p = eventProfile(store, id)
   store.deleteTimelineEvent(id as string)
-  return buildTimeline(store, p)
+  return changed(store, p)
 }

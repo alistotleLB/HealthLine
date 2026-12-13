@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0 (unreleased)
+
+- Ask my records knows your timeline: ask about your medicines, supplements, symptoms, illnesses, measurements and doctor's notes, such as "Which tests have I had since starting vitamin D?"
+- Each answer links to the timeline entries behind it; click one to open it on your Timeline.
+- An answer is marked outdated when you change your timeline after it was written.
+
 ## 0.10.0 (unreleased)
 
 - Search everything: one search finds your lab results, lab reports, medicines, measurements, symptoms, illnesses, doctor's notes and the words inside your documents.
