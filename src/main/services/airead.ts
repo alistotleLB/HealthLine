@@ -24,7 +24,23 @@ export interface AiReadOptions {
   identity: PatientIdentity
   standIn?: boolean
   signal?: AbortSignal
+  /**
+   * Called when the model was asked at least once (so the reading was paid for) and the reading still cannot be
+   * used: import then records the AI check as failed instead of paying for a second AI pass (audit A17).
+   */
+  onMiss?: (miss: AiFirstMiss) => void
 }
+
+/** Why a paid AI-first reading could not be used, as the AI check state Review shows. */
+export interface AiFirstMiss {
+  state: 'failed' | 'not_run'
+  message: string
+}
+
+export const AI_FIRST_MESSAGES = {
+  failed: 'The AI reading could not finish, so the rows were read once. You can check them with AI.',
+  noRows: 'The AI reading found no results on these pages, so the rows were read once. You can check them with AI.'
+} as const
 
 /** The OCR check's doubt as a plain review issue (OCR is never named to Ali). */
 export const OCR_CHECK_MESSAGES = {
@@ -63,19 +79,36 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
     const st = await ai.provider.status().catch(() => null)
     if (!st || st.state !== 'ready') return null
   }
+  // Whether the model was asked (paid for): a reading that then cannot be used is reported once through onMiss.
+  let asked = false
+  const provider: AiModelProvider = {
+    kind: ai.provider.kind,
+    model: ai.provider.model,
+    status: () => ai.provider.status(),
+    generate: (req) => {
+      asked = true
+      return ai.provider.generate(req)
+    }
+  }
+  const miss = (m: AiFirstMiss): null => {
+    if (asked) ai.onMiss?.(m)
+    return null
+  }
   const read: { page: PageReading; rows: VisionRow[]; details: VisionDetails }[] = []
   for (const p of ocrPages) {
     const png = doc.images.get(p.page)
-    if (!png) return null
+    if (!png) return miss({ state: 'failed', message: AI_FIRST_MESSAGES.failed })
     try {
-      const r = await visionReadRows(png, p, { provider: ai.provider, standIn: ai.standIn, identity: ai.identity, signal: ai.signal })
+      const r = await visionReadRows(png, p, { provider, standIn: ai.standIn, identity: ai.identity, signal: ai.signal })
       read.push({ page: p, rows: r.rows, details: r.details })
     } catch (err) {
+      const st = err instanceof VisionError ? err.status : null
+      miss(st && st.state !== 'ready' ? { state: st.state === 'off' ? 'not_run' : 'failed', message: st.message } : { state: 'failed', message: AI_FIRST_MESSAGES.failed })
       if (err instanceof VisionError) return null
       throw err
     }
   }
-  if (!read.some((r) => r.rows.some((x) => x.column === 'current'))) return null
+  if (!read.some((r) => r.rows.some((x) => x.column === 'current'))) return miss({ state: 'failed', message: AI_FIRST_MESSAGES.noRows })
 
   // The report details the model read (first page that prints each), settled against the OCR reading's.
   const first = (k: keyof VisionDetails) => read.map((r) => r.details[k]).find((v) => !!v) ?? null

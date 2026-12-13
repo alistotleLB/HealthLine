@@ -15,7 +15,9 @@ import type { PageReading } from '../../src/main/extract/page'
 import { readPdf } from '../../src/main/extract/pdf'
 import type { ReadDocumentResult } from '../../src/main/extract/scan'
 import type { ExtractedRow } from '../../src/main/extract/types'
-import { importFiles, type ImportDeps } from '../../src/main/services/import'
+import { holdReason } from '../../src/main/services/autoadd'
+import { importFiles, MAX_PAGES, tooManyPagesMessage, type ImportDeps } from '../../src/main/services/import'
+import { answerUnread } from '../../src/main/services/unread'
 import { buildLatest } from '../../src/main/services/latest'
 import { acceptRows, confirmReport, correctRow, getReview, removeRow } from '../../src/main/services/review'
 import type { AiStatus, Profile } from '../../src/shared/types'
@@ -49,6 +51,7 @@ beforeEach(() => {
 
 afterEach(() => {
   ocrMissesDates = false
+  ocrMissesPatient = false
   store.close()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -58,6 +61,10 @@ class FakeRowsModel implements AiModelProvider {
   readonly kind = 'anthropic' as const
   readonly model = 'fake-rows'
   calls = 0
+  /** Printed rows (by name) the model leaves out of its answer. */
+  omit = new Set<string>()
+  /** The answer when set: e.g. a failed call. */
+  fail: ModelResponse | null = null
   /** The report details the model "reads" (lab_name, collected, reported), or none. */
   details: Record<string, string | null> | null = null
   constructor(
@@ -69,6 +76,7 @@ class FakeRowsModel implements AiModelProvider {
   }
   async generate(_req: ModelRequest): Promise<ModelResponse> {
     this.calls++
+    if (this.fail) return this.fail
     const w = readings[0].width
     const h = readings[0].height
     const px = (b: { x: number; y: number; w: number; h: number } | null | undefined) => (b ? [b.x * w, b.y * h, (b.x + b.w) * w, (b.y + b.h) * h] : [0, 0, w, h])
@@ -77,7 +85,7 @@ class FakeRowsModel implements AiModelProvider {
       model: this.model,
       json: {
         ...(this.details ? { details: this.details } : {}),
-        rows: rows.map((r) => ({
+        rows: rows.filter((r) => !this.omit.has(r.reportedName)).map((r) => ({
           section: r.section,
           label: r.reportedName,
           label_alt: r.labelAlt,
@@ -97,23 +105,31 @@ class FakeRowsModel implements AiModelProvider {
 
 /** When set, the OCR reading misses every printed date (as on h12, "OBTAINED Nov 20, 2026"). */
 let ocrMissesDates = false
+/** When set, the OCR reading misses the patient's name and birth date lines (nothing read about who it is for). */
+let ocrMissesPatient = false
+const PATIENT_ITEMS = new Set(['Patient', 'Rami Haddad', 'Date of birth', '12/03/1984 (40 y)'])
 
-function doc(): ReadDocumentResult {
-  const keep = (s: string) => !ocrMissesDates || !/\d{1,2}\/\d{1,2}\/\d{4}|^\d{1,2}:\d{2}$/.test(s)
-  return { kind: 'scan-pdf', pageCount: 1, pages: readings.map((p) => ({ ...p, items: p.items.filter((i) => keep(i.str)).map((i) => ({ ...i })) })), images: new Map([[1, png]]), failedPages: [] }
+function doc(pageCount = 1): ReadDocumentResult {
+  const keep = (s: string) => (!ocrMissesDates || !/\d{1,2}\/\d{1,2}\/\d{4}|^\d{1,2}:\d{2}$/.test(s)) && (!ocrMissesPatient || !PATIENT_ITEMS.has(s))
+  return { kind: 'scan-pdf', pageCount, pages: readings.map((p) => ({ ...p, items: p.items.filter((i) => keep(i.str)).map((i) => ({ ...i })) })), images: new Map([[1, png]]), failedPages: [] }
 }
+
+/** The AI cross-check calls made by import (a stand-in that only counts). */
+let crossChecks = 0
 
 function deps(model: AiModelProvider | null): ImportDeps {
   return {
     readDocument: async () => doc(),
     ...(model ? { aiRows: { provider: () => model } } : {}),
-    // Pages are kept in memory here: nothing to store.
-    savePages: () => {}
+    // Pages are stored as import stores them, so the unread-line check (N-014) sees them.
+    aiCheck: async () => {
+      crossChecks++
+    }
   }
 }
 
-async function importT01(model: AiModelProvider | null, profile = rami) {
-  const [o] = await importFiles(store, profile.id, [{ name: 't01-scan.pdf', bytes: readFileSync(T01).buffer.slice(0) as ArrayBuffer }], deps(model))
+async function importT01(model: AiModelProvider | null, profile = rami, d: ImportDeps = deps(model)) {
+  const [o] = await importFiles(store, profile.id, [{ name: 't01-scan.pdf', bytes: readFileSync(T01).buffer.slice(0) as ArrayBuffer }], d)
   if (o.kind !== 'imported') throw new Error(`expected imported, got ${o.kind}: ${'message' in o ? o.message : ''}`)
   return o
 }
@@ -261,5 +277,83 @@ describe('AI-first import: report details read by the model', () => {
     expect(v.blockers.some((b) => /date/.test(b))).toBe(false)
     expect(store.getReport(o.reportId)!.collectedAt).toBe('2025-02-14T08:10')
     expect(report.layoutKey ? (store.getLabLayout(report.layoutKey)?.dateFormat ?? null) : null).toBeNull()
+  })
+})
+
+describe('AI-first import: nothing missed is added silently (audit A6, A7)', () => {
+  it('holds the report whole when a printed result line was not read by the model, and asks about that line', async () => {
+    const missed = rows.find((r) => r.current && r.reportedName === 'Urea')!
+    const model = new FakeRowsModel()
+    model.omit.add(missed.reportedName)
+    const o = await importT01(model)
+    expect(store.getReport(o.reportId)!.status).toBe('pending_review')
+    expect(o.added ?? 0).toBe(0)
+    let v = getReview(store, o.reportId)
+    expect(v.aiFirst).toBe(true)
+    const line = v.unreadLines.find((l) => l.text.includes('Urea'))
+    expect(line).toBeDefined()
+    expect(v.unreadLines.filter((l) => l.answer === null)).toHaveLength(1)
+    expect(v.blockers.some((b) => /printed line/.test(b))).toBe(true)
+    // Ali dismisses or adds it; then the report can be confirmed as usual.
+    v = answerUnread(store, o.reportId, line!.id, 'dismissed')
+    expect(v.blockers.some((b) => /printed line/.test(b))).toBe(false)
+  })
+
+  it('adds as before when the model read every printed line (no unread lines)', async () => {
+    const o = await importT01(new FakeRowsModel())
+    expect(store.getReport(o.reportId)!.status).toBe('confirmed')
+    expect(getReview(store, o.reportId).unreadLines).toEqual([])
+  })
+
+  it('holds the report whole when neither a patient name nor a birth date was read', async () => {
+    ocrMissesPatient = true
+    const o = await importT01(new FakeRowsModel())
+    expect(store.getReport(o.reportId)!.status).toBe('pending_review')
+    expect(o.added ?? 0).toBe(0)
+    expect(holdReason(store, o.reportId, [])).toBe('patient to check')
+  })
+})
+
+describe('AI-first import: AI spend is bounded (audit A17)', () => {
+  it('does not pay for a second AI pass when the AI reading failed; Review offers Check with AI', async () => {
+    const model = new FakeRowsModel()
+    model.fail = { kind: 'failed', status: { state: 'unavailable', message: 'HealthLine could not reach the AI service.' } }
+    crossChecks = 0
+    const o = await importT01(model)
+    expect(model.calls).toBe(1)
+    expect(crossChecks).toBe(0)
+    const report = store.getReport(o.reportId)!
+    expect(report.extract?.aiFirst).toBeUndefined()
+    expect(store.getAiCheck(o.reportId)?.state).toBe('failed')
+    expect(store.getAiCheck(o.reportId)?.message).toBe('HealthLine could not reach the AI service.')
+  })
+
+  it('still runs the cross-check when AI was off before anything was sent (nothing paid)', async () => {
+    crossChecks = 0
+    const model = new FakeRowsModel({ state: 'off', reason: 'no_key', message: 'No key.' })
+    await importT01(model)
+    expect(model.calls).toBe(0)
+    expect(crossChecks).toBe(1)
+  })
+
+  it(`refuses a file of more than ${MAX_PAGES} pages before any AI reading`, async () => {
+    const model = new FakeRowsModel()
+    // The reader reports the page count first; import stops it there.
+    const counted: ImportDeps = {
+      ...deps(model),
+      readDocument: async (_b, _m, opts) => {
+        opts?.onPage?.(0, MAX_PAGES + 5)
+        if (opts?.signal?.aborted) throw Object.assign(new Error('stopped'), { name: 'AbortError' })
+        return doc()
+      }
+    }
+    const [a] = await importFiles(store, rami.id, [{ name: 'long.pdf', bytes: readFileSync(T01).buffer.slice(0) as ArrayBuffer }], counted)
+    expect(a.kind).toBe('failed')
+    expect(a.kind === 'failed' && a.message).toBe(tooManyPagesMessage(MAX_PAGES + 5))
+    // A reader that only says so at the end is refused too.
+    const late: ImportDeps = { ...deps(model), readDocument: async () => doc(MAX_PAGES + 1) }
+    const [b] = await importFiles(store, rami.id, [{ name: 'long2.pdf', bytes: readFileSync(T01).buffer.slice(0) as ArrayBuffer }], late)
+    expect(b.kind === 'failed' && b.message).toBe(tooManyPagesMessage(MAX_PAGES + 1))
+    expect(model.calls).toBe(0)
   })
 })

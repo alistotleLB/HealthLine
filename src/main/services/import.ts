@@ -16,7 +16,7 @@ import { removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
 import { alreadyInMessage, applyAmendLink, identicalReport, planAmendment } from './amend'
 import type { AiModelProvider } from '../ai/types'
 import { askable, suggestTests, type MatchQuestion } from '../ai/test-match'
-import { aiFirstReport, detailsOf, identityOf } from './airead'
+import { aiFirstReport, detailsOf, identityOf, type AiFirstMiss } from './airead'
 import { autoAdd } from './autoadd'
 import { batchProgress, isRunning, markRunning, needsRetry } from './batch'
 import { findDuplicates } from './duplicates'
@@ -24,6 +24,13 @@ import { refreshUnread } from './unread'
 
 const NOT_A_REPORT = 'HealthLine reads lab reports saved as PDF, JPG, PNG or HEIC files, and this file is none of these.'
 const MAX_BYTES = 100 * 1024 * 1024
+/**
+ * The most pages one file may have (audit A17): every scanned page is a paid AI reading. A guess (2026-12-13) to be
+ * confirmed by Ali; lab reports seen so far have 1 to 4 pages.
+ */
+export const MAX_PAGES = 20
+export const tooManyPagesMessage = (n: number): string =>
+  `This file has ${n} pages. HealthLine reads files of up to ${MAX_PAGES} pages; split it into smaller files and import each one.`
 const ACCEPTED = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/heic'])
 
 type DocMime = 'application/pdf' | 'image/jpeg' | 'image/png' | 'image/heic'
@@ -410,13 +417,32 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
   const opts: ReadOpts = { catalogue: store.listTests(), labAliases: store.listLabAliases() }
   let ext: ExtractedReport
   let doc: ReadDocumentResult | null = null
+  // A paid AI-first reading that could not be used (set by readWithAi's callback).
+  const ai1: { miss: AiFirstMiss | null } = { miss: null }
   try {
     if (ctx.deps.extract && mime === 'application/pdf') {
       // Readers get a copy: pdf.js may take over (detach) the buffer it is given.
       ext = await ctx.deps.extract(bytes.slice(), opts)
     } else {
       const readDocument = await loadReadDocument(ctx.deps)
-      doc = await readDocument(bytes.slice(), mime, { onPage: (done, total) => set(ctx, idx, { pagesDone: done, pageCount: total }) })
+      // Too many pages: stopped before the first page is read (A17).
+      const cap = new AbortController()
+      let pagesFound = 0
+      try {
+        doc = await readDocument(bytes.slice(), mime, {
+          signal: cap.signal,
+          onPage: (done, total) => {
+            if (total > MAX_PAGES) {
+              pagesFound = total
+              cap.abort()
+            } else set(ctx, idx, { pagesDone: done, pageCount: total })
+          }
+        })
+      } catch (err) {
+        if (pagesFound) return failed(ctx, idx, fileName, tooManyPagesMessage(pagesFound), false)
+        throw err
+      }
+      if (doc.pageCount > MAX_PAGES) return failed(ctx, idx, fileName, tooManyPagesMessage(doc.pageCount), false)
       set(ctx, idx, { pagesDone: doc.pageCount, pageCount: doc.pageCount })
       if (doc.pages.length === 0) {
         const again = retryablePages(doc)
@@ -425,7 +451,7 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
         const permanent = doc.failedPages.find((p) => p.retryable === false)
         return failed(ctx, idx, fileName, permanent?.message ?? 'No results were found in this file.', false)
       }
-      const ai = await readWithAi(ctx, idx, doc, opts)
+      const ai = await readWithAi(ctx, idx, doc, opts, (m) => (ai1.miss = m))
       try {
         ext = ai ?? { ...(await buildReport(ctx.deps, doc.pages, opts, doc.second)), kind: doc.kind, pageCount: doc.pageCount }
       } catch (err) {
@@ -465,13 +491,18 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
     if (doc && savePages) savePages(store, o.reportId, doc)
     return o.reportId
   })
+  if (doc) refreshUnread(store, reportId, ext) // N-014: printed lines with a number that no row covers (AI rows too, A6)
   if (ext.aiFirst) {
-    // The AI reading is the reading: no cross-check to wait for, no OCR rows or unread lines to show.
+    // The AI reading is the reading: no cross-check to wait for. Unread lines hold the report whole (autoadd.ts).
     store.setAiCheck(reportId, 'done', null)
     autoAdd(store, reportId, failedPages)
     return finishImported(ctx, idx, fileName, reportId, failedPages, false)
   }
-  if (doc) refreshUnread(store, reportId, ext) // N-014: printed lines with a number that no row covers
+  if (ai1.miss) {
+    // The AI reading was paid for and failed: no second AI pass now; Review offers "Check with AI" (A17).
+    store.setAiCheck(reportId, ai1.miss.state, ai1.miss.message)
+    return finishImported(ctx, idx, fileName, reportId, failedPages, false)
+  }
   return finishImported(ctx, idx, fileName, reportId, failedPages, doc?.pages.some((p) => p.source === 'ocr') ?? false)
 }
 
@@ -479,7 +510,7 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
  * The AI rows reading of a document's scanned or photographed pages (N-018), or null to keep the OCR reading
  * (AI off or unavailable, no such pages, or an answer that could not be used).
  */
-async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: ReadOpts): Promise<ExtractedReport | null> {
+async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: ReadOpts, onMiss?: (m: AiFirstMiss) => void): Promise<ExtractedReport | null> {
   const aiRows = ctx.deps.aiRows
   if (!aiRows || !doc.pages.some((p) => p.source === 'ocr')) return null
   let provider: AiModelProvider
@@ -491,7 +522,7 @@ async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: 
   const details = detailsOf(doc.pages, opts)
   set(ctx, idx, { state: 'checking' })
   try {
-    const ext = await aiFirstReport(doc, details, opts, { provider, standIn: aiRows.standIn, identity: identityOf(ctx.store.getProfile(ctx.profileId), details) })
+    const ext = await aiFirstReport(doc, details, opts, { provider, standIn: aiRows.standIn, identity: identityOf(ctx.store.getProfile(ctx.profileId), details), onMiss })
     return ext ? { ...ext, aiFirst: true } : null
   } catch {
     return null // never fails the file: the OCR reading stands
@@ -572,6 +603,7 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
         const toCheck = store.listReportResults(reportId).filter((r) => (r.review?.issues.length ?? 0) > 0).length
         store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
       })
+      refreshUnread(store, reportId, aiExt) // A6: printed lines no AI row covers, on the pages read now too
       autoAdd(store, reportId, still)
       return finishImported(ctx, f.idx, f.fileName, reportId, still, false)
     }

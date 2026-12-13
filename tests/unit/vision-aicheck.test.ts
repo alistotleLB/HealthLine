@@ -108,6 +108,28 @@ function info(reportId: string) {
 }
 
 describe('runAiCheck', () => {
+  it('one check per report at a time: a second request joins the running one and pays nothing more (audit A17)', async () => {
+    const id = saveOcrReport()
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    class Slow extends FakeProvider {
+      async generate(req: ModelRequest) {
+        await gate
+        return super.generate(req)
+      }
+    }
+    const p = new Slow(() => ok(visionJson()))
+    const first = runAiCheck(store, ai(p), id, deps())
+    const second = runAiCheck(store, ai(p), id, deps())
+    release()
+    await Promise.all([first, second])
+    expect(p.calls).toBe(1)
+    expect(store.getAiCheck(id)).toEqual({ state: 'done', message: null })
+    // Once it has finished, a new check runs again.
+    await runAiCheck(store, ai(p), id, deps())
+    expect(p.calls).toBe(2)
+  })
+
   it('agreement: every row read by both, state done, no reader issues', async () => {
     const id = saveOcrReport()
     await runAiCheck(store, ai(new FakeProvider(() => ok(visionJson()))), id, deps())
