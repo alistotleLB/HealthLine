@@ -214,8 +214,8 @@ CONVERSIONS.md.
 on its own value, unit and range, unrounded. Latest, history, All results, Compare, findings (via history), the AI
 input and the visit report all use it, never the converted value and range, which are rounded for display (fasting
 glucose 101 mg/dL against 70 - 100 is high, yet in mmol/L both round to 5.6). Drawing follows the status:
-`core/ruler.ts` `drawnValue` places a value that reaches an edge only by rounding `EDGE_NUDGE` (1.5% of the track or
-chart height) beyond it, or on it for an in-range value rounded past it; the ruler and both trend charts use it
+`core/ruler.ts` `drawnValue` places a value that reaches an edge only by rounding just beyond it (charts:
+`EDGE_NUDGE`, 1.5% of the height; ruler: half of `MIN_OUT_SHARE`, the middle of the red zone), or on it for an in-range value rounded past it; the ruler and both trend charts use it
 (TrendChart only for points whose range is the one drawn).
 
 ### Lab names (N-020, `core/labs.ts`, `services/labs.ts`)

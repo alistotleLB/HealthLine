@@ -94,13 +94,15 @@ export function rulerGeometry(input: {
     band,
     stops,
     edges,
-    marker: { pos: pos(drawnValue(value, status, ref, (max - min) * EDGE_NUDGE)), kind },
+    // On the short ruler the marker goes to the middle of the red zone kept beyond each edge, so it clearly clears it.
+    marker: { pos: pos(drawnValue(value, status, ref, (max - min) * (MIN_OUT_SHARE / 2))), kind },
     status,
     label: buildLabel(value, comparator, unit, input.ref, status)
   }
 }
 
-/** Share of the track or chart height a value is drawn beyond a range edge it only reaches by rounding. */
+/** Share of the chart height a value is drawn beyond a range edge it only reaches by rounding (the ruler uses half
+ *  of MIN_OUT_SHARE). */
 export const EDGE_NUDGE = 0.015
 
 /**
