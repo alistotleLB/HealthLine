@@ -330,7 +330,7 @@ describe('dates', () => {
       answer: null
     })
     expect(v.blockers[0]).toMatch(/Choose the collection date/)
-    expect(() => answerDate(store, o.reportId, 'collectedAt', '2025-06-01')).toThrow(/Choose one of the dates/)
+    expect(() => answerDate(store, o.reportId, 'collectedAt', '2099-06-01')).toThrow(/not after today/)
     answerDate(store, o.reportId, 'collectedAt', '2025-05-04')
     expect(store.getLabLayout('T3')?.dateFormat).toBe('dmy')
 
@@ -347,5 +347,48 @@ describe('dates', () => {
     expect(resolveDate({ printed: '14/02/2025', iso: '2025-02-14', candidates: [] }, 'collectedAt', null)).toEqual({ iso: '2025-02-14', question: null })
     expect(resolveDate({ printed: '13/02/2025 08:00', iso: null, candidates: ['2025-02-13'] }, 'collectedAt', null).iso).toBe('2025-02-13T08:00')
     expect(resolveDate({ printed: '04/05/2025', iso: null, candidates: ['2025-05-04', '2025-04-05'] }, 'collectedAt', { layoutKey: 'k', labName: null, dateFormat: 'mdy' }).iso).toBe('2025-04-05')
+  })
+
+  // Audit A9: a misread year must not make a report "Latest" without a question.
+  it('a date after today becomes a question with a date box, never a saved date (A9)', () => {
+    const today = '2026-12-13'
+    const future = resolveDate({ printed: '06/10/2062', iso: '2062-10-06', candidates: [] }, 'collectedAt', null, today)
+    expect(future).toEqual({ iso: null, question: { field: 'collectedAt', printed: '06/10/2062', options: [], answer: null } })
+    expect(resolveDate({ printed: '13/12/2026', iso: '2026-12-13', candidates: [] }, 'collectedAt', null, today).iso).toBe('2026-12-13')
+    expect(resolveDate({ printed: '01/12/2027', iso: null, candidates: ['2027-12-01'] }, 'reportDate', null, today).question?.options).toEqual([])
+    // Of two readings, only the ones not after today are offered.
+    const two = resolveDate({ printed: '12/11/2026', iso: null, candidates: ['2026-11-12', '2026-12-11'] }, 'collectedAt', null, '2026-11-20')
+    expect(two.question?.options.map((o) => o.iso)).toEqual(['2026-11-12'])
+  })
+
+  it('a report collected after today waits for a typed date before it can be confirmed (A9)', async () => {
+    const r = reading('t01-qadisha-en-text')
+    const extract = readerFor({ 'future.pdf': { ...r, collected: { printed: '06/10/2062 08:10', iso: '2062-10-06T08:10', candidates: [] } } })
+    const [o] = await importFiles(store, rami.id, [fakePdf('future.pdf')], { extract })
+    if (o.kind !== 'imported') throw new Error('expected imported')
+    const v = getReview(store, o.reportId)
+    expect(v.dateQuestions).toEqual([{ field: 'collectedAt', printed: '06/10/2062 08:10', options: [], answer: null }])
+    expect(v.report.collectedAt.slice(0, 4)).not.toBe('2062')
+    expect(v.blockers.some((b) => /collection date/.test(b))).toBe(true)
+    expect(() => answerDate(store, o.reportId, 'collectedAt', '2062-10-06')).toThrow(/not after today/)
+    expect(() => answerDate(store, o.reportId, 'collectedAt', '2026-02-30')).toThrow(/real date/)
+    const after = answerDate(store, o.reportId, 'collectedAt', '2025-10-06')
+    expect(after.report.collectedAt).toBe('2025-10-06T08:10')
+    expect(after.blockers.some((b) => /collection date/.test(b))).toBe(false)
+  })
+
+  // Audit A19: with no collection date printed, the report date is offered, not used silently.
+  it('a report with no collection date asks, offering the report date first (A19)', async () => {
+    const r = reading('t01-qadisha-en-text')
+    const extract = readerFor({ 'nodate.pdf': { ...r, collected: null } })
+    const [o] = await importFiles(store, rami.id, [fakePdf('nodate.pdf')], { extract })
+    if (o.kind !== 'imported') throw new Error('expected imported')
+    const v = getReview(store, o.reportId)
+    const reportDay = v.report.reportDate!.slice(0, 10)
+    expect(v.dateQuestions).toEqual([{ field: 'collectedAt', printed: '', options: [{ iso: reportDay, label: expect.any(String) }], answer: null }])
+    expect(v.blockers.some((b) => /collection date/.test(b))).toBe(true)
+    // The report date in one click, or another date typed in the box.
+    expect(answerDate(store, o.reportId, 'collectedAt', reportDay).report.collectedAt).toBe(reportDay)
+    expect(answerDate(store, o.reportId, 'collectedAt', '2025-01-02').report.collectedAt).toBe('2025-01-02')
   })
 })

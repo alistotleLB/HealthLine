@@ -8,6 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { closeLab } from '../../core/labs'
 import { normaliseUnit } from '../../core/units'
+import { localToday } from '../../core/days'
 import type { BatchProgress, DateQuestion, ImportFile, ImportOutcome, Lang, ReviewIssue, TestDef } from '../../shared/types'
 import { type BatchFileRow, type LabLayout, type ReportExtract, type SourceKind, type Store } from '../db/store'
 import type { PageReading } from '../extract/page'
@@ -132,8 +133,19 @@ export interface DateResolution {
   question: DateQuestion | null
 }
 
-/** Settles a printed date: as read, by the layout's remembered format, or as a question for Ali. */
-export function resolveDate(pd: PrintedDate | null, field: DateQuestion['field'], layout: LabLayout | null): DateResolution {
+/**
+ * Settles a printed date: as read, by the layout's remembered format, or as a question for Ali. A date after today
+ * (a misread year) is never kept: it becomes a question Ali answers by typing the date (A9).
+ */
+export function resolveDate(pd: PrintedDate | null, field: DateQuestion['field'], layout: LabLayout | null, today: string = localToday()): DateResolution {
+  const r = resolvePrintedDate(pd, field, layout)
+  if (!pd) return r
+  if (r.iso && r.iso.slice(0, 10) > today) return { iso: null, question: { field, printed: pd.printed, options: [], answer: null } }
+  if (r.question) return { iso: null, question: { ...r.question, options: r.question.options.filter((o) => o.iso.slice(0, 10) <= today) } }
+  return r
+}
+
+function resolvePrintedDate(pd: PrintedDate | null, field: DateQuestion['field'], layout: LabLayout | null): DateResolution {
   if (!pd) return { iso: null, question: null }
   if (pd.iso && !pd.disputed) return { iso: pd.iso, question: null }
   const candidates = [...new Set(pd.candidates.map((c) => c.slice(0, 10)))].filter(isCalendarDate)
@@ -714,15 +726,16 @@ function saveReport(
   const collected = resolveDate(ext.collected, 'collectedAt', layout)
   const reported = resolveDate(ext.reported, 'reportDate', layout)
   const questions: DateQuestion[] = []
-  let collectedAt = collected.iso
+  const collectedAt = collected.iso
   if (collected.question) questions.push(collected.question)
   if (reported.question) questions.push(reported.question)
   if (!collectedAt && !collected.question) {
-    if (reported.iso) collectedAt = reported.iso
-    else questions.unshift({ field: 'collectedAt', printed: ext.collected?.printed ?? '', options: [], answer: null })
+    // No collection date printed: ask, offering the report date first (A19); never use it silently.
+    const day = reported.iso?.slice(0, 10)
+    questions.unshift({ field: 'collectedAt', printed: ext.collected?.printed ?? '', options: day ? [{ iso: day, label: dateLabel(day) }] : [], answer: null })
   }
   // Placeholder until the question is answered; confirming is blocked until then.
-  const provisional = collectedAt ?? collected.question?.options[0]?.iso ?? new Date().toISOString().slice(0, 10)
+  const provisional = collectedAt ?? questions.find((q) => q.field === 'collectedAt')?.options[0]?.iso ?? localToday()
 
   const extractInfo: ReportExtract = {
     language: ext.language,

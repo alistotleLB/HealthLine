@@ -105,6 +105,11 @@ test('Stage 1: import, review, history, source page and AI summary', async () =>
   await page.getByRole('button', { name: 'Choose the date' }).click()
   const dateDlg = page.getByRole('dialog', { name: /^Which date is 04\/05\/2025/ })
   await expect(dateDlg).toBeVisible()
+  await shots('date-dialog')
+  // The date box: a date after today is refused in plain words; the dialog stays open.
+  await dateDlg.getByLabel('Or type the date').fill('2099-05-04')
+  await dateDlg.getByRole('button', { name: 'Use this date' }).click()
+  await expect(dateDlg.locator('.field-error')).toContainText('not after today')
   await dateDlg.getByRole('button', { name: /4 May 2025/ }).click()
   await expect(dateDlg).toHaveCount(0)
   await expect(page.locator('.review .notice')).toContainText('4 May 2025')

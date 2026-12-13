@@ -342,7 +342,7 @@ export function getReview(store: Store, reportId: string): ReviewView {
       if (q.answer) continue
       const what = q.field === 'collectedAt' ? 'collection date' : 'report date'
       if (q.options.some((o) => o.printed)) blockers.push(`Choose the ${what}: two readings of the page give different dates.`)
-      else if (q.options.length > 0) blockers.push(`Choose the ${what}: "${q.printed}" can be read two ways.`)
+      else if (q.options.length > 1) blockers.push(`Choose the ${what}: "${q.printed}" can be read two ways.`)
       else blockers.push(`Enter the ${what}: HealthLine could not read one on the report.`)
     }
     const open = rows.filter(needsChecking).length
@@ -545,8 +545,8 @@ export function answerDate(store: Store, reportId: string, field: unknown, iso: 
   const q: DateQuestion | undefined = store.listDateQuestions(report.id).find((x) => x.field === field)
   if (!q) throw new Error('There is no date question for that field.')
   const day = iso.slice(0, 10)
-  if (q.options.length > 0 ? !q.options.some((o) => o.iso.slice(0, 10) === day) : !isRealPastDate(day))
-    throw new Error(q.options.length > 0 ? 'Choose one of the dates offered.' : 'Enter a real date, not in the future, such as 2025-05-04.')
+  // One of the dates offered, or a date typed in the box: a real date, not after today.
+  if (!q.options.some((o) => o.iso.slice(0, 10) === day) && !isRealPastDate(day)) throw new Error('Enter a real date, not after today, such as 2025-05-04.')
 
   // Two readings disagreed: the answer settles which reading was right, not how the lab writes dates.
   const disputed = q.options.some((o) => o.printed)

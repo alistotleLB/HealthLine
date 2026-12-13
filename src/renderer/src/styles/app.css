@@ -1944,6 +1944,18 @@ kbd {
   gap: var(--s3);
 }
 
+/* A date typed in the date question, beside its button (found dates are offered above as choices). */
+.date-type {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin-top: 16px;
+}
+.date-type .field-label {
+  flex: 1 1 12rem;
+}
+
 .choice-list {
   display: grid;
   gap: var(--s2);
