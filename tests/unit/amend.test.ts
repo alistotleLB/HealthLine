@@ -80,6 +80,40 @@ describe('identical reports', () => {
     }
     expect((await importRaw(file('IMG_2042.pdf', new TextEncoder().encode('%PDF-1.7 other')), changed)).kind).toBe('imported')
   })
+
+  it('a scan that reads units and ranges with other spacing or case is still the same report', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const reading = await extractPdf(sample(T07A), { catalogue: CATALOGUE })
+    const scan = async () => {
+      const r = { ...structuredClone(reading), kind: 'photo' as const }
+      for (const row of r.rows) {
+        if (row.unit) row.unit = ` ${row.unit.toLowerCase()} `
+        if (row.refText) row.refText = row.refText.replace(/\s*-\s*/, ' – ').toUpperCase()
+      }
+      return r
+    }
+    expect(await importRaw(file('IMG_2050.pdf', new TextEncoder().encode('%PDF-1.7 scan')), scan)).toMatchObject({ kind: 'duplicate_file', existingReportId: a })
+  })
+
+  it('a reprint with the same accession and values but corrected units or ranges is not refused (A25)', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const reading = await extractPdf(sample(T07A), { catalogue: CATALOGUE })
+    const newUnit = async () => {
+      const r = structuredClone(reading)
+      r.rows.find((x) => x.reportedName === 'Ferritin')!.unit = 'µg/L'
+      return r
+    }
+    expect((await importRaw(file('reprint-unit.pdf', new TextEncoder().encode('%PDF-1.7 reprint unit')), newUnit)).kind).toBe('imported')
+    const newRange = async () => {
+      const r = structuredClone(reading)
+      const row = r.rows.find((x) => x.reportedName === 'Ferritin')!
+      row.refText = '24 - 336'
+      return r
+    }
+    expect((await importRaw(file('reprint-range.pdf', new TextEncoder().encode('%PDF-1.7 reprint range')), newRange)).kind).toBe('imported')
+  })
 })
 
 describe('amended reports', () => {
@@ -162,6 +196,49 @@ describe('amended reports', () => {
     expect(store.getReport(a)!.status).toBe('pending_review')
     confirmReport(store, a, {})
     expect(ferritin()).toEqual(['18'])
+  })
+
+  /** A second amendment of t07a (Ferritin 82), read from t07b with one value changed. */
+  const secondAmendment = async () => {
+    const r = await extractPdf(sample(T07B), { catalogue: CATALOGUE })
+    const row = r.rows.find((x) => x.reportedName === 'Ferritin')!
+    row.reportedText = '82'
+    row.value = 82
+    return r
+  }
+  const confirmedReports = () => store.listReports(rami.id, 'confirmed').map((r) => r.id)
+
+  async function twoAmendments(order: 'first-then-second' | 'second-then-first'): Promise<void> {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const b1 = await importSettled(file(T07B))
+    const b2 = await importSettled(file('t07c-second-amendment.pdf', new TextEncoder().encode('%PDF-1.7 second amendment')), secondAmendment)
+    expect(store.getReport(b1)!.supersedesReportId).toBe(a)
+    expect(store.getReport(b2)!.supersedesReportId).toBe(a)
+    store.setReportDate(b1, 'reportDate', '2025-11-06')
+    store.setReportDate(b2, 'reportDate', '2025-11-09')
+    for (const id of order === 'first-then-second' ? [b1, b2] : [b2, b1]) confirmReport(store, id, {})
+    expect(confirmedReports()).toEqual([b2])
+    expect(store.getReport(a)!.status).toBe('superseded')
+    expect(store.getReport(b1)!.status).toBe('superseded')
+    expect(ferritin()).toEqual(['82'])
+    expect(store.confirmedResults(rami.id)).toHaveLength(5)
+  }
+
+  it('two amendments imported before confirming either, confirmed in issue order: the later-issued one wins (A8)', () => twoAmendments('first-then-second'))
+  it('two amendments imported before confirming either, confirmed out of order: the later-issued one still wins (A8)', () => twoAmendments('second-then-first'))
+
+  it('two amendments with no report dates to tell them apart: the one confirmed last wins (A8)', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const b1 = await importSettled(file(T07B))
+    const b2 = await importSettled(file('t07c-second-amendment.pdf', new TextEncoder().encode('%PDF-1.7 second amendment')), secondAmendment)
+    store.db.prepare('UPDATE reports SET report_date = NULL WHERE id IN (?, ?)').run(b1, b2)
+    confirmReport(store, b2, {})
+    store.confirmReportRows(b1, store.listReportResults(b1).map((r) => r.id))
+    expect(confirmedReports()).toEqual([b1])
+    expect(store.getReport(b2)!.status).toBe('superseded')
+    expect(ferritin()).toEqual(['81'])
   })
 
   it('t07a still waiting for review when t07b arrives: confirming t07b supersedes it', async () => {

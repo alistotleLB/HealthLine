@@ -91,6 +91,67 @@ describe('possible duplicates', () => {
     expect(getReview(store, b).duplicates).toEqual([expect.objectContaining({ resultId: q.resultId, answer: 'skip_new' })])
   })
 
+  it('a "skip new" answer is forgotten when the row is corrected, so the row is never left out silently (A5)', async () => {
+    const a = await importOne(file('t09a-qadisha-en-sameday-am.pdf'))
+    confirmReport(store, a, {})
+    const b = await importOne(file('t09b-qadisha-en-sameday-pm.pdf'))
+    const q = getReview(store, b).duplicates[0]
+    answerDuplicate(store, b, q.resultId, 'skip_new')
+    // Ali then sees the value was misread and corrects it: it no longer matches the confirmed result.
+    correctRow(store, { resultId: q.resultId, field: 'value', value: '121' })
+    expect(getReview(store, b).duplicates).toEqual([])
+    expect(store.duplicateAnswers(b).size).toBe(0)
+    confirmReport(store, b, {})
+    expect(glucose()).toEqual([
+      ['2025-12-01T07:40', 112],
+      ['2025-12-01T16:15', 121]
+    ])
+  })
+
+  it('a corrected row that still matches is asked about again; unrelated corrections keep the answer (A5)', async () => {
+    const a = await importOne(file('t09a-qadisha-en-sameday-am.pdf'))
+    confirmReport(store, a, {})
+    const b = await importOne(file('t09b-qadisha-en-sameday-pm.pdf'))
+    const q = getReview(store, b).duplicates[0]
+    answerDuplicate(store, b, q.resultId, 'skip_new')
+    store.correctResult(q.resultId, 'note', 'checked')
+    expect(getReview(store, b).duplicates[0].answer).toBe('skip_new')
+    store.correctResult(q.resultId, 'unit', 'mg/dL')
+    // The unit was already mg/dL: nothing changed, the answer stays.
+    expect(getReview(store, b).duplicates[0].answer).toBe('skip_new')
+    store.correctResult(q.resultId, 'value', 113)
+    store.correctResult(q.resultId, 'value', 112)
+    // Back to the same value: the question is asked again (a separate draw defaults to keep both).
+    expect(store.duplicateAnswers(b).size).toBe(0)
+    expect(getReview(store, b).duplicates[0].answer).toBe('keep_both')
+  })
+
+  it('a "skip new" answer is forgotten when the report\'s collection date changes (A5)', async () => {
+    const a = await importOne(file('t09a-qadisha-en-sameday-am.pdf'))
+    confirmReport(store, a, {})
+    const b = await importOne(file('t09b-qadisha-en-sameday-pm.pdf'))
+    const q = getReview(store, b).duplicates[0]
+    answerDuplicate(store, b, q.resultId, 'skip_new')
+    store.setReportDate(b, 'collectedAt', '2025-01-12T16:15')
+    expect(getReview(store, b).duplicates).toEqual([])
+    expect(store.duplicateAnswers(b).size).toBe(0)
+    confirmReport(store, b, {})
+    expect(glucose()).toEqual([
+      ['2025-01-12T16:15', 112],
+      ['2025-12-01T07:40', 112]
+    ])
+    // The same through a header read again (Retry recovered the header page).
+    const c = await importOne(file('t09a-copy.pdf', new TextEncoder().encode('%PDF-1.7 a third copy')), async () => {
+      const r = await read('t09b-qadisha-en-sameday-pm.pdf')
+      r.accession = 'QR-OTHER-1'
+      return r
+    })
+    const qc = getReview(store, c).duplicates.find((d) => d.existing.reportId === a)!
+    answerDuplicate(store, c, qc.resultId, 'skip_new')
+    store.updateReportHeader(c, { collectedAt: '2025-12-02T16:15' })
+    expect(store.duplicateAnswers(c).size).toBe(0)
+  })
+
   it('same accession and time (the t09a draw read again, one row reprinted differently): asks, blocks, never merges', async () => {
     const a = await importOne(file('t09a-qadisha-en-sameday-am.pdf'))
     confirmReport(store, a, {})

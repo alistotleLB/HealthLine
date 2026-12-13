@@ -224,6 +224,11 @@ function enqueue(store: Store, id: string, deps: DocumentDeps): Promise<void> {
   return run
 }
 
+/** True while documents are queued or being read (their text is saved when each one finishes). */
+export function documentsBeingRead(): boolean {
+  return pending > 0
+}
+
 /** For tests: resolves once every queued reading has finished. */
 export async function documentsIdle(): Promise<void> {
   while (pending > 0) await queue
