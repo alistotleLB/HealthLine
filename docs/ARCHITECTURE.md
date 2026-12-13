@@ -509,8 +509,9 @@ threads cannot load scripts from inside it.
 ### Installer and portable (Stage 7 part 2)
 
 `npm run dist` builds the app and runs `electron-builder --win nsis portable`; both files land in `dist/`
-(gitignored): `HealthLine-Setup-<version>.exe` and `HealthLine-Portable-<version>.exe`. `publish` points at GitHub
-Releases of alistotleLB/HealthLine (see Updates below).
+(gitignored): `HealthLine-Setup.exe` and `HealthLine-Portable.exe`, with no version in the name so the README's
+`releases/latest/download/<file>` links never go stale (1.0.0). `publish` points at GitHub Releases of
+alistotleLB/HealthLine (see Updates below); releases are uploaded with `gh release create` (docs/DEVELOPING.md).
 
 - **Installer:** assisted NSIS (not one-click), per-user (`build/installer.nsh` `customInstallMode` skips the
   "for me / all users" page), install folder can be changed, desktop and Start-menu shortcuts, finish page with

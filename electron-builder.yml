@@ -24,7 +24,7 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: HealthLine
-  artifactName: HealthLine-Setup-${version}.exe
+  artifactName: HealthLine-Setup.exe
   include: build/installer.nsh
   installerIcon: build/icon.ico
   uninstallerIcon: build/icon.ico
@@ -35,7 +35,7 @@ nsis:
   deleteAppDataOnUninstall: false
 # The portable exe keeps its data in "HealthLine data" next to itself (src/main/index.ts).
 portable:
-  artifactName: HealthLine-Portable-${version}.exe
+  artifactName: HealthLine-Portable.exe
 
 # OCR language data, read from process.resourcesPath/tessdata in the packaged app (src/main/extract/ocr.ts).
 extraResources:
