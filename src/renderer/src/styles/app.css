@@ -361,8 +361,49 @@ h1[tabindex='-1']:focus {
 
 /* ---------- Profile menu ---------- */
 
+/* A long profile name never pushes the header onto a second row: the name is capped and ends in "…" (the full name is
+   the button's tooltip and stays in its accessible name). From 1440 px the header row does not wrap; the profile button
+   is the one item that gives way, so the name gets exactly the room left (scrollbar, update button and all). */
 .profile {
   position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.profile-button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.profile-button svg {
+  flex-shrink: 0; /* only the name gives way, never the icons */
+}
+
+.profile-name {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (min-width: 1440px) {
+  .app-header,
+  .header-actions {
+    flex-wrap: nowrap;
+  }
+  .app-header > :not(.header-actions) {
+    flex-shrink: 0; /* the nav would otherwise fold onto two lines before the name shortens */
+  }
+  .header-actions {
+    min-width: 0;
+  }
+  .header-actions > :not(.profile) {
+    flex-shrink: 0;
+  }
+  .profile {
+    min-width: 96px; /* the icon, a letter or two and the arrow always show */
+  }
 }
 
 .menu {

@@ -254,14 +254,7 @@
   .app-header:has(.update-pill) .nav-item {
     padding: 0 8px;
   }
-  /* A longer profile name is shortened with "…" while the button shows (its full name is the button's tooltip). */
-  .app-header:has(.update-pill) .profile-name {
-    display: inline-block;
-    max-width: 80px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
+  /* A longer profile name gives way with "…" (app.css, .profile). */
 }
 
 @media (min-width: 1600px) and (max-width: 1719px) {
