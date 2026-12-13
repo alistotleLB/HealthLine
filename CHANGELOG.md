@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.13.1 (unreleased)
+
+- General performance and stability improvements.
+
 ## 0.13.0 (unreleased)
 
 - Retest reminders: select a test on Latest, then choose Retest reminder beside it to be reminded every few months or on a date.

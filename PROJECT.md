@@ -7,10 +7,10 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.13.0 committed (9fc7f53): retest reminders (Stage 6 part 6, direction A "Strip on Latest"): strip above the Latest table, "Retest overdue / due soon" under the test name (never in Lab flag), "Retest reminder" editor in the side column, "Retest reminders" list. Stage 6 is now complete. 0.12.1 and 0.12.0 committed (16747c7, 7fa63a7).
-Broken:  nothing failing: typecheck 0, unit 812 (37 opt-in skipped), e2e 33/33 on the built app.
+Works:   0.13.1 committed: Review my history and Questions for my doctor now check each AI sentence against its own finding's numbers only (was: any finding's). 0.13.0 committed (9fc7f53): retest reminders (Stage 6 part 6, direction A "Strip on Latest"): strip above the Latest table, "Retest overdue / due soon" under the test name (never in Lab flag), "Retest reminder" editor in the side column, "Retest reminders" list. Stage 6 is now complete. 0.12.1 and 0.12.0 committed (16747c7, 7fa63a7).
+Broken:  nothing failing: typecheck 0, unit 813 (37 opt-in skipped), e2e 33/33 on the built app.
 Not checked: reminders by Ali; screen reader on the strip and editor; the app left open past midnight (reload on focus or every 5 min is coded, not tested). Earlier: visit report with a real AI review, real printing, real-model run of Ask prompt v3, 100-document library, real HEIC.
-Next:    Ali's 0.13.0 checklist; Codex review of 0.13.0 once its quota is back; then Stage 7 (backup and restore, installer, portable) in a new session. Follow-up: Stage 5 review guard pools numbers across findings.
+Next:    Codex review of 0.13.0 + 0.13.1 once its quota is back (after 15:23 on 2026-12-13; queued to start at 15:25); Ali's 0.13.0 checklist; then Stage 7 (backup and restore, installer, portable) in a new session.
 Waiting on Ali: 0.13.0 checklist; 0.12.0 + 0.12.1 checklist; 0.11.0 - 0.6.0 checklist results; two open Documents questions.
 
 ## Ali's goals              (his exact words, dated; never reworded)
@@ -311,12 +311,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.13.0 Stage 6 part 6, retest reminders (N-024 inside the app, N-028 direction A), built, tested and committed as 9fc7f53 on Ali's "Commit 0.13.0".
-CHANGED   new: core/reminders.ts (rules, months, states, words), main/services/reminders.ts (list/set/remove, worked out on read), renderer components/Reminders.tsx (strip, DueTag, ReminderEditor, ReminderRow, NextRetest, RemindersDialog) + styles/reminders.css, tests/unit/reminders.test.ts, tests/e2e/stage6-reminders.spec.ts, docs/screenshots/stage6-reminders-*.png. Changed: db/database.ts (migration 14 rebuilds retest_reminders), store.ts (listReminders/setReminder/removeReminder replace addRetestReminder/nextRetest; mergeOwnTest keeps one reminder), demo.ts (LDL every 6 months, Vitamin D every 3, Ferritin on 5 Jan 2027), latest.ts (`reminders` replaces `nextRetest`), shared types/api, ipc, preload, ResultsTable (tag under name), SideColumn, LatestScreen (strip, list, reload when the day changes), Dialog (`fallbackFocus` when the opener is gone), tokens.css (`--due`), app.css (`.table-scroll` positioned: fixed a 43 px sideways scroll at 900 px from hidden screen-reader text in the Rate column), dev fixture, sample data, ARCHITECTURE, CHANGELOG, package.json 0.13.0.
-TESTS     full npm test: typecheck 0, unit 812 (37 skipped), e2e 33/33. Screenshots looked at: 1440 (full page, editor open), list, narrow 900, 200% (strip and editor), empty list and empty Latest.
-FINDINGS  Codex (Astra) out of quota until 15:23 and Gemini out for ~23 h, so a fresh-eyes Opus helper (high) reviewed instead: no must-fix, 4 should-fix, all fixed: focus kept inside the list after an editor closes; focus goes to the side column row when the "See reminders" that opened the list is gone; changing the months of a repeating reminder keeps the day it counts from (re-saving no longer clears an overdue one); Latest reloads when the day changes. The Codex review on this diff is still owed (run it once quota is back, before or after commit).
-OPEN      Codex second opinion on 0.13.0. Pre-existing: Stage 5 review guard (ai/stage5.ts checkReview) accepts numbers from any finding; Stage 2 "add results by hand" e2e flaky in full runs; Ask answers beyond the newest 20 don't refresh "outdated"; no profile check in main; no single-instance lock.
-NEXT      Ali's 0.13.0 checklist; Codex review of 0.13.0; then Stage 7 in a new session.
+STATE     0.13.1 committed (Ali: "Yes, commit it"). The Codex review of 0.13.0 was tried at 13:27 on 2026-12-13: Codex out of quota until 15:23, Gemini until 2026-12-14 ~12:00.
+CHANGED   src/main/ai/stage5.ts: new findingScopes(); checkReview and checkQuestions allow each sentence only its own finding's numbers (wording, counts, evidence) plus today, age and basedOn, never another finding's or the existing questions'. tests/unit/stage5.test.ts: one new test (fails on the old code). ARCHITECTURE (guard note), CHANGELOG 0.13.1, package.json 0.13.1.
+TESTS     full npm test: typecheck 0, unit 813 (37 skipped), e2e 33/33.
+CODEX     brief for the owed review: write a brief like the one used on 2026-12-13 (commit 9fc7f53 reminders: due-date month maths, which results count, migration 14, per-profile isolation, IPC validation, stale UI state, focus) and add the 0.13.1 diff; ask-codex.ps1 -Hard -Dir <project>.
+OPEN      Codex second opinion on 0.13.0/0.13.1. Pre-existing: Stage 2 "add results by hand" e2e flaky in full runs; Ask answers beyond the newest 20 don't refresh "outdated"; no profile check in main; no single-instance lock.
+NEXT      Codex review (queued for 15:25); Ali's 0.13.0 checklist; then Stage 7 in a new session.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -355,3 +355,5 @@ NEXT      Ali's 0.13.0 checklist; Codex review of 0.13.0; then Stage 7 in a new 
 - 2026-12-13 Ali: "commit, and continue the next steps". 0.12.0 + 0.12.1 committed (16747c7); 5.6-on-5.6 checked in the built app, ruler offset widened. Tests: typecheck 0, unit 796 (37 skipped), e2e 32/32 (Stage 3 import e2e timed out once in a full run under load, passed alone and in a full rerun). Reminders handed to a new session.
 - 2026-12-13 Stage 6 part 6: retest reminders built as 0.13.0 (direction A). Codex and Gemini both out of quota; Opus fresh-eyes review: 0 must-fix, 4 should-fix, all fixed. Tests: typecheck 0, unit 812 (37 skipped), e2e 33/33. Not committed.
 - 2026-12-13 Ali: "Commit 0.13.0". Committed as 9fc7f53.
+- 2026-12-13 Ali: "continue". Codex review of 0.13.0 tried: out of quota until 15:23 (Gemini until tomorrow). Fixed the Stage 5 follow-up as 0.13.1: review and question sentences checked against their own finding's numbers only. Tests: typecheck 0, unit 813 (37 skipped), e2e 33/33. Not committed.
+- 2026-12-13 Ali: "Yes, commit it". 0.13.1 committed.

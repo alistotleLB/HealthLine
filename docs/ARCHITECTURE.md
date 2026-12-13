@@ -253,7 +253,10 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   the first result beyond the EFLM limit, one unusual result), each with result ids, count and months.
   `src/main/services/findings.ts` builds them per test (display units) with HealthLine's own sentence.
 - `src/main/ai/guard.ts`: number guard. A sentence holding a number not found in the model's input is dropped (0-2
-  always allowed). Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker.
+  always allowed). Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker. Review my
+  history and Questions for my doctor check each sentence against its own finding only (that finding's wording,
+  counts and evidence, plus today, age and basedOn; `stage5.ts findingScopes`), so a sentence cannot borrow
+  another finding's value. Ask my records does the same per cited result or entry.
 - `src/main/ai/stage5.ts`: prompts, output schemas, input builders and checkers for Review my history, Questions for
   my doctor and Ask my records. `stage5-service.ts` calls the model through the one interface and saves outputs.
 - Ask my records: input is every confirmed result grouped by test (display units, counts) plus findings; a

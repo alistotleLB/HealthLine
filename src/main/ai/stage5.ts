@@ -120,18 +120,33 @@ export function buildReviewInput(store: Store, profileId: string, now: Date): { 
   }
 }
 
+/** The numbers each finding's sentence may use: that finding's own wording, counts and evidence, plus what any
+ *  sentence may use (today, the person's age, what the review is based on). Never another finding's numbers, and
+ *  never the person's existing questions. */
+function findingScopes(input: unknown): Map<string, Set<number>> {
+  const o = (input ?? {}) as Record<string, unknown>
+  const base = { today: o.today, person: o.person, basedOn: o.basedOn }
+  const scopes = new Map<string, Set<number>>()
+  for (const f of Array.isArray(o.findings) ? o.findings : []) {
+    const key = (f as { key?: unknown })?.key
+    if (typeof key === 'string') scopes.set(key, allowedNumbers([base, f]))
+  }
+  return scopes
+}
+
 /** Keeps one checked sentence per known finding key, in the model's order. */
 export function checkReview(json: unknown, findings: HistoryFinding[], input: unknown): { key: string; text: string }[] {
   const list = (json as { items?: unknown })?.items
   if (!Array.isArray(list)) return []
   const keys = new Set(findings.map((f) => f.key))
-  const allowed = allowedNumbers(input)
+  const scopes = findingScopes(input)
   const seen = new Set<string>()
   const out: { key: string; text: string }[] = []
   for (const it of list) {
     const key = typeof (it as { key?: unknown })?.key === 'string' ? (it as { key: string }).key : ''
     const text = typeof (it as { text?: unknown })?.text === 'string' ? (it as { text: string }).text.trim() : ''
-    if (!keys.has(key) || seen.has(key) || !text || text.length > MAX_SENTENCE || !numbersAllowed(text, allowed)) continue
+    const allowed = scopes.get(key)
+    if (!keys.has(key) || !allowed || seen.has(key) || !text || text.length > MAX_SENTENCE || !numbersAllowed(text, allowed)) continue
     seen.add(key)
     out.push({ key, text })
   }
@@ -186,13 +201,14 @@ export function checkQuestions(json: unknown, chosen: HistoryFinding[], input: u
   const list = (json as { questions?: unknown })?.questions
   if (!Array.isArray(list)) return []
   const keys = new Set(chosen.map((f) => f.key))
-  const allowed = allowedNumbers(input)
+  const scopes = findingScopes(input)
   const seen = new Set<string>()
   const out: { key: string; text: string }[] = []
   for (const it of list) {
     const key = typeof (it as { key?: unknown })?.key === 'string' ? (it as { key: string }).key : ''
     const text = typeof (it as { text?: unknown })?.text === 'string' ? (it as { text: string }).text.trim() : ''
-    if (!keys.has(key) || seen.has(key) || !text || text.length > 300 || !numbersAllowed(text, allowed)) continue
+    const allowed = scopes.get(key)
+    if (!keys.has(key) || !allowed || seen.has(key) || !text || text.length > 300 || !numbersAllowed(text, allowed)) continue
     seen.add(key)
     out.push({ key, text })
   }

@@ -4,7 +4,18 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAiService } from '../../src/main/ai'
 import { allowedNumbers, numbersAllowed, numbersIn } from '../../src/main/ai/guard'
 import { StandInProvider } from '../../src/main/ai/providers'
-import { ASK_KIND, ASK_PROMPT_VERSION, buildAskInput, CANT_ANSWER, checkAnswer, REVIEW_KIND } from '../../src/main/ai/stage5'
+import {
+  ASK_KIND,
+  ASK_PROMPT_VERSION,
+  buildAskInput,
+  buildQuestionsInput,
+  buildReviewInput,
+  CANT_ANSWER,
+  checkAnswer,
+  checkQuestions,
+  checkReview,
+  REVIEW_KIND
+} from '../../src/main/ai/stage5'
 import { SUMMARY_KIND } from '../../src/main/ai/service'
 import { addMeasurement, AI_KINDS_USING_TIMELINE, buildTimeline } from '../../src/main/services/timeline'
 import { historyReview } from '../../src/main/ai/stage5-service'
@@ -115,6 +126,26 @@ describe('Review my history', () => {
     expect(res.review.findings.find((f) => f.key === keys[1])!.aiText).toBe('Worth asking about.')
     // The model's order goes first.
     expect(res.review.findings[0].key).toBe(keys[1])
+  })
+
+  it('a sentence may use only its own finding\'s numbers, not another finding\'s', () => {
+    const p = ensureDemoProfile(store)
+    const { input, findings } = buildReviewInput(store, p.id, new Date('2026-12-13T12:00:00Z'))
+    const [a, b] = findings
+    const sent = input.findings as { key: string; evidence: { value: string }[] }[]
+    const own = allowedNumbers([{ today: input.today, person: input.person, basedOn: input.basedOn }, sent.find((f) => f.key === a.key)])
+    // A value from the second finding's evidence that the first finding's input does not hold.
+    const borrowed = sent.find((f) => f.key === b.key)!.evidence.flatMap((e) => numbersIn(e.value)).find((n) => n > 2 && !own.has(n))
+    expect(borrowed).toBeDefined()
+    const text = `It was ${borrowed} once.`
+    const kept = checkReview({ items: [{ key: a.key, text }, { key: b.key, text }] }, findings, input)
+    expect(kept.map((k) => k.key)).toEqual([b.key])
+
+    const q = buildQuestionsInput(store, p.id, [a.key, b.key], new Date('2026-12-13T12:00:00Z'))
+    if ('error' in q) throw new Error(q.error)
+    const ask = `Was ${borrowed} worth checking?`
+    const drafts = checkQuestions({ questions: [{ key: a.key, text: ask }, { key: b.key, text: ask }] }, q.chosen, q.input)
+    expect(drafts.map((d) => d.key)).toEqual([b.key])
   })
 
   it('the model never sees the person\'s name', async () => {
