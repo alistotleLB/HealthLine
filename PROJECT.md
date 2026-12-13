@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.9.0 Stage 6 part 2, the Documents library (direction B "Shelves", Ali: "lets  go with design B"), NOT committed (waiting for Ali): shelves by kind with first-page pictures, add by picker or by dropping on a shelf, originals kept byte-for-byte, text read for search (pdf.js / OCR), drawer with page, details, links; edit, link to timeline, remove (own dialog); documents on the Timeline (own row kind and lane; paperclip links on linked entries). 0.8.0 Timeline committed 2026-12-12.
+Works:   0.9.0 Stage 6 part 2, the Documents library (direction B "Shelves", Ali: "lets  go with design B"), committed 2026-12-13 (Ali: "Commit 0.9.0"): shelves by kind with first-page pictures, add by picker or by dropping on a shelf, originals kept byte-for-byte, text read for search (pdf.js / OCR), drawer with page, details, links; edit, link to timeline, remove (own dialog); documents on the Timeline (own row kind and lane; paperclip links on linked entries). 0.8.0 Timeline committed 2026-12-12.
 Broken:  nothing failing: typecheck 0, unit 756 (37 opt-in skipped), e2e 29/29 on the built app.
 Not checked: 200% zoom of #/documents; screen reader on the shelves; a real HEIC photo; a 100-document library (thumbnails are made two at a time, at most 4 originals open); Stage 4 items listed under OPEN.
 Next:    search across everything (results, notes, timeline entries, documents; `src/core/search.ts` is ready for it), then visit PDF, in-app reminders, timeline events in the AI input.
-Waiting on Ali: OK to commit 0.9.0; three open questions (search across everything now or next; date suggested from the document or typed; more kinds); 0.9.0, 0.8.0, 0.7.0 and 0.6.0 checklist results.
+Waiting on Ali: three open questions (search across everything now or next; date suggested from the document or typed; more kinds); 0.9.0, 0.8.0, 0.7.0 and 0.6.0 checklist results.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -251,12 +251,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.9.0 Documents library built and tested, NOT committed (Ali's yes needed). Ali chose design B "Shelves"; his other three questions went unanswered, so the defaults under Decisions ("Documents") were used.
+STATE     0.9.0 Documents library committed (Ali: "Commit 0.9.0"). Ali chose design B "Shelves"; his other three questions went unanswered, so the defaults under Decisions ("Documents") were used.
 CHANGED   Migration 13 (documents, document_pages, document_links); services/documents.ts; core/search.ts; db/demo-documents.ts (four invented PDFs); documents API + IPC + `documents:changed`; DocumentsScreen.tsx (#/documents, #/documents/<id>), components/DocumentDialogs.tsx, lib/docs.ts, lib/documentKinds.ts, styles/documents.css; Timeline: document kind, Documents lane, paperclip links; store deletes of medicines, measurements and events remove their links; docs/ARCHITECTURE.md "Documents library".
 TESTS     typecheck 0; unit 756 (37 skipped); e2e 29/29; screenshots docs/screenshots/stage6-documents-*.png and stage6-timeline-documents-1440.png looked at (1440 and 900 wide); fixed after looking: narrow card text wrapping, oversized drawer page, long search excerpt, empty-state toolbar shown twice.
 OPEN      No single-instance lock (app-wide, older than this): two copies of the app open at once would each read the same document. Profiles are not checked against the active one in main (by design so far, same as every other service). Weight "83 kg" for 83.0 and Stage 4 OPEN items unchanged.
 FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.9.0: 10 findings; 8 confirmed and fixed with tests where testable (remove deleted the record even when Windows kept the file; non-text details erased fields; thumbnails and originals kept open without limit; drawer kept a document hidden by the search; renamed document stayed in search results; overlapping page drawings; excerpt showed a word the title already explained; 9th search word ignored). 2 left as OPEN above (profile check; second app instance).
-NEXT      Ali's yes to commit 0.9.0; then search across everything in a new session.
+NEXT      Search across everything, in a new session.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -285,3 +285,4 @@ NEXT      Ali's yes to commit 0.9.0; then search across everything in a new sess
 - 2026-12-12 Ali: "Lets build B" (N-025). Built the Timeline as 0.8.0: back end and lanes screen by Claude; entry dialogs, chart event lines and measurement chart by two helpers (Opus, medium). Codex review: 10 findings, all fixed with tests. Tests: typecheck 0, unit 742 (37 skipped), e2e 27/27. Nothing committed.
 - 2026-12-12 Ali: "I'll check all those later. commit 0.8, and start the next tasts in a new session". 0.8.0 committed; Stage 6 part 2 handed to a new session.
 - 2026-12-13 Stage 6 part 2 (side session). Three Astra mockups (A list with reader, B shelves, C search first); Ali: "lets  go with design B" (N-026); other questions unanswered, defaults recorded under Decisions. Built the Documents library as 0.9.0. Codex review: 10 findings, 8 fixed, 2 left OPEN. Tests: typecheck 0, unit 756 (37 skipped), e2e 29/29. Nothing committed.
+- 2026-12-13 Ali: "Commit 0.9.0". Committed as 450351d.
