@@ -299,6 +299,13 @@
   padding: 0 var(--s4);
 }
 
+.visit-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s4);
+}
+
 .visit-sheet {
   display: grid;
   gap: var(--s6);

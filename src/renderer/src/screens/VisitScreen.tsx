@@ -3,7 +3,7 @@
 //   with AI off they show in HealthLine's own sentences, which are never put in the lavender AI area.
 // 2 Your questions: the saved, editable, ordered list the Stage 6 visit report will use.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, FileText, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { AiStatus, DoctorQuestion, HistoryFinding, HistoryReview, Profile } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
@@ -26,7 +26,17 @@ function months(n: number): string {
   return n < 1 ? 'under a month' : `${n} mo`
 }
 
-export function VisitScreen({ profile, onOpenHistory, onOpenAsk }: { profile: Profile | null; onOpenHistory: (testId: string) => void; onOpenAsk: () => void }) {
+export function VisitScreen({
+  profile,
+  onOpenHistory,
+  onOpenAsk,
+  onOpenReport
+}: {
+  profile: Profile | null
+  onOpenHistory: (testId: string) => void
+  onOpenAsk: () => void
+  onOpenReport: () => void
+}) {
   const profileId = profile?.id ?? null
   const [load, setLoad] = useState<Load>({ state: 'loading' })
   const [status, setStatus] = useState<AiStatus | null>(null)
@@ -154,9 +164,15 @@ export function VisitScreen({ profile, onOpenHistory, onOpenAsk }: { profile: Pr
           <h1 id="visit-title" className="visit-title" tabIndex={-1} ref={heading}>
             Before your next visit
           </h1>
-          <button type="button" className="link-button" onClick={onOpenAsk}>
-            Ask my records
-          </button>
+          <span className="visit-header-actions">
+            <button type="button" className="link-button" onClick={onOpenAsk}>
+              Ask my records
+            </button>
+            <button type="button" className="btn btn-primary" onClick={onOpenReport}>
+              <FileText aria-hidden="true" size={18} />
+              Prepare visit report
+            </button>
+          </span>
         </header>
 
         {problem && (

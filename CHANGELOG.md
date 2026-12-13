@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.1 (unreleased)
+
+- High and Low are now right for results shown in another unit: a value just outside the lab range no longer reads "In range" after rounding (for example fasting glucose 101 mg/dL with range 70 - 100, shown in mmol/L).
+
+## 0.12.0 (unreleased)
+
+- Visit report: on Before your visit, press Prepare visit report to make a PDF for your doctor with your key changes, exact results with units, medicine changes and your questions.
+- Choose the dates: since your last visit, the last 12 months, or everything. Tick what to include; the page beside the list is the PDF exactly as it will be saved.
+- Save as PDF wherever you like. Values are shown as the lab reported them, calculated values are marked, and nothing in the report can be typed over.
+
 ## 0.11.0 (unreleased)
 
 - Ask my records knows your timeline: ask about your medicines, supplements, symptoms, illnesses, measurements and doctor's notes, such as "Which tests have I had since starting vitamin D?"

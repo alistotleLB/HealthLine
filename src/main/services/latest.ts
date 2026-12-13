@@ -1,6 +1,6 @@
 // Builds the Latest (home) view model. All arithmetic comes from src/core.
 // Only confirmed results on confirmed (non-superseded) reports feed the numbers here.
-import { changeBetween, rangeStatus, robustTrend } from '../../core/calc'
+import { changeBetween, robustTrend } from '../../core/calc'
 import type {
   AiSummary,
   HandResult,
@@ -15,7 +15,7 @@ import type {
   TestDef
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
-import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, toDisplay } from './history'
+import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, reportedStatus, toDisplay } from './history'
 import { withLab } from './labs'
 import { deriveAll, type DerivedResult } from './derived'
 import { baselineChange, unusualOf, verdictInfo } from './insight'
@@ -108,7 +108,7 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
   }
   const measure = shown && !('error' in shown) ? shown.measure : null
   const ref = shown && !('error' in shown) ? shown.ref : refOf(current)
-  const status: RangeStatus = measure ? rangeStatus(measure.value, measure.comparator, ref) : 'unknown'
+  const status: RangeStatus = measure ? reportedStatus(current) : 'unknown'
 
   // Comparable history: confirmed results of the same test that can be shown in this unit by a verified rule,
   // and the same assay method when both results record one.
@@ -135,7 +135,7 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
       collectedAt: r.collectedAt,
       measure: d.measure,
       ref: d.ref,
-      status: rangeStatus(d.measure.value, d.measure.comparator, d.ref),
+      status: reportedStatus(r),
       labName: r.labName
     })
   }
@@ -228,7 +228,6 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
     for (const r of store.listReportResults(rep.id)) {
       if (r.status !== 'confirmed') continue
       const t = testInfo(tests, r)
-      const m = measureOf(r)
       addedByHand.push({
         resultId: r.id,
         reportId: rep.id,
@@ -238,7 +237,7 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
         collectedAt: rep.collectedAt,
         text: r.reportedText,
         unit: r.unit,
-        status: m ? rangeStatus(m.value, m.comparator, refOf(r)) : 'unknown'
+        status: reportedStatus(r)
       })
     }
   }

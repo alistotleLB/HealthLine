@@ -1,0 +1,370 @@
+/* Prepare visit report (Stage 6 part 5, Ali N-028 direction A "Checklist beside page").
+   Left: checklist panel. Right: a grey desk with the PDF page on it. Yellow = ticked / chosen / main action only. */
+
+.vr-status {
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+.vr-page {
+  display: grid;
+  grid-template-columns: minmax(380px, 520px) minmax(0, 1fr);
+  gap: var(--s5);
+  max-width: 1440px;
+  margin: 0 auto;
+  /* Both columns scroll on their own so the page and the checklist stay side by side. */
+  height: calc(100vh - var(--header-height) - 44px);
+  min-height: 520px;
+}
+
+/* ---------- Checklist ---------- */
+
+.vr-list {
+  overflow-y: auto;
+  padding: var(--s4) var(--s5) var(--s6);
+}
+
+.vr-back {
+  gap: var(--s1);
+  margin-left: calc(-1 * var(--s1));
+  font-weight: 500;
+}
+
+.vr-title {
+  margin: var(--s2) 0 var(--s2);
+  font-size: var(--fs-title);
+  font-weight: 700;
+  outline-offset: 4px;
+}
+
+.vr-intro {
+  margin: 0 0 var(--s4);
+  color: var(--muted);
+}
+
+.vr-range {
+  display: grid;
+  gap: var(--s3);
+  padding-bottom: var(--s4);
+  margin-bottom: var(--s3);
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.vr-range-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3) var(--s4);
+}
+
+.vr-label {
+  min-width: 96px;
+  font-weight: 600;
+}
+
+.vr-range-button {
+  font-variant-numeric: tabular-nums;
+}
+
+.vr-range-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4);
+  padding-left: calc(96px + var(--s4));
+}
+
+.vr-range-days label {
+  display: grid;
+  gap: var(--s1);
+  font-size: var(--fs-caption);
+  font-weight: 600;
+}
+
+.vr-range-days input {
+  min-height: var(--target);
+  padding: 0 var(--s2);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--fs-body);
+}
+
+.vr-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  padding-left: calc(96px + var(--s4));
+}
+
+.vr-preset {
+  background: var(--panel);
+  border-color: var(--rule-strong);
+  font-weight: 500;
+}
+
+.vr-preset:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.vr-preset.is-on,
+.vr-preset.is-on:hover {
+  background: var(--signal);
+  border-color: var(--signal-edge);
+  font-weight: 600;
+}
+
+.vr-visit-note {
+  margin: 0;
+  padding-left: calc(96px + var(--s4));
+}
+
+.vr-section {
+  margin-top: var(--s3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+
+.vr-section-head {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s2) var(--s2) var(--s3);
+  background: var(--sunken);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.vr-section-title {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-value);
+  font-weight: 700;
+}
+
+.vr-count {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vr-section-body {
+  padding: var(--s1) var(--s3) var(--s2);
+}
+
+.vr-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.vr-items li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.vr-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s3);
+  min-height: var(--target);
+  padding: var(--s2) 0;
+  cursor: pointer;
+}
+
+.vr-item-test {
+  align-items: center;
+}
+
+.vr-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vr-evidence {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.vr-ai {
+  flex: none;
+  padding: 1px var(--s2);
+  background: var(--ai-pale);
+  border-radius: var(--radius-sm);
+}
+
+.vr-calc {
+  display: inline-block;
+  margin-left: var(--s2);
+  padding: 0 var(--s1);
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  font-size: var(--fs-caption);
+  color: var(--muted);
+}
+
+.vr-values {
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.vr-day {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vr-check {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--signal);
+  cursor: pointer;
+}
+
+.vr-section-head .vr-check {
+  margin: 0;
+}
+
+.vr-check-gap {
+  width: 18px;
+}
+
+.vr-more {
+  margin-top: var(--s1);
+}
+
+.vr-empty {
+  margin: var(--s2) 0;
+  color: var(--muted);
+}
+
+/* ---------- Preview ---------- */
+
+.vr-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--track);
+  border-radius: var(--radius);
+}
+
+.vr-toolbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s4) var(--s5) var(--s2);
+}
+
+.vr-pager {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+}
+
+.vr-page-btn {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+.vr-page-count {
+  min-width: 96px;
+  text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.vr-save {
+  justify-self: end;
+}
+
+.vr-status-row {
+  min-height: 24px;
+  padding: 0 var(--s5);
+  text-align: center;
+  color: var(--muted);
+}
+
+.vr-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s3);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.vr-saved .link-button {
+  gap: var(--s1);
+}
+
+.vr-problem {
+  margin: var(--s2) var(--s5) 0;
+  padding: var(--s2) var(--s3);
+  background: var(--alarm-pale);
+  color: var(--alarm);
+  border-radius: var(--radius-sm);
+}
+
+.vr-problem .link-button {
+  color: var(--alarm);
+}
+
+.vr-paper-area {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: var(--s3) var(--s6) var(--s6);
+}
+
+.vr-paper {
+  display: block;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(17, 19, 21, 0.12), 0 6px 20px rgba(17, 19, 21, 0.1);
+}
+
+.vr-paper.is-updating {
+  opacity: 0.7;
+}
+
+.vr-making {
+  margin-top: var(--s8);
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vr-paper {
+    transition: opacity 150ms ease-out;
+  }
+}
+
+/* Narrow windows and large text: one column, the page under the checklist. */
+@media (max-width: 1100px) {
+  .vr-page {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    min-height: 0;
+  }
+  .vr-list {
+    overflow: visible;
+  }
+  .vr-paper-area {
+    overflow: visible;
+  }
+}
+
+@media (max-width: 560px) {
+  .vr-range-days,
+  .vr-presets,
+  .vr-visit-note {
+    padding-left: 0;
+  }
+  .vr-toolbar {
+    grid-template-columns: auto 1fr;
+  }
+  .vr-pager {
+    grid-column: 1;
+  }
+}

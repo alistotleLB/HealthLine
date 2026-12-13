@@ -40,7 +40,10 @@ import type {
   DocumentLinkRef,
   DocumentsView,
   DocumentSearchHit,
-  SearchView
+  SearchView,
+  VisitData,
+  VisitSaveResult,
+  VisitSelection
 } from './types'
 
 export interface HealthlineApi {
@@ -200,6 +203,17 @@ export interface HealthlineApi {
     /** Every item matching every word typed (case and accents ignored; numbers as whole numbers). Empty query: no hits. */
     everything(profileId: string, query: string): Promise<SearchView>
   }
+  /** Stage 6 part 5: the doctor-visit report. Values are always rebuilt in main; the renderer only sends what is ticked. */
+  visit: {
+    /** Everything that can go in the report, with HealthLine's values (display units) and the date presets. */
+    data(profileId: string): Promise<VisitData>
+    /** The PDF exactly as it would be saved, for the page preview. */
+    preview(profileId: string, selection: VisitSelection): Promise<ArrayBuffer>
+    /** Native save dialog, then writes the PDF. Refused when nothing is ticked. */
+    save(profileId: string, selection: VisitSelection): Promise<VisitSaveResult>
+    /** Opens File Explorer at the report saved last. */
+    showSaved(): Promise<void>
+  }
 }
 
 export const IPC = {
@@ -282,7 +296,11 @@ export const IPC = {
   documentsOriginal: 'documents:original',
   documentsSearch: 'documents:search',
   documentsChanged: 'documents:changed', // main -> renderer event
-  searchEverything: 'search:everything'
+  searchEverything: 'search:everything',
+  visitData: 'visit:data',
+  visitPreview: 'visit:preview',
+  visitSave: 'visit:save',
+  visitShowSaved: 'visit:showSaved'
 } as const
 
 declare global {

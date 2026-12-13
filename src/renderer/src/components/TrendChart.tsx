@@ -7,6 +7,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { bracketPath, chartScale, lineRuns, trendMarkerKind, trendZoneStops } from '../../../core/chart'
 import { concernEdges, type ZoneTone } from '../../../core/concern'
+import { drawnValue, EDGE_NUDGE } from '../../../core/ruler'
 import type { HistoryPoint, RefRange } from '../../../shared/types'
 import { fmtDate, fmtValue, isoParts, isoTime, monthShort } from '../lib/format'
 
@@ -61,6 +62,9 @@ export function TrendChart({
   const t1 = Math.max(...times)
   const px = (t: number): number => (t1 === t0 ? M.left + iw / 2 : M.left + ((t - t0) / (t1 - t0)) * iw)
   const py = (v: number): number => M.top + (1 - (v - y0) / (y1 - y0)) * ih
+  // A point measured against the drawn range sits on the side its status says, even where rounding puts it on an edge.
+  const sameRange = (r: RefRange | null): boolean => !!r && !!refRange && r.low === refRange.low && r.high === refRange.high
+  const dv = points.map((p) => (sameRange(p.ref) ? drawnValue(p.measure.value, p.status, p.ref, (y1 - y0) * EDGE_NUDGE) : p.measure.value))
 
   const zones = trendZoneStops(
     refRange,
@@ -90,7 +94,7 @@ export function TrendChart({
   }
 
   const line = lineRuns(points.map((p) => p.measure))
-    .map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${px(times[i]).toFixed(1)} ${py(points[i].measure.value).toFixed(1)}`).join(' '))
+    .map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${px(times[i]).toFixed(1)} ${py(dv[i]).toFixed(1)}`).join(' '))
     .join(' ')
   const description =
     `${testName}, ${points.length} ${points.length === 1 ? 'result' : 'results'}: ` +
@@ -127,7 +131,7 @@ export function TrendChart({
         {line && <path d={line} fill="none" stroke="var(--signal-edge)" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />}
         {points.map((p, i) => {
           const cx = px(times[i])
-          const cy = py(p.measure.value)
+          const cy = py(dv[i])
           const out = p.status === 'high' || p.status === 'low'
           const isLast = i === last
           const marker = trendMarkerKind(p.measure.comparator)

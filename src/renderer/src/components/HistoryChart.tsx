@@ -7,6 +7,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { bracketPath, chartScale, lineRuns, trendMarkerKind, trendZoneStops } from '../../../core/chart'
 import { concernEdges, type ZoneTone } from '../../../core/concern'
+import { drawnValue, EDGE_NUDGE } from '../../../core/ruler'
 import type { HistoryPointDetail, Measure, RefRange } from '../../../shared/types'
 import { fmtDate, fmtValue, isoParts, isoTime, monthShort, statusWords } from '../lib/format'
 
@@ -199,6 +200,8 @@ export function HistoryChart({
   const T = M.top + evH
   const px = (t: number): number => (t1 === t0 ? M.left + iw / 2 : M.left + ((t - t0) / (t1 - t0)) * iw)
   const py = (v: number): number => T + (1 - (v - y0) / (y1 - y0)) * ih
+  // Each point sits on the side of its own range that its status says, even where rounding puts it on an edge.
+  const dv = points.map((p) => drawnValue(p.measure.value, p.status, p.ref, (y1 - y0) * EDGE_NUDGE))
   const xs = times.map(px)
   const evX = shown.map(({ a }) => Math.round(px(Math.max(a, t0))) + 0.5)
   const evLayout = layoutEventLabels(evX, shown.map(({ e }) => e.label), width)
@@ -234,7 +237,7 @@ export function HistoryChart({
     lineRuns(points.map((p) => p.measure)),
     points.map((p) => p.segment)
   )
-    .map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${xs[i].toFixed(1)} ${py(points[i].measure.value).toFixed(1)}`).join(' '))
+    .map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${xs[i].toFixed(1)} ${py(dv[i]).toFixed(1)}`).join(' '))
     .join(' ')
 
   const selIndex = Math.max(0, points.findIndex((p) => p.resultId === selectedId))
@@ -342,7 +345,7 @@ export function HistoryChart({
         {line && <path d={line} fill="none" stroke="var(--signal-edge)" strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />}
         {points.map((p, i) => {
           const cx = xs[i]
-          const cy = py(p.measure.value)
+          const cy = py(dv[i])
           const out = p.status === 'high' || p.status === 'low'
           const sel = i === selIndex && selectedId !== null
           const marker = trendMarkerKind(p.measure.comparator)

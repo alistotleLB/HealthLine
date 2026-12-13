@@ -119,6 +119,12 @@ const api: HealthlineApi = {
   },
   search: {
     everything: (profileId, query) => call(IPC.searchEverything, profileId, query)
+  },
+  visit: {
+    data: (profileId) => call(IPC.visitData, profileId),
+    preview: (profileId, selection) => call(IPC.visitPreview, profileId, selection),
+    save: (profileId, selection) => call(IPC.visitSave, profileId, selection),
+    showSaved: () => call(IPC.visitShowSaved)
   }
 }
 

@@ -4,7 +4,7 @@
 import { changeBetween, rangeStatus, robustTrend } from '../../core/calc'
 import { DERIVED } from '../../core/derived'
 import { convertMeasure, convertRange, normaliseUnit, unitChoices } from '../../core/units'
-import type { ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RefRange, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
+import type { ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RangeStatus, RefRange, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
 import { CALC_PREFIX, deriveAll, isDerivedId, type DerivedResult } from './derived'
 import { unusualOf, verdictInfo } from './insight'
 import type { StoredResult, Store } from '../db/store'
@@ -27,6 +27,16 @@ export function refOf(r: StoredResult): RefRange | null {
 export function measureOf(r: StoredResult): Measure | null {
   if (r.value === null || !Number.isFinite(r.value)) return null
   return { value: r.value, comparator: r.comparator, unit: r.unit ?? '', decimals: r.valueDecimals ?? printedDecimals(r.reportedText, r.value) }
+}
+
+/**
+ * High, Low or In range from the result as reported: its own value, unit and range, unrounded. Every screen uses this,
+ * never the value and range after conversion, which are rounded for display: 101 mg/dL against 70 - 100 is high, yet
+ * shown in mmol/L both round to 5.6.
+ */
+export function reportedStatus(r: StoredResult): RangeStatus {
+  const m = measureOf(r)
+  return m ? rangeStatus(m.value, m.comparator, refOf(r)) : 'unknown'
 }
 
 const canon = (u: string | null | undefined): string => (u ? (normaliseUnit(u) ?? u.trim()) : '')
@@ -122,7 +132,7 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
       ...base,
       measure: shown.measure,
       ref: shown.ref,
-      status: rangeStatus(shown.measure.value, shown.measure.comparator, shown.ref),
+      status: reportedStatus(r),
       conversion: shown.conversion
     })
   }

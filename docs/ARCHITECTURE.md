@@ -210,6 +210,14 @@ equations, enzyme IU/L = U/L and U/L to ukat/L for the tests in `ENZYME_TESTS` o
 (`NO_RULES`: Lp(a), prolactin, insulin) whose error says why. Every rule cites its source in the rule and in
 CONVERSIONS.md.
 
+**High / Low / In range** always comes from the result as reported: `history.reportedStatus(r)` runs `rangeStatus`
+on its own value, unit and range, unrounded. Latest, history, All results, Compare, findings (via history), the AI
+input and the visit report all use it, never the converted value and range, which are rounded for display (fasting
+glucose 101 mg/dL against 70 - 100 is high, yet in mmol/L both round to 5.6). Drawing follows the status:
+`core/ruler.ts` `drawnValue` places a value that reaches an edge only by rounding `EDGE_NUDGE` (1.5% of the track or
+chart height) beyond it, or on it for an in-range value rounded past it; the ruler and both trend charts use it
+(TrendChart only for points whose range is the one drawn).
+
 ### Lab names (N-020, `core/labs.ts`, `services/labs.ts`)
 
 A report is filed under `store.labFor(printed)`: a spelling Ali edited or merged (`lab_names`), else a known lab with
@@ -360,6 +368,38 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   box opens the Search page; later letters typed before it has opened replace the address (`location.replace`)
   and the page adopts them, so no keystroke is lost. Hidden on the Search page. Ctrl+F (App) opens Search from any
   screen, or returns to its box; it does nothing while a dialog is open or on Add by hand (unsaved rows).
+
+## Visit report (Stage 6 part 5; Ali N-028, direction A "Checklist beside page")
+
+- Screen `#/visit/report` (`renderer/src/screens/VisitReportScreen.tsx`), opened by "Prepare visit report" on Before your
+  visit. Left: date range (presets "Since last visit", "12 months", "All", or two dates) and a checklist of key changes,
+  results by test, medicine changes and questions. Right: the PDF itself, drawn with pdf.js, page by page.
+- Data (`main/services/visit.ts` `buildVisitData`): every confirmed result per series exactly as All results shows it
+  (`sheets.ts` `seriesOf`/`shown`: display unit by verified rule, else its own unit; calculated series `calc:<test>`
+  marked); findings from `historyReview` (the AI wording only while current, else HealthLine's own sentence; AI lines
+  get a `*` and a note in the PDF); medicine and supplement starts, dose changes and stops from the Timeline; the
+  questions list. "Since last visit" = the newest doctor's note or visit-note document dated before today.
+- Accuracy rules (from the Codex review): a value's High/Low flag is worked out from the result as reported
+  (`reportedStatus`, as on every screen; see Units); with no range in the value's unit the printed range and the lab's own flag ("Lab: H") are shown; the AI
+  wording of a finding is used only if every number in it belongs to that finding (`aiWordingFits`), because the
+  Stage 5 review guard pools numbers across findings; untouched AI-drafted questions get a `*` and "Drafted by AI";
+  two reports on one day show their collection times in the column heading.
+- Picking (`core/visit.ts`, pure, unit-tested): items whose day is inside the range (a finding by its newest result);
+  tests in a key change or outside the lab range listed first and ticked by default (every test when none is); one
+  column per confirmed report, at most 4 per table, newest table first ("Earlier results" after); a test printed twice
+  on one report shows both values; each row's range and flag are its newest value's in that table. Changing the range
+  resets the ticks for that range; question ticks are kept.
+- Values never come from the renderer: it sends only the range and the ticked ids (`visit.preview` / `visit.save`);
+  main rebuilds the data, picks and renders `services/visit-html.ts` (escaped text, CSP with no script), prints it in a
+  hidden sandboxed window with no preload (`main/visit-pdf.ts`, `printToPDF` A4, one print at a time, window destroyed
+  after each), with Inter embedded from `@fontsource/inter` and the footer "Values as reported by the lab. Calculated
+  values marked. This report does not diagnose." plus "Page x of y". Save goes through the native save dialog
+  (`showOverwriteConfirmation`); the screen then says what was saved and offers "Show in folder" (the last saved file
+  only). Nothing ticked: Save is off. The checklist is inert while a save runs, so the saved file matches the ticks.
+- Shared formatting (`fmtValue`, `unitLabel`, `rangeText`) moved to `core/format.ts` so the PDF prints values exactly
+  like the screens; `renderer/src/lib/format.ts` re-exports them.
+- Tests: `tests/unit/visit.test.ts`; `tests/e2e/stage6-visit-report.spec.ts` saves two PDFs (the save dialog is answered
+  by replacing `dialog.showSaveDialog` in the test) and reads their text back with pdf.js.
 
 ## Database migrations (`src/main/db/database.ts`)
 

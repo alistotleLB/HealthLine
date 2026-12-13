@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.11.0 Stage 6 part 4 (not committed): Ask my records gets the timeline (medicines with doses, measurements, symptoms, illnesses, doctor's notes, document titles), cites entries as chips that open them on the Timeline, and marks answers outdated when the timeline changes. 0.10.0 search committed 2026-12-13; 0.9.0 Documents; 0.8.0 Timeline.
-Broken:  nothing failing: typecheck 0, unit 777 (37 opt-in skipped), e2e 31/31 on the built app.
-Not checked: real-model run of the new Ask prompt (v3); screen reader on the timeline chips; earlier items (Search screen reader, 100-document library, 200% zoom of #/documents, real HEIC, Stage 4 OPEN items).
-Next:    build the visit report in direction A "Checklist beside page", then reminders in direction A "Strip on Latest" (N-028), in a new session.
-Waiting on Ali: 0.11.0 checklist; 0.10.0, 0.9.0, 0.8.0, 0.7.0, 0.6.0 checklist results; two open Documents questions.
+Works:   0.12.1 (not committed): High/Low/In range from the reported value on every screen (converted values no longer flip at a rounded edge). 0.12.0 Stage 6 part 5 (not committed): Prepare visit report (#/visit/report, direction A): date range presets, checklist of key changes, results, medicine changes and questions, live preview of the real PDF, Save as PDF. 0.11.0 timeline in Ask my records committed (236b599).
+Broken:  nothing failing: typecheck 0, unit 793 (37 opt-in skipped), e2e 32/32 on the built app. Stage 2 "add results by hand" failed once in a full run ("2 to check", expected 1) and passed alone: flaky.
+Not checked: the visit report with a real AI review (AI wording and its * mark seen only in unit tests); screen reader on the checklist; real printing on paper. Earlier: real-model run of Ask prompt v3, Search screen reader, 100-document library, real HEIC.
+Next:    reminders in direction A "Strip on Latest" (N-028), in a new session. Follow-up: Stage 5 review guard pools numbers across findings.
+Waiting on Ali: 0.12.0 + 0.12.1 checklist and commit; 0.11.0, 0.10.0, 0.9.0, 0.8.0, 0.7.0, 0.6.0 checklist results; two open Documents questions.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -109,6 +109,15 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
   - A timeline or document change marks only Ask answers outdated and moves only the Ask data version, so a summary being written meanwhile is not wrongly marked.
   - Settings now says Ask my records also sends the timeline to Anthropic.
 
+- Visit report (Claude, 2026-12-13, 0.12.0; details in docs/ARCHITECTURE.md):
+  - The preview is the PDF itself (made by main with printToPDF, drawn with pdf.js), not an HTML imitation. Why: "preview and edit the selection first" (BUILD.md) is only honest if the page shown is the file saved.
+  - The renderer sends only the range and ticked ids; main rebuilds every value from the store for preview and save. Why: values are never editable, only included or left out.
+  - Default ticks: every key change, medicine change and question; the tests in a key change or outside the lab range (every test when none is). Changing the range resets the ticks for it, except questions. Guess, cheap to change.
+  - "12 months" (default) = the same day a year ago to today; "Since last visit" = the newest doctor's note or visit-note document before today (off when there is none); "All" = the first result or medicine change.
+  - A key change belongs to a range by its newest result, and prints its whole sentence (it can name earlier values), exactly as the checklist shows it. Why: the chosen mockup does the same ("126 to 38 over 29 months" in a 12-month report). Codex flagged it; kept.
+  - At most 4 report dates per table; more go into "Earlier results" tables, newest first. Why: values with units must fit A4 portrait.
+  - AI wording appears only when current and when all its numbers belong to that finding; AI lines and untouched AI-drafted questions carry a * with a note. Why: BUILD.md "Label every AI output as AI-generated".
+
 ## How to build and run
 Build: `npm run build`
 Run:   `npm.cmd start` (builds, then opens the app); `npm run dev` for development
@@ -128,10 +137,11 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 ## Tests and targets         (targets set before the work; change only under Target changes)
 | Test | How to run | Target | Set by | Status |
 |------|------------|--------|--------|--------|
-| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-13 (0.10.0) |
-| Unit tests | `npm run test:unit` | all pass | Claude | PASS 767 (37 opt-in skipped) 2026-12-13 |
-| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 30/30 2026-12-13 |
+| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-13 (0.12.0) |
+| Unit tests | `npm run test:unit` | all pass | Claude | PASS 793 (37 opt-in skipped) 2026-12-13 (0.12.0) |
+| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 32/32 2026-12-13 (0.12.0) |
 | Documents library (store, read, search, links, remove) | `npx vitest run tests/unit/documents.test.ts`; screen: `npx playwright test tests/e2e/stage6-documents.spec.ts` (after `npm run build`) | all pass; original byte-for-byte; photo read by OCR in the built app | Claude | PASS 14/14 and 2/2 2026-12-13 |
+| Visit report (picking, data, printed page, save) | `npx vitest run tests/unit/visit.test.ts`; screen and PDF: `npx playwright test tests/e2e/stage6-visit-report.spec.ts` (after `npm run build`) | all pass; values and units as All results; flags from the reported unit; PDF text read back; Inter embedded | Claude | PASS 16/16 and 1/1 2026-12-13 |
 | Search across everything | `npx vitest run tests/unit/search.test.ts`; screen: `npx playwright test tests/e2e/stage6-search.spec.ts` (after `npm run build`) | all pass; only confirmed results; whole numbers; header one row at 1440 | Claude | PASS 11/11 and 1/1 2026-12-13 |
 | Conversion pairs (BUILD.md s3) | `npx vitest run tests/unit/units.test.ts` | all pass | Ali | PASS 2026-12-11 (conventional to SI exact; SI creatinine back shows 1.00) |
 | Extraction accuracy, text PDFs (BUILD.md s8) | `npx vitest run tests/unit/extract-accuracy.test.ts` | 0 missed, 0 unflagged wrong | Ali | PASS 2026-12-11: tune 9 reports/110 rows 0/0/2 sent to review needlessly/100%; holdout h01+h06 first blind run 0 missed, 12 unflagged wrong (merged header columns), after a general fix 0/0/2/100% (holdout no longer fully unseen) |
@@ -170,6 +180,14 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 - 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
 
 ### Ali's checklists
+0.12.0 Visit report (open with `npm.cmd start`, demo profile):
+1. Press "Ask my records", then "Before your visit" -> press the yellow "Prepare visit report" button at the top right.
+2. The left side lists Key changes, Results, Medicine changes and Your questions with tick boxes; "12 months" is chosen; the right side shows the A4 page. Untick a test -> the page redraws without it a moment later.
+3. Press "All" -> older reports go into an "Earlier results" table; use the arrows above the page to see page 2. Press "Since last visit" -> only your questions are left (nothing new since Dr Saliba on 3 Dec 2026).
+4. Add a question on Before your visit first if the list is empty, then press "Save as PDF", choose a folder -> the screen says "Saved …"; "Show in folder" opens it. Open the PDF: values with units, the "Calculated" marks, the footer "Values as reported by the lab…" and "Page 1 of N".
+5. Check a few numbers in the PDF against All results.
+6. Tell me if you're happy for me to commit 0.12.0.
+
 0.10.0 Search across everything (open with `npm.cmd start`, demo profile):
 1. Look at the header: at full screen on a wide monitor there is a "Search everything" box left of your name; in a smaller window a magnifier button. The header should still be one row.
 2. Type "vitamin d" in the box (or press the magnifier, or Ctrl+F, then type) -> the Search page fills in: Vitamin D, 25-OH with its three low results, the vitamin D3 supplement, two doctor's notes and two documents, with your words marked in yellow.
@@ -265,7 +283,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-025 | 2026-12-12 | Timeline mockups (A departures board / B lanes / C chart with events): "Lets build B" | done 0.8.0 (not yet checked by Ali) |
 | N-026 | 2026-12-13 | Documents mockups (A list with reader / B shelves / C search first): "lets  go with design B" (other questions on search, adding and kinds not answered; safe defaults used, see Decisions) | built 0.9.0 (not yet checked by Ali) |
 | N-027 | 2026-12-13 | Where search lives: "Both (Recommended)" (a box in the header on every screen, opening a Search page that fills in as you type, with Ctrl+F) | done 0.10.0, committed (not yet checked by Ali; below 1600 px wide the header shows a magnifier button instead of the box) |
-| N-028 | 2026-12-13 | Visit report mockups: "A · Checklist beside page"; reminders mockups: "A · Strip on Latest"; "Commit 0.11.0" | committed 0.11.0; visit report A and reminders A to build (keep "Overdue" out of the lab-flag column) |
+| N-028 | 2026-12-13 | Visit report mockups: "A · Checklist beside page"; reminders mockups: "A · Strip on Latest"; "Commit 0.11.0" | committed 0.11.0; visit report A built 0.12.0 (not yet checked by Ali); reminders A to build (keep "Overdue" out of the lab-flag column) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -277,12 +295,13 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.11.0 Stage 6 part 4, timeline in Ask my records, committed (Ali: "Commit 0.11.0"). Ali chose visit report A "Checklist beside page" and reminders A "Strip on Latest" (N-028).
-CHANGED   ai/stage5.ts (ASK_PROMPT_VERSION 3, timelineInput, prompt, checkAnswer with evidence-scoped numbers, cause-word and refusal checks, CANT_ANSWER); stage5-service.ts (entries, Ask-only data version, old answers load); services/timeline.ts + documents.ts (changes mark Ask outdated); db/store.ts (markAiOutdated kinds, aiDataVersion kind); providers.ts (stand-in "since starting"); shared/types.ts (AskAnswer.entries, entryKeys, basedOnEntries, AskEntry); AskScreen.tsx (entry chips, timeline-only profiles can ask, outdated refreshed on return); lib/timelineKinds.ts (shared kind words/icons); SettingsScreen.tsx (privacy line); tests (5+5 unit, e2e stage6-ask-timeline); ARCHITECTURE, CHANGELOG, package.json 0.11.0; docs/mockups/stage6-visit-*, stage6-reminders-*, brief.
-TESTS     typecheck 0; unit 777 (37 skipped); e2e 31/31 on the built app after the review fixes; screenshot stage6-ask-timeline-1440 looked at.
-OPEN      Ask conversation answers older than the newest 20 don't pick up "outdated" while the conversation is open (Codex #6, minor). Explain this report / Review / Questions don't use the timeline. Older: no profile check in main; header links leave Add by hand without asking; no single-instance lock; weight "83 kg" for 83.0.
-FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.11.0: 8 findings, 7 fixed (privacy wording + document authors left out; cause words checked in code; unchecked "can't answer" advice; numbers pooled across all records; timeline-only profiles couldn't ask; timeline edits staled in-flight summaries; stand-in picked the wrong medicine), 1 left OPEN (#6). Mockup notes: reminders A puts "Overdue" in the lab-flag column and B colours "Later" green: both would break one colour = one meaning; fix whichever is chosen.
-NEXT      New session: build the visit report (direction A, docs/mockups/stage6-visit-a.png; reads the Stage 5 questions list), then reminders (direction A, stage6-reminders-a.png).
+STATE     0.12.0 Stage 6 part 5, the doctor-visit report (direction A "Checklist beside page"), built and tested, plus 0.12.1 (converted-flag fix, side session); NOT committed (Ali's yes needed).
+0.12.1    Statuses come from `history.reportedStatus(r)` (own value, unit and range, unrounded) in history.ts, latest.ts (rows, history, added by hand), sheets.ts (All results, Compare), ai/input.ts and services/visit.ts; findings inherit it from history. New `core/ruler.ts` `drawnValue` + `EDGE_NUDGE`: the ruler, HistoryChart and TrendChart draw a value that reaches an edge only by rounding on the side its status says. Test: tests/unit/reported-status.test.ts (glucose 101 mg/dL / 70-100 in mmol/L is high on Latest, history, All results, Compare, findings, visit report; drawing). Not looked at on screen (no screenshot of a 5.6-on-5.6 row).
+CHANGED   new: core/visit.ts (picking), core/format.ts (fmtValue/unitLabel/rangeText moved from renderer lib/format.ts, re-exported there), main/services/visit.ts (data), main/services/visit-html.ts (A4 page), main/visit-pdf.ts (printToPDF, save dialog, fonts), renderer screens/VisitReportScreen.tsx + styles/visit-report.css, tests/unit/visit.test.ts, tests/e2e/stage6-visit-report.spec.ts, docs/screenshots/stage6-visit-report-*.png. Changed: shared/types.ts + api.ts (visit.*), ipc.ts, preload, sheets.ts (seriesOf/shown exported), VisitScreen.tsx (button), App.tsx (route), lib/pdf.ts (loadPdfBytes), dev fixture, ARCHITECTURE, CHANGELOG, package.json 0.12.0.
+TESTS     full npm test: typecheck 0, unit 793 (37 skipped), e2e 32/32; visit unit 16/16, visit e2e 1/1; screenshots at 1440, 900, 200% and empty looked at; saved PDFs looked at (12 months, All with 2 pages).
+OPEN      Pre-existing, outside this piece: the Stage 5 review guard (ai/stage5.ts checkReview) accepts numbers from any finding. Stage 2 "add results by hand" e2e is flaky in the full run. Older: Ask answers beyond the newest 20 don't refresh "outdated"; no profile check in main; no single-instance lock.
+FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.12.0: 10 findings. Fixed 8: flags from the reported unit; AI wording checked per finding; long finding keys refused by IPC (limit 300 -> 5000); lab flag and printed range kept; save could use ticks changed while printing (checklist inert while saving, "Saved" cleared on change); same-day columns get times; failed preview says it is out of date and dims; pending preview freed on leaving; AI-drafted questions marked. Kept 1 (key change sentence may name values before the range; matches the mockup). Half of #8 kept: Save stays on after a failed preview because Save rebuilds from the store.
+NEXT      Ali's 0.12.0 + 0.12.1 checklist and commit; then a new session for reminders (direction A, docs/mockups/stage6-reminders-a.png).
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -316,3 +335,5 @@ NEXT      New session: build the visit report (direction A, docs/mockups/stage6-
 - 2026-12-13 Ali: "commit". 0.10.0 committed as 20d8cb9.
 - 2026-12-13 Stage 6 part 4: timeline in Ask my records built as 0.11.0; Astra made 3 visit-report and 3 reminder mockups. Codex review: 8 findings, 7 fixed, 1 OPEN. Tests: typecheck 0, unit 777 (37 skipped), e2e 31/31. Not committed.
 - 2026-12-13 Ali chose visit report "A · Checklist beside page" and reminders "A · Strip on Latest"; "Commit 0.11.0".
+- 2026-12-13 Stage 6 part 5: doctor-visit report built as 0.12.0 (direction A). Codex review: 10 findings, 8 fixed, 1 kept by design, 1 half kept; found a pre-existing converted-flag bug elsewhere (OPEN). Tests: typecheck 0, unit 793 (37 skipped), e2e 32/32. Not committed.
+- 2026-12-13 0.12.1 (side session): High/Low/In range from the reported value (own unit, unrounded) on Latest, history, All results, Compare, findings, AI input and visit report (`reportedStatus`); ruler and trend charts draw a value rounded onto an edge on its status's side (`drawnValue`). Tests: typecheck 0, unit 796 (37 skipped), e2e 32/32. Not committed.

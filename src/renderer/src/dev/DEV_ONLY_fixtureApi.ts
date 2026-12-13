@@ -952,6 +952,17 @@ export function createDevFixtureApi(): HealthlineApi {
         documentsReading: 0
       })
     },
+    // Preview only: the visit report needs the main process to print; it is checked against the built app.
+    visit: {
+      data: async () => {
+        throw new Error('The visit report needs the desktop app.')
+      },
+      preview: async () => {
+        throw new Error('The visit report needs the desktop app.')
+      },
+      save: async () => ({ kind: 'cancelled' }),
+      showSaved: async () => {}
+    },
     // Preview only: the Stage 4 screens are checked against the built app, not the fixture.
     allResults: { get: async () => null },
     compare: { get: async () => null },

@@ -39,6 +39,9 @@ import {
   updateSpan
 } from './services/timeline'
 import { readPageImage } from './services/pages'
+import { buildVisitData } from './services/visit'
+import { htmlToPdf, saveVisitPdf, showSavedVisitPdf, visitHtml } from './visit-pdf'
+import type { VisitSelection } from '../shared/types'
 import {
   addDocuments,
   buildDocuments,
@@ -57,6 +60,23 @@ import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
 
 let store: Store | null = null
+
+/** The ticks sent for the visit report: two days and four lists of ids (the values themselves never come from here). */
+function visitSelection(v: unknown): VisitSelection {
+  const o = (v ?? {}) as Record<string, unknown>
+  const ids = (x: unknown, what: string): string[] => {
+    if (!Array.isArray(x) || x.length > 2000 || !x.every((i) => typeof i === 'string' && i.length > 0 && i.length <= 5000)) throw new Error(`${what} must be a list of ids.`)
+    return x as string[]
+  }
+  return {
+    from: text(o.from, 'The first day', 10),
+    to: text(o.to, 'The last day', 10),
+    findings: ids(o.findings, 'Key changes'),
+    tests: ids(o.tests, 'Tests'),
+    medicines: ids(o.medicines, 'Medicine changes'),
+    questions: ids(o.questions, 'Questions')
+  }
+}
 
 /** The store, opened once at userData (HEALTHLINE_DATA_DIR overrides userData in index.ts). */
 export function getStore(): Store {
@@ -258,4 +278,13 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.documentsOriginal, (_e, id: unknown) => documentOriginal(s, id))
   ipcMain.handle(IPC.documentsSearch, (_e, profileId: unknown, query: unknown) => searchDocuments(s, profileId, query))
   ipcMain.handle(IPC.searchEverything, (_e, profileId: unknown, query: unknown) => searchEverything(s, profileId, query))
+  ipcMain.handle(IPC.visitData, (_e, profileId: unknown) => buildVisitData(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.visitPreview, async (_e, profileId: unknown, selection: unknown) => {
+    const pdf = await htmlToPdf(visitHtml(s, text(profileId, 'Profile id'), visitSelection(selection)).html)
+    return pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength)
+  })
+  ipcMain.handle(IPC.visitSave, (e, profileId: unknown, selection: unknown) =>
+    saveVisitPdf(s, text(profileId, 'Profile id'), visitSelection(selection), BrowserWindow.fromWebContents(e.sender))
+  )
+  ipcMain.handle(IPC.visitShowSaved, () => showSavedVisitPdf())
 }

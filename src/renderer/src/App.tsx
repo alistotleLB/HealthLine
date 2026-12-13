@@ -18,6 +18,7 @@ import { StyleTile } from './screens/StyleTile'
 import { ManualEntryScreen } from './screens/ManualEntryScreen'
 import { AskScreen } from './screens/AskScreen'
 import { VisitScreen } from './screens/VisitScreen'
+import { VisitReportScreen } from './screens/VisitReportScreen'
 import { MeasurementPage, TimelineScreen } from './screens/TimelineScreen'
 import { DocumentsScreen } from './screens/DocumentsScreen'
 import { SearchScreen } from './screens/SearchScreen'
@@ -35,6 +36,7 @@ type Route =
   | { name: 'compare'; a: string | null; b: string | null }
   | { name: 'ask' }
   | { name: 'visit' }
+  | { name: 'visit-report' }
   | { name: 'timeline'; focusKey: string | null }
   | { name: 'measurement'; kind: MeasurementKind }
   | { name: 'documents'; focusId: string | null }
@@ -52,6 +54,7 @@ function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '')
   if (path === '/ask' || path === '/later/ask') return { name: 'ask' }
   if (path === '/visit') return { name: 'visit' }
+  if (path === '/visit/report') return { name: 'visit-report' }
   if (path === '/timeline' || path === '/later/timeline') return { name: 'timeline', focusKey: null }
   const entry = /^\/timeline\/([^/]+)$/.exec(path)
   if (entry) return { name: 'timeline', focusKey: safeDecode(entry[1]) }
@@ -309,7 +312,7 @@ export function App() {
       ? 'latest'
       : route.name === 'all-results'
         ? 'all-results'
-      : route.name === 'ask' || route.name === 'visit'
+      : route.name === 'ask' || route.name === 'visit' || route.name === 'visit-report'
         ? 'ask'
       : route.name === 'timeline' || route.name === 'measurement'
         ? 'timeline'
@@ -368,8 +371,10 @@ export function App() {
         profile={profile}
         onOpenHistory={(testId) => go(`#/history/${encodeURIComponent(testId)}`)}
         onOpenAsk={() => go('#/ask')}
+        onOpenReport={() => go('#/visit/report')}
       />
     )
+  else if (route.name === 'visit-report') body = <VisitReportScreen key={profile?.id ?? 'none'} profile={profile} onBack={() => go('#/visit')} />
   else if (route.name === 'review')
     body = (
       <ReviewScreen

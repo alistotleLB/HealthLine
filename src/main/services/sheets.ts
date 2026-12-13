@@ -1,7 +1,7 @@
 // Stage 4 view models: All results (a cumulative sheet, Ali N-022 direction A) and Compare two reports
 // (side by side, N-022 direction C). Only confirmed results on confirmed reports; calculated values (N-021) are
 // their own rows ("calc:<testId>"). Units come from the profile's display choices and verified rules only.
-import { changeBetween, rangeStatus } from '../../core/calc'
+import { changeBetween } from '../../core/calc'
 import type {
   AllResultsCell,
   AllResultsRow,
@@ -15,12 +15,12 @@ import type {
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, Store } from '../db/store'
 import { deriveAll, type DerivedResult } from './derived'
-import { displayUnitOf, exactValue, measureOf, refOf, toDisplay } from './history'
+import { displayUnitOf, exactValue, measureOf, refOf, reportedStatus, toDisplay } from './history'
 import { unusualOf, verdictInfo } from './insight'
 
 type TestInfo = Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind'>
 
-interface Series {
+export interface Series {
   key: string
   test: TestInfo
   category: string
@@ -48,7 +48,7 @@ function summary(r: StoredReport): ReportSummary {
 }
 
 /** Every series of the profile: one per test (lab results), one per calculated test, one per unmatched result. */
-function seriesOf(store: Store, profile: Profile): Series[] {
+export function seriesOf(store: Store, profile: Profile): Series[] {
   const tests = store.listTests()
   const byId = new Map(tests.map((t, i) => [t.id, { t, i }]))
   const saved = store.listDisplayUnits(profile.id)
@@ -84,7 +84,7 @@ function seriesOf(store: Store, profile: Profile): Series[] {
 }
 
 /** A result in the series unit; in its own unit when no verified rule converts it. */
-function shown(r: ConfirmedResult, unit: string | null) {
+export function shown(r: ConfirmedResult, unit: string | null) {
   const d = toDisplay(r, unit)
   if (!('error' in d)) return { ...d, ownUnit: false }
   const own = toDisplay(r, null)
@@ -115,7 +115,7 @@ export function buildAllResults(store: Store, profileId: string): AllResultsView
         resultId: r.id,
         measure,
         qualitative: r.qualitative,
-        status: measure ? rangeStatus(measure.value, measure.comparator, d!.ref) : 'unknown',
+        status: measure ? reportedStatus(r) : 'unknown',
         ownUnit: d ? d.ownUnit : false,
         unusual: d && !d.ownUnit ? unusualOf({ id: r.id, measure }, exact) : null,
         more: 0
@@ -138,7 +138,7 @@ function side(r: ConfirmedResult | undefined, unit: string | null): CompareSide 
     measure,
     qualitative: r.qualitative,
     ref,
-    status: measure ? rangeStatus(measure.value, measure.comparator, ref) : 'unknown',
+    status: measure ? reportedStatus(r) : 'unknown',
     convertedFrom: d && d.conversion && own ? `converted from ${r.reportedText.trim()} ${own.unit}`.trim() : null
   }
 }

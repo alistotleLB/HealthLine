@@ -181,7 +181,7 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
       value: d.measure.value,
       comparator: d.measure.comparator,
       unit,
-      status: d.conversion ? rangeStatus(d.measure.value, d.measure.comparator, d.ref) : statusOf(r),
+      status: statusOf(r), // as reported: a converted value and range are rounded
       converted: convertedInfo(r, d.conversion)
     })
   }

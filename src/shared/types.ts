@@ -972,3 +972,87 @@ export interface SearchView {
   /** Documents whose text is still being read, so they may match later. */
   documentsReading: number
 }
+
+// ---------------------------------------------------------------------------
+// Stage 6 part 5: doctor-visit report (Ali N-028, direction A "Checklist beside page").
+// Every value is HealthLine's own (confirmed results in display units); the person only ticks what goes in.
+// ---------------------------------------------------------------------------
+
+/** One confirmed result as the report prints it. */
+export interface VisitValue {
+  resultId: string
+  reportId: string
+  /** Collection date-time as stored (orders two reports on one day); `day` is its yyyy-mm-dd part. */
+  collectedAt: string
+  day: string
+  /** In the series' display unit, or in its own unit when no verified rule converts it (ownUnit). */
+  measure: Measure | null
+  qualitative: string | null
+  /** The range that applied, in the same unit as measure. */
+  ref: RefRange | null
+  /** From the result as reported, in its own unit and unrounded, so a converted, rounded value can't change it. */
+  status: RangeStatus
+  ownUnit: boolean
+  /** The lab's own flag exactly as printed ("H", "*"), when it printed one. */
+  labFlag: string | null
+  /** The range exactly as printed, with the reported unit, when no range can be shown in the value's unit. */
+  printedRange: string | null
+}
+
+/** One test (or HealthLine's calculated series of it), every confirmed value oldest first. */
+export interface VisitSeries {
+  /** Test id, "calc:<testId>" for a calculated series, "unmatched:<name>" for a result with no test. */
+  key: string
+  name: string
+  calculated: boolean
+  values: VisitValue[]
+}
+
+/** A finding from Review my history, in the words the report uses. */
+export interface VisitFinding {
+  key: string
+  /** The series it is about (VisitSeries.key). */
+  testKey: string
+  text: string
+  /** true when the text is the current AI wording of HealthLine's finding (outdated wording is never used). */
+  ai: boolean
+  /** "3 results · 12 months" */
+  evidence: string
+  /** Day of the finding's newest result: the finding belongs to a date range that holds this day. */
+  lastDay: string
+}
+
+/** A medicine or supplement starting, changing dose or stopping (from the Timeline). */
+export interface VisitMedicineChange {
+  key: string
+  day: string
+  name: string
+  /** "Dose changed: 1000 IU daily → 2000 IU daily" */
+  text: string
+}
+
+export interface VisitData {
+  profile: Profile
+  today: string
+  /** The earliest day of any result or medicine change ("All"). */
+  firstDay: string | null
+  /** The newest doctor's note or visit note before today ("Since last visit"). */
+  lastVisit: { day: string; title: string } | null
+  findings: VisitFinding[]
+  series: VisitSeries[]
+  medicineChanges: VisitMedicineChange[]
+  /** ai: still exactly the AI's draft (marked as AI-generated in the report). */
+  questions: { id: string; text: string; ai: boolean }[]
+}
+
+/** What the person ticked. Ids that are unknown or outside the range are ignored. Days are yyyy-mm-dd, inclusive. */
+export interface VisitSelection {
+  from: string
+  to: string
+  findings: string[]
+  tests: string[]
+  medicines: string[]
+  questions: string[]
+}
+
+export type VisitSaveResult = { kind: 'saved'; fileName: string; path: string } | { kind: 'cancelled' }

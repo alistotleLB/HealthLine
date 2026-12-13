@@ -94,10 +94,29 @@ export function rulerGeometry(input: {
     band,
     stops,
     edges,
-    marker: { pos: pos(value), kind },
+    marker: { pos: pos(drawnValue(value, status, ref, (max - min) * EDGE_NUDGE)), kind },
     status,
     label: buildLabel(value, comparator, unit, input.ref, status)
   }
+}
+
+/** Share of the track or chart height a value is drawn beyond a range edge it only reaches by rounding. */
+export const EDGE_NUDGE = 0.015
+
+/**
+ * Where to draw a value so it sits on the side of the range its status says. The status comes from the result as
+ * reported (own unit, unrounded); a converted value and range are rounded for display, so 101 mg/dL against 70 - 100
+ * shows as 5.6 against 3.9 - 5.6 yet is high. Such a value is drawn `nudge` beyond the edge, and an in-range value
+ * that rounding put past an edge is drawn on it. Any other value is drawn where it is.
+ */
+export function drawnValue(value: number, status: RangeStatus, ref: RefRange | null, nudge: number): number {
+  const low = ref?.low ?? null
+  const high = ref?.high ?? null
+  if (status === 'high' && high !== null && value <= high) return high + nudge
+  if (status === 'low' && low !== null && value >= low) return low - nudge
+  if (status === 'normal' && high !== null && value > high) return high
+  if (status === 'normal' && low !== null && value < low) return low
+  return value
 }
 
 /** Share of the track always left beyond each concerning edge, so the red zone is visible on every row. */
