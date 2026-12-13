@@ -13,6 +13,19 @@ file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or 
 ```
 
 - `src/main/services/import.ts` runs one batch, one file at a time; a failure never undoes the other files.
+- Memory stays bounded (A28): the open-file picker returns names and ids, not bytes (`src/main/picked.ts`); main
+  reads each picked file only when the import (or the documents library) reaches it. The import stores each
+  original as it registers it and reads the stored copy back when that file's turn comes, so a batch holds one
+  file at a time. PNGs larger than 80 million pixels are refused from their header (`pngSize`) before decoding;
+  JPEGs are limited by jpeg-js and HEIC by libheif's size before the picture is drawn. In the renderer, report
+  PDFs (`lib/pdf.ts`, 4) and page pictures (`SourcePage.tsx`, 12) sit in small LRU caches (`lib/lru.ts`); an
+  evicted PDF is destroyed and an evicted picture's object URL revoked.
+- Deleting a confirmed report (A27, `services/delete-report.ts`, Review's "Delete report" in the app's own dialog):
+  `store.deleteConfirmedReport` removes the report, its results (corrections, readings, duplicate answers, unread
+  lines and pages go with them) and its document links in one transaction, marks AI outputs outdated and brings
+  back an earlier report it replaced as an amendment (to the records if it had been confirmed, else to review).
+  Its page pictures and stored original (when no other report uses it) are removed after commit, so the same file
+  imports again. A pending report is still discarded with "Discard report".
 - `src/main/extract/scan.ts` `readDocument(bytes, mime)` turns any supported file into page readings
   (`PageReading`, `src/main/extract/page.ts`): one per page, positioned text items in the page's own units.
   - Text PDFs (`pdf.ts`, pdf.js): the PDF's own text, coordinates in PDF points, no confidence (printed text is certain).
@@ -200,8 +213,10 @@ LOINC (NLM Clinical Table Search Service) with a long common name matching the t
    The stand-in answers HealthLine's first candidate. AI off or failing: rows wait with HealthLine's candidates.
 4. Review's test list: suggestion and candidates, "Keep as its own test" (`OWN_TEST`), then every test by category.
    History of an own test offers "Same as" a known test: `store.mergeOwnTest` moves its results, display unit and
-   aliases, teaches each lab its printed name, and removes the own test. Own tests no result uses are pruned when a
-   row or a report is removed.
+   aliases, retest reminder and personal target, teaches each lab its printed name, and removes the own test. Where
+   the known test already has a reminder or target for that profile, the known test's is kept and the moved one
+   dropped. The own test stays while another profile still has results, a reminder or a target on it (A26).
+   Own tests no result uses are pruned when a row or a report is removed.
 
 ### Units (`src/core/units.ts`, `conversion-rules.ts`, `docs/CONVERSIONS.md`)
 

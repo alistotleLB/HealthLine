@@ -234,7 +234,9 @@ export interface SourceBox {
 /** A file handed to import: platform-neutral (file picker, drag-and-drop, later web or phone). */
 export interface ImportFile {
   name: string
+  /** Empty for a file chosen in the open-file picker: main reads it by pickedId when its turn comes. */
   bytes: ArrayBuffer
+  pickedId?: string
 }
 
 export type ImportOutcome =

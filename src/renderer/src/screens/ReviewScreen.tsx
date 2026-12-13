@@ -11,7 +11,7 @@ import type { Profile, ReviewField, ReviewRow, ReviewView, SourceBox, UnreadLine
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
 import { LabNameEditor, LabQuestion } from '../components/LabName'
-import { SourcePage } from '../components/SourcePage'
+import { SourcePage, forgetPageImages } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { errorText } from '../lib/errors'
 import { fmtDate, fmtValue, isoParts, plural, rangeText, unitLabel } from '../lib/format'
@@ -37,7 +37,7 @@ import {
 import '../styles/review-stage2.css'
 
 type Editing = { resultId: string; field: ReviewField; draft: string; error: string | null; busy: boolean }
-type Modal = 'date' | 'patient' | 'discard' | 'remove' | null
+type Modal = 'date' | 'patient' | 'discard' | 'delete' | 'remove' | null
 
 const COLUMNS: ReviewField[] = ['test', 'value', 'unit', 'ref', 'labFlag']
 
@@ -79,7 +79,8 @@ export function ReviewScreen({
   profile: Profile | null
   onBack: () => void
   onConfirmed: (count: number, addedRows?: boolean) => void
-  onDiscarded: () => void
+  /** deleted: a confirmed report was deleted (A27) rather than a pending one discarded. */
+  onDiscarded: (deleted?: boolean) => void
 }) {
   const [view, setView] = useState<ReviewView | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -326,14 +327,15 @@ export function ReviewScreen({
     }
   }
 
-  const discard = async (): Promise<void> => {
+  const discard = async (deleted = false): Promise<void> => {
     setBusy(true)
     try {
       const api = await getApi()
-      await api.review.discard(reportId)
+      await (deleted ? api.review.deleteReport(reportId) : api.review.discard(reportId))
       if (view?.sourceFileId) forgetSourcePdf(view.sourceFileId)
+      forgetPageImages((view?.pages ?? []).map((p) => p.imageId).filter((id): id is string => !!id))
       setModal(null)
-      onDiscarded()
+      onDiscarded(deleted)
     } catch (e) {
       setModal(null)
       setActionError(errorText(e))
@@ -869,12 +871,11 @@ export function ReviewScreen({
               )}
             </div>
             <div className="confirm-actions">
-              {!isAdded && (
-                <button type="button" className="btn btn-secondary" onClick={() => setModal('discard')} disabled={busy}>
-                  <Trash2 aria-hidden="true" size={18} />
-                  Discard report
-                </button>
-              )}
+              {/* A27: a report already in the records (added by mistake, perhaps automatically) can be deleted. */}
+              <button type="button" className="btn btn-secondary" onClick={() => setModal(isAdded ? 'delete' : 'discard')} disabled={busy}>
+                <Trash2 aria-hidden="true" size={18} />
+                {isAdded ? 'Delete report' : 'Discard report'}
+              </button>
               {isAdded && waitingCount === 0 ? (
                 <button type="button" className="btn btn-primary btn-large" onClick={onBack}>
                   Done
@@ -1020,8 +1021,41 @@ export function ReviewScreen({
           </p>
         </Dialog>
       )}
+
+      {modal === 'delete' && (
+        <Dialog
+          title="Delete this report?"
+          alert
+          onClose={() => setModal(null)}
+          actions={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setModal(null)} autoFocus>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => void discard(true)} disabled={busy}>
+                Delete report
+              </button>
+            </>
+          }
+        >
+          <p>
+            {andList([
+              `${plural(rows.length, 'result', 'results')} from this report`,
+              view.pages.some((p) => p.imageId) ? 'its page pictures' : null,
+              r.fileName ? `the stored file ${r.fileName}` : null
+            ])}{' '}
+            will be deleted from {profile ? `${profile.name}'s` : 'your'} records. You can import the file again afterwards. This can't be undone.
+          </p>
+        </Dialog>
+      )}
     </div>
   )
+}
+
+/** "a, b and c" from the parts given (empty ones left out). */
+function andList(parts: (string | null)[]): string {
+  const p = parts.filter((x): x is string => !!x)
+  return p.length < 2 ? (p[0] ?? '') : `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}`
 }
 
 /** The word beside a field: an AI-suggested test says so (N-020). */

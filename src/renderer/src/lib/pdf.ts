@@ -1,17 +1,21 @@
 // The page viewer's PDF reader: pdfjs-dist in the renderer, its worker bundled by Vite.
-// Documents are cached per stored file, so moving between pages or reopening a source page is instant.
+// The few most recently used documents are cached per stored file, so moving between pages or reopening a source
+// page is instant; older ones are destroyed so memory stays bounded (A28).
 import { GlobalWorkerOptions, getDocument, type PDFDocumentLoadingTask, type PDFDocumentProxy } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import { getApi } from '../api'
+import { LruCache } from './lru'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
-const cache = new Map<string, { doc: Promise<PDFDocumentProxy>; task: PDFDocumentLoadingTask | null }>()
+type Entry = { doc: Promise<PDFDocumentProxy>; task: PDFDocumentLoadingTask | null }
+const MAX_DOCS = 4
+const cache = new LruCache<Entry>(MAX_DOCS, (_id, e) => void e.task?.destroy().catch(() => undefined))
 
 export function loadSourcePdf(sourceFileId: string): Promise<PDFDocumentProxy> {
   const hit = cache.get(sourceFileId)
   if (hit) return hit.doc
-  const entry: { doc: Promise<PDFDocumentProxy>; task: PDFDocumentLoadingTask | null } = { doc: Promise.resolve(null as never), task: null }
+  const entry: Entry = { doc: Promise.resolve(null as never), task: null }
   entry.doc = getApi()
     .then((api) => api.files.original(sourceFileId))
     .then((file) => {
@@ -20,16 +24,14 @@ export function loadSourcePdf(sourceFileId: string): Promise<PDFDocumentProxy> {
       entry.task = getDocument({ data: new Uint8Array(file.bytes.slice(0)) })
       return entry.task.promise
     })
-  entry.doc.catch(() => cache.delete(sourceFileId))
+  entry.doc.catch(() => cache.get(sourceFileId) === entry && cache.delete(sourceFileId))
   cache.set(sourceFileId, entry)
   return entry.doc
 }
 
 /** Forget a file (after its report is discarded) and free its worker resources. */
 export function forgetSourcePdf(sourceFileId: string): void {
-  const hit = cache.get(sourceFileId)
   cache.delete(sourceFileId)
-  void hit?.task?.destroy().catch(() => undefined)
 }
 
 /** A PDF made on the fly (the visit report preview); not cached. The caller destroys it when replaced. */

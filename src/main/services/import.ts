@@ -297,12 +297,20 @@ export async function importFiles(store: Store, profileId: string, files: Import
   const ctx: Ctx = { store, profileId, batchId: batch.id, deps }
   markRunning(batch.id, true)
   try {
-    const prepared = files.map((f, idx) => prepareFile(store, batch.id, idx, f))
+    // Each file is read, stored and let go in turn, then read back from its stored copy when its turn comes, so a
+    // batch holds one file in memory at a time (A28).
+    const prepared = files.map((f, idx) => {
+      const { bytes: _read, ...p } = prepareFile(store, batch.id, idx, f)
+      return p
+    })
     emit(ctx)
     const out: ImportOutcome[] = []
     for (let idx = 0; idx < prepared.length; idx++) {
       const p = prepared[idx]
-      out.push(p.outcome ?? (await guarded(ctx, idx, p.fileName, () => readAndSave(ctx, idx, p.bytes!))))
+      out.push(p.outcome ?? (await guarded(ctx, idx, p.fileName, async () => {
+        const bytes = readStored(store, rowOf(ctx, idx).storedPath)
+        return bytes ? readAndSave(ctx, idx, bytes) : failed(ctx, idx, p.fileName, 'The copy HealthLine kept of this file is missing. Import the file again.', false)
+      })))
     }
     return out
   } finally {

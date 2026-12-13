@@ -9,12 +9,15 @@ import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import type { ReviewPage, SourceBox } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
+import { LruCache } from '../lib/lru'
 import { loadSourcePdf } from '../lib/pdf'
 
 const ZOOMS = [0.75, 1, 1.25, 1.5, 2, 3]
 
-/** Page images as object URLs, cached per image id so moving between pages is instant. */
-const images = new Map<string, Promise<string>>()
+/** Page images as object URLs, the most recently used few cached per image id so moving between pages is instant.
+ *  An evicted image's URL is released (A28); a page already on screen keeps showing its loaded picture. */
+const MAX_IMAGES = 12
+const images = new LruCache<Promise<string>>(MAX_IMAGES, (_id, p) => void p.then((url) => URL.revokeObjectURL(url), () => undefined))
 
 function loadPageImage(imageId: string): Promise<string> {
   const hit = images.get(imageId)
@@ -22,9 +25,14 @@ function loadPageImage(imageId: string): Promise<string> {
   const p = getApi()
     .then((api) => api.files.pageImage(imageId))
     .then((img) => URL.createObjectURL(new Blob([img.bytes], { type: img.mime || 'image/png' })))
-  p.catch(() => images.delete(imageId))
+  p.catch(() => images.get(imageId) === p && images.delete(imageId))
   images.set(imageId, p)
   return p
+}
+
+/** Releases a report's page images (after the report is deleted). */
+export function forgetPageImages(imageIds: string[]): void {
+  for (const id of imageIds) images.delete(id)
 }
 
 function pageInfo(pages: ReviewPage[] | undefined, n: number): ReviewPage {

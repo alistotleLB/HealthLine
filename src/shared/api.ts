@@ -122,6 +122,8 @@ export interface HealthlineApi {
     confirm(reportId: string, opts: { patientConfirmed: boolean }): Promise<{ confirmed: number }>
     /** Removes a pending report, its results and its stored file. */
     discard(reportId: string): Promise<void>
+    /** A27: deletes a confirmed report with its results, page images and stored file. Can't be undone. */
+    deleteReport(reportId: string): Promise<void>
     /** Removes one row (pending or already added) from its report; the page and the other rows stay. */
     removeRow(reportId: string, resultId: string): Promise<ReviewView>
     /** Runs the AI vision cross-check on a scanned report's pages now (when it did not run at import). */
@@ -310,6 +312,7 @@ export const IPC = {
   reviewAnswerDate: 'review:answerDate',
   reviewConfirm: 'review:confirm',
   reviewDiscard: 'review:discard',
+  reviewDeleteReport: 'review:deleteReport',
   reviewRemoveRow: 'review:removeRow',
   filesOriginal: 'files:original',
   historyTest: 'history:test',
