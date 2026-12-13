@@ -89,6 +89,9 @@ export async function visionRead(png: Uint8Array, ocr: PageReading, opts: Vision
     // Never send an unredacted page because redaction failed.
     throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
   }
+  // The same last check as the AI-first reading (A14): the image to send is read again by local OCR; anything
+  // personal still visible is painted, or the page is not sent.
+  redacted = await verifyPngBlanked(redacted, opts.identity)
   const res = await opts.provider.generate({
     system: VISION_SYSTEM_PROMPT,
     user: 'Read every line of printed text on this page as cells with boxes.',
@@ -489,7 +492,7 @@ function reportDatePhrase(p: TextItem[], all: TextItem[][], names: Set<string>, 
 
 /**
  * Words of an OCR reading that print the patient's name, or sit on a line printing the birth date: the check of
- * the image actually sent (vision-rows.ts verifyBlanked). Empty when nothing personal is visible.
+ * the image actually sent (verifyPngBlanked). Empty when nothing personal is visible.
  */
 export function personalItems(items: TextItem[], identity?: PatientIdentity): TextItem[] {
   const names = nameWords(identity)
@@ -501,6 +504,35 @@ export function personalItems(items: TextItem[], identity?: PatientIdentity): Te
     for (const i of line.items) if (/\d/.test(i.str)) out.add(i)
   }
   return [...out]
+}
+
+/**
+ * The last guard before a page leaves the computer, for both AI readings (visionRead here and vision-rows.ts): the
+ * exact PNG to send is read again by local OCR, and any word still printing the patient's name or birth date (a
+ * line the first reading missed, e.g. Latin text on a page read as Arabic) is painted white; checked again after
+ * painting. Throws VisionError when it cannot be read or made clean, so the page is never sent.
+ */
+export async function verifyPngBlanked(png: Uint8Array, identity: PatientIdentity | undefined): Promise<Uint8Array> {
+  if (!identity || (identity.names.length === 0 && identity.birthDates.length === 0)) return png
+  const [{ paddleOcrPage }, { decodeImage }, { wordsToItems }] = await Promise.all([import('../extract/paddle'), import('../extract/image/decode'), import('../extract/ocr')])
+  for (let round = 0; round < 3; round++) {
+    let left
+    try {
+      left = personalItems(wordsToItems((await paddleOcrPage(await decodeImage(png, 'image/png'))).words), identity)
+    } catch {
+      throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
+    }
+    if (left.length === 0) return png
+    if (round === 2) break
+    png = paintPng(
+      png,
+      left.map((i) => {
+        const pad = Math.max(2, 0.3 * (i.bottom - i.top))
+        return { x0: i.x0 - pad, y0: i.top - pad, x1: i.x1 + pad, y1: i.bottom + pad }
+      })
+    )
+  }
+  throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
 }
 
 /** A copy of the PNG with these boxes (pixels of the PNG) painted white. */

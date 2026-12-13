@@ -182,6 +182,50 @@ describe('AI service', () => {
     expect(await ai.status()).toMatchObject({ state: 'off', reason: 'local_not_set_up' })
   })
 
+  // Audit A16 (2026-12-13): the key is read from Credential Manager once, not on every status check and call.
+  it('reads the key store once; saving or removing the key through the app updates the remembered answer', async () => {
+    const store = freshStore()
+    const s = seed(store)
+    const inner = new MemoryCredentialStore('sk-ant-api03-test-not-real')
+    const reads = vi.spyOn(inner, 'get')
+    const fetch = okFetch({ sentences: [{ text: 'Glucose was 6.2 mmol/L.', evidence: [s.g2] }] })
+    const ai = createAiService(store, { credentials: inner, fetch, standIn: false })
+    for (let i = 0; i < 5; i++) expect((await ai.status()).state).toBe('ready')
+    expect((await ai.settings()).hasKey).toBe(true)
+    expect((await ai.summarize(s.profile.id, s.r2)).kind).toBe('ok')
+    expect(reads).toHaveBeenCalledTimes(1)
+    await ai.clearKey()
+    expect(await ai.status()).toMatchObject({ state: 'off', reason: 'no_key' })
+    await ai.setKey('sk-ant-api03-second-test-key')
+    expect((await ai.status()).state).toBe('ready')
+    await ai.summarize(s.profile.id, s.r2)
+    const [, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls.at(-1) as [string, { headers: Record<string, string> }]
+    expect(init.headers['x-api-key']).toBe('sk-ant-api03-second-test-key')
+    expect(reads).toHaveBeenCalledTimes(1)
+  })
+
+  it('a failed read of the key store is not remembered: the next check tries again', async () => {
+    const store = freshStore()
+    const inner = new MemoryCredentialStore('sk-ant-api03-test-not-real')
+    const reads = vi.spyOn(inner, 'get').mockRejectedValueOnce(new Error('Windows Credential Manager did not answer in time.'))
+    const ai = createAiService(store, { credentials: inner, standIn: false })
+    expect((await ai.status()).state).toBe('off')
+    expect((await ai.status()).state).toBe('ready')
+    expect((await ai.status()).state).toBe('ready')
+    expect(reads).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed save leaves no remembered key behind', async () => {
+    const store = freshStore()
+    const inner = new MemoryCredentialStore()
+    vi.spyOn(inner, 'set').mockRejectedValueOnce(new Error('Could not save the key in Windows Credential Manager.'))
+    const ai = createAiService(store, { credentials: inner, standIn: false })
+    expect((await ai.status()).state).toBe('off')
+    await expect(ai.setKey('sk-ant-api03-test-not-real')).rejects.toThrow()
+    expect(await ai.status()).toMatchObject({ state: 'off', reason: 'no_key' })
+    expect((await ai.settings()).hasKey).toBe(false)
+  })
+
   it('no key: status off/no_key and summarize fails without calling fetch', async () => {
     const store = freshStore()
     const s = seed(store)
@@ -238,6 +282,54 @@ describe('AI service', () => {
     expect(res.summary.text).not.toMatch(/Invented|leak|No evidence/)
     expect(res.summary.evidence.map((e) => e.resultIds)).toEqual([[s.k2], [s.g2], [s.g1, s.g2]])
     expect(checkClaims({ sentences: 'nope' }, new Set())).toEqual([])
+  })
+
+  // Audit A12 (2026-12-13): a number must belong to the result the sentence cites.
+  it('drops a value that belongs to another result than the one the sentence cites', () => {
+    const input = {
+      person: { ageYears: 42, sex: 'male' },
+      report: { reportId: 'rep-b', collectedOn: '2026-11-28', labName: 'Lab', fasting: null },
+      reports: [
+        { reportId: 'rep-a', collectedOn: '2025-05-02', labName: 'Lab' },
+        { reportId: 'rep-b', collectedOn: '2026-11-28', labName: 'Lab' }
+      ],
+      results: [
+        { resultId: 'ldl-b', testId: 'ldl', testName: 'LDL cholesterol', reportedName: 'LDL', value: 120, comparator: null, unit: 'mg/dL', qualitative: null, refText: '<130', refLow: null, refHigh: 130, status: 'normal', labFlag: null, criticalFlag: false, converted: null },
+        { resultId: 'crea-b', testId: 'creatinine', testName: 'Creatinine', reportedName: 'Creatinine', value: 0.96, comparator: null, unit: 'mg/dL', qualitative: null, refText: '0.7-1.3', refLow: 0.7, refHigh: 1.3, status: 'normal', labFlag: null, criticalFlag: false, converted: null }
+      ],
+      history: [
+        {
+          testId: 'ldl',
+          testName: 'LDL cholesterol',
+          unit: 'mg/dL',
+          points: [
+            { resultId: 'ldl-a', reportId: 'rep-a', collectedOn: '2025-05-02', labName: 'Lab', value: 100, comparator: null, unit: 'mg/dL', status: 'normal', converted: null },
+            { resultId: 'ldl-b', reportId: 'rep-b', collectedOn: '2026-11-28', labName: 'Lab', value: 120, comparator: null, unit: 'mg/dL', status: 'normal', converted: null }
+          ],
+          notCompared: [],
+          calculated: {
+            changeFromPrevious: { previousResultId: 'ldl-a', abs: 20, pct: 20, unit: 'mg/dL', usualVariation: null },
+            rate: { status: 'too_few', unit: null },
+            pattern: { kind: 'two_results', monthsApart: 18 },
+            outOfRangeCount: 0,
+            onlyThisResultOutOfRange: false
+          }
+        }
+      ],
+      calculated: [{ id: 'egfr', name: 'eGFR (calculated)', value: 97, unit: 'mL/min/1.73m²', formula: 'CKD-EPI 2021', source: 'NKF', basedOnResultIds: ['crea-b'] }],
+      criticalFlags: []
+    }
+    const ids = new Set(['ldl-a', 'ldl-b', 'crea-b'])
+    const kept = (text: string, evidence: string[]) => checkClaims({ sentences: [{ text, evidence }] }, ids, input).length === 1
+    expect(kept('Your latest LDL cholesterol was 100 mg/dL.', ['ldl-b'])).toBe(false)
+    expect(kept('Your latest LDL cholesterol was 120 mg/dL, under the limit of 130.', ['ldl-b'])).toBe(true)
+    // The app's own change and pattern for the cited result's test stay usable.
+    expect(kept('LDL cholesterol rose by 20 mg/dL (20%); two results 18 months apart cannot show a trend.', ['ldl-b'])).toBe(true)
+    expect(kept('Compared with 2 May 2025, LDL cholesterol rose from 100 to 120 mg/dL.', ['ldl-a', 'ldl-b'])).toBe(true)
+    // A value the app calculated from the cited result.
+    expect(kept('The app calculated eGFR as 97 mL/min/1.73m² (CKD-EPI 2021).', ['crea-b'])).toBe(true)
+    expect(kept('The app calculated eGFR as 97.', ['ldl-b'])).toBe(false)
+    expect(kept('Creatinine was 120 mg/dL.', ['crea-b'])).toBe(false)
   })
 
   it('offline, timeout, 401, 429 and 5xx give accurate unavailable statuses', async () => {

@@ -1,6 +1,7 @@
 // Model providers behind the one AiModelProvider interface.
 // AnthropicProvider calls the Messages API with plain fetch (no SDK) and maps every failure to an accurate,
-// plain AiStatus. The key is fetched from the credential store per call and never logged or returned.
+// plain AiStatus. The key is asked of the credential store per call (the AI service's store remembers it in memory
+// after the first read, credentials.ts CachedCredentialStore) and never logged or returned.
 import type { AiStatus } from '../../shared/types'
 import type { InputResult, InputTestHistory, SummaryInput } from './input'
 import { ASK_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA } from './stage5'

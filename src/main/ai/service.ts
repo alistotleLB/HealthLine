@@ -3,12 +3,12 @@
 import type { HealthlineApi } from '../../shared/api'
 import type { AiProvider, AiSettings, AiStatus, AiSummary, AiSummaryResult } from '../../shared/types'
 import type { Store } from '../db/store'
-import { type CredentialStore, MemoryCredentialStore, WindowsCredentialStore } from './credentials'
+import { CachedCredentialStore, type CredentialStore, MemoryCredentialStore, WindowsCredentialStore } from './credentials'
 import { buildSummaryInput } from './input'
 import { SUMMARY_OUTPUT_SCHEMA, SUMMARY_SYSTEM_PROMPT } from './prompt'
 import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, StandInProvider } from './providers'
 import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
-import { allowedNumbers, numbersAllowed } from './guard'
+import { numbersAllowed, recordNumbers } from './guard'
 import { createStage5 } from './stage5-service'
 
 export type AiService = HealthlineApi['ai'] & {
@@ -45,10 +45,40 @@ interface Claim {
   resultIds: string[]
 }
 
+/**
+ * Per result id, the parts of a report summary input a sentence citing it may take numbers from (audit A12): the
+ * result's own row (value, unit, lab range, printed value), its test's name, unit and the app's calculations on that
+ * test (change, rate, pattern, count out of range), values the app calculated from it, and its critical flag. Never
+ * another result's value: "Your latest LDL was 100" citing the 120 result is dropped.
+ */
+function claimScopes(input: unknown): { base: unknown; scope: Map<string, unknown[]> } {
+  const o = (input ?? {}) as Record<string, unknown>
+  const scope = new Map<string, unknown[]>()
+  const add = (id: unknown, part: unknown): void => {
+    if (typeof id !== 'string') return
+    const list = scope.get(id) ?? []
+    list.push(part)
+    scope.set(id, list)
+  }
+  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? (v as Record<string, unknown>[]) : [])
+  for (const r of list(o.results)) add(r.resultId, r)
+  for (const h of list(o.history)) {
+    const { points, notCompared, ...meta } = h
+    for (const p of [...list(points), ...list(notCompared)]) {
+      add(p.resultId, meta)
+      add(p.resultId, p)
+    }
+  }
+  for (const c of list(o.calculated)) for (const id of Array.isArray(c.basedOnResultIds) ? c.basedOnResultIds : []) add(id, c)
+  for (const f of list(o.criticalFlags)) add(f.resultId, f)
+  // Any sentence may use the person's age and the report dates.
+  return { base: { person: o.person, report: o.report, reports: o.reports }, scope }
+}
+
 /** Keeps only well-formed sentences whose every cited id is in the input. Sentences without evidence are dropped. */
 export function checkClaims(json: unknown, validIds: Set<string>, input?: unknown): Claim[] {
-  // Stage 5: a sentence whose numbers are not all in the input is dropped (guard.ts).
-  const allowed = input === undefined ? null : allowedNumbers(input)
+  // Stage 5: a sentence whose numbers do not all belong to what it cites is dropped (guard.ts, audit A12).
+  const scopes = input === undefined ? null : claimScopes(input)
   const list = (json as { sentences?: unknown })?.sentences
   if (!Array.isArray(list)) return []
   const out: Claim[] = []
@@ -57,7 +87,7 @@ export function checkClaims(json: unknown, validIds: Set<string>, input?: unknow
     const ev = (s as { evidence?: unknown })?.evidence
     if (!text || text.length > MAX_SENTENCE || !Array.isArray(ev) || ev.length === 0) continue
     if (!ev.every((id) => typeof id === 'string' && validIds.has(id))) continue
-    if (allowed && !numbersAllowed(text, allowed)) continue
+    if (scopes && !numbersAllowed(text, recordNumbers([scopes.base, ...(ev as string[]).flatMap((id) => scopes.scope.get(id) ?? [])]))) continue
     out.push({ text, resultIds: [...new Set(ev as string[])] })
   }
   return out
@@ -65,9 +95,9 @@ export function checkClaims(json: unknown, validIds: Set<string>, input?: unknow
 
 export function createAiService(store: Store, opts: AiServiceOptions = {}): AiService {
   const standIn = opts.standIn ?? process.env.HEALTHLINE_AI_STANDIN === '1'
-  const credentials = opts.credentials ?? defaultCredentials(standIn)
+  // Read once and remembered in this process (A16): a status check or AI call no longer starts PowerShell each time.
+  const credentials = new CachedCredentialStore(opts.credentials ?? defaultCredentials(standIn))
   const now = opts.now ?? (() => new Date())
-  let hasKeyCache: boolean | null = null
   // The last provider failure, shown by status() until settings or the key change or a call succeeds.
   let lastFailure: AiStatus | null = null
 
@@ -78,15 +108,12 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
   }
 
   async function hasKey(): Promise<boolean> {
-    if (hasKeyCache === null) {
-      try {
-        const k = await credentials.get()
-        hasKeyCache = !!(k && k.trim())
-      } catch {
-        hasKeyCache = false
-      }
+    try {
+      const k = await credentials.get()
+      return !!(k && k.trim())
+    } catch {
+      return false
     }
-    return hasKeyCache
   }
 
   async function settings(): Promise<AiSettings> {
@@ -182,13 +209,11 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
       const k = typeof key === 'string' ? key.trim() : ''
       if (!/^\S{10,500}$/.test(k)) throw new Error('That does not look like an API key. Paste the whole key, with no spaces.')
       await credentials.set(k)
-      hasKeyCache = true
       lastFailure = null
       return settings()
     },
     async clearKey() {
       await credentials.clear()
-      hasKeyCache = false
       lastFailure = null
       return settings()
     },

@@ -1,8 +1,33 @@
 import { PNG } from 'pngjs'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { parseVisionJson, redactionBoxes, redactPng, toPageReading, VisionError, visionRead } from '../../src/main/ai/vision'
 import type { AiModelProvider, ModelRequest, ModelResponse } from '../../src/main/ai/types'
 import type { PageReading, TextItem } from '../../src/main/extract/page'
+import type { OcrWord } from '../../src/main/extract/ocr'
+
+// The final "is anything personal still visible?" check reads the image to send with local OCR. Here that OCR is
+// replaced by a scripted reading, one answer per call, so the test controls what it "sees".
+const ocrAnswers: OcrWord[][] = []
+const ocrCalls = vi.fn()
+vi.mock('../../src/main/extract/paddle', () => ({
+  paddleOcrPage: async () => {
+    ocrCalls()
+    return { words: ocrAnswers.shift() ?? [] }
+  }
+}))
+beforeEach(() => {
+  ocrAnswers.length = 0
+  ocrCalls.mockClear()
+})
+const word = (text: string, x0: number, y0: number, w = 60, hh = 20): OcrWord => ({
+  text,
+  conf: 0.95,
+  x0,
+  y0,
+  x1: x0 + w,
+  y1: y0 + hh,
+  line: { x0, y0, x1: x0 + w, y1: y0 + hh, baseY0: y0 + 0.8 * hh, baseY1: y0 + 0.8 * hh }
+})
 
 function item(str: string, x0: number, top: number, w = 60, hh = 20): TextItem {
   return { str, x0, x1: x0 + w, top, bottom: top + hh, h: hh / 1.15, arabic: /[؀-ۿ]/.test(str), conf: 0.9 }
@@ -161,6 +186,28 @@ describe('visionRead', () => {
   it('passes on the plain offline message', async () => {
     const p = new FakeProvider(() => ({ kind: 'failed', status: { state: 'unavailable', message: 'No internet connection.' } }))
     await expect(visionRead(greyPng(), personal, { provider: p, standIn: false })).rejects.toMatchObject({ status: { state: 'unavailable', message: 'No internet connection.' } })
+  })
+
+  // Audit A14 (2026-12-13): "Check with AI" runs the same last check as the AI-first reading.
+  it('reads the image to send again and paints a name the first reading missed before sending', async () => {
+    const p = new FakeProvider(() => ({ kind: 'ok', model: 'fake-model', json: { lines: [] } }))
+    // The first reading of this page has no name at all; the check of the image to send finds it at the foot.
+    ocrAnswers.push([word('Rami', 100, 250), word('Haddad', 170, 250)], [])
+    await visionRead(greyPng(), page([item('Glucose', 10, 180), item('98', 150, 180)]), { provider: p, standIn: false, identity: { names: ['Rami Haddad'], birthDates: [] } })
+    expect(ocrCalls).toHaveBeenCalledTimes(2)
+    const png = new Uint8Array(Buffer.from(p.requests[0].images![0].data, 'base64'))
+    expect(pixel(png, 130, 260)).toEqual([255, 255, 255])
+    expect(pixel(png, 20, 190)).toEqual([0, 0, 0])
+  })
+
+  it('never sends a page when the name is still visible after painting', async () => {
+    const p = new FakeProvider(() => ({ kind: 'ok', model: 'fake-model', json: { lines: [] } }))
+    const still = [word('Rami', 100, 250), word('Haddad', 170, 250)]
+    ocrAnswers.push(still, still, still)
+    await expect(
+      visionRead(greyPng(), page([item('Glucose', 10, 180)]), { provider: p, standIn: false, identity: { names: ['Rami Haddad'], birthDates: [] } })
+    ).rejects.toMatchObject({ status: { state: 'unavailable', message: 'This page image could not be prepared for the AI check.' } })
+    expect(p.requests).toHaveLength(0)
   })
 
   it('stand-in copies the OCR items without calling the model', async () => {

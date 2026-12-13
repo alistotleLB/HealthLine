@@ -11,7 +11,7 @@ import type { PageReading } from '../extract/page'
 import type { ExtractedRow } from '../extract/types'
 import { readReport } from '../extract/index'
 import { STANDIN_MODEL } from './providers'
-import { VisionError, VISION_MESSAGES, paintPng, personalItems, redactPng, type PatientIdentity, type VisionOptions } from './vision'
+import { VisionError, VISION_MESSAGES, redactPng, verifyPngBlanked, type PatientIdentity, type VisionOptions } from './vision'
 
 export const ROWS_SYSTEM_PROMPT = `You read one page of a medical laboratory report from an image and list its test results.
 Return one entry per printed result value, top to bottom, for every results table on the page:
@@ -155,33 +155,12 @@ export function prepareRowsImage(png: Uint8Array, ocr: PageReading, identity: Vi
 }
 
 /**
- * The last guard before a page leaves the computer: the exact image to send is read again by local OCR, and any
- * word still printing the patient's name or birth date (a line the first reading missed, e.g. Latin text on a
- * page read as Arabic) is painted white; checked again after painting. Throws VisionError when it cannot be
- * made clean, so the page is never sent.
+ * The last guard before a page leaves the computer (vision.ts verifyPngBlanked): the exact image to send is read
+ * again by local OCR and anything still printing the patient's name or birth date is painted white. Throws
+ * VisionError when it cannot be made clean, so the page is never sent.
  */
 export async function verifyBlanked(sent: { png: Uint8Array; width: number; height: number }, identity: PatientIdentity | undefined): Promise<{ png: Uint8Array; width: number; height: number }> {
-  if (!identity || (identity.names.length === 0 && identity.birthDates.length === 0)) return sent
-  const [{ paddleOcrPage }, { decodeImage }, { wordsToItems }] = await Promise.all([import('../extract/paddle'), import('../extract/image/decode'), import('../extract/ocr')])
-  let png = sent.png
-  for (let round = 0; round < 3; round++) {
-    let left
-    try {
-      left = personalItems(wordsToItems((await paddleOcrPage(await decodeImage(png, 'image/png'))).words), identity)
-    } catch {
-      throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
-    }
-    if (left.length === 0) return { ...sent, png }
-    if (round === 2) break
-    png = paintPng(
-      png,
-      left.map((i) => {
-        const pad = Math.max(2, 0.3 * (i.bottom - i.top))
-        return { x0: i.x0 - pad, y0: i.top - pad, x1: i.x1 + pad, y1: i.bottom + pad }
-      })
-    )
-  }
-  throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
+  return { ...sent, png: await verifyPngBlanked(sent.png, identity) }
 }
 
 /** The image that is sent: blanked, scaled, then checked again (verifyBlanked). */
