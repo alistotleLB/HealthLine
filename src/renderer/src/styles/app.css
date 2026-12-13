@@ -547,6 +547,9 @@ h1[tabindex='-1']:focus {
 }
 
 .table-scroll {
+  /* Positioned, so hidden screen-reader text (position: absolute) in a scrolled-off cell stays inside it and
+     can't widen the page in a narrow window. */
+  position: relative;
   overflow-x: auto;
 }
 
@@ -1011,10 +1014,6 @@ table.results {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-}
-
-.retest {
-  align-self: start;
 }
 
 /* ---------- Dialog ---------- */

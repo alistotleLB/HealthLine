@@ -125,6 +125,11 @@ const api: HealthlineApi = {
     preview: (profileId, selection) => call(IPC.visitPreview, profileId, selection),
     save: (profileId, selection) => call(IPC.visitSave, profileId, selection),
     showSaved: () => call(IPC.visitShowSaved)
+  },
+  reminders: {
+    list: (profileId) => call(IPC.remindersList, profileId),
+    set: (profileId, testId, rule) => call(IPC.remindersSet, profileId, testId, rule),
+    remove: (profileId, testId) => call(IPC.remindersRemove, profileId, testId)
   }
 }
 

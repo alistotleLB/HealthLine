@@ -1,6 +1,9 @@
+import { useEffect, useRef, useState } from 'react'
+import { localToday } from '../../../core/days'
 import { ChevronRight } from 'lucide-react'
 import type { HandResult, LatestView } from '../../../shared/types'
 import { Masthead } from '../components/Masthead'
+import { RemindersDialog, RemindersStrip } from '../components/Reminders'
 import { ResultsTable } from '../components/ResultsTable'
 import { SideColumn } from '../components/SideColumn'
 import { StatusPill } from '../components/StatusPill'
@@ -68,10 +71,34 @@ export function LatestScreen({
   onOpenTest: (testId: string) => void
 }) {
   const row = view.rows.find((r) => r.rowId === selectedId) ?? null
+  const [remindersOpen, setRemindersOpen] = useState(false)
+  // Retest states ("due tomorrow", overdue) depend on the day: if the app stays open past midnight, reload Latest
+  // when the window is used again (or within 5 minutes), so the strip, tags and editor's earliest date stay true.
+  const loadedOn = useRef(localToday())
+  const reload = useRef(onUnitChanged)
+  reload.current = onUnitChanged
+  useEffect(() => {
+    loadedOn.current = localToday()
+  }, [view])
+  useEffect(() => {
+    const check = (): void => {
+      if (localToday() !== loadedOn.current) {
+        loadedOn.current = localToday()
+        void reload.current()
+      }
+    }
+    window.addEventListener('focus', check)
+    const timer = window.setInterval(check, 5 * 60_000)
+    return () => {
+      window.removeEventListener('focus', check)
+      window.clearInterval(timer)
+    }
+  }, [])
   return (
     <div className="latest">
       <div className="latest-main">
         <Masthead view={view} onChanged={onUnitChanged} />
+        <RemindersStrip view={view.reminders} onSeeAll={() => setRemindersOpen(true)} />
         <div className="panel table-panel">
           {view.rows.length ? (
             <ResultsTable
@@ -83,6 +110,7 @@ export function LatestScreen({
               focusOnMount={focusOnMount}
               onFocused={onFocused}
               label={`Results of ${fmtDate(view.report.collectedAt)}`}
+              reminders={view.reminders}
             />
           ) : (
             <p className="panel-note">This report has no confirmed results yet.</p>
@@ -98,7 +126,11 @@ export function LatestScreen({
         onSelectRow={onSelect}
         onUnitChanged={onUnitChanged}
         onOpenSettings={onOpenSettings}
+        onSeeReminders={() => setRemindersOpen(true)}
       />
+      {remindersOpen && (
+        <RemindersDialog profileId={view.profile.id} initial={view.reminders} onChanged={onUnitChanged} onClose={() => setRemindersOpen(false)} />
+      )}
     </div>
   )
 }

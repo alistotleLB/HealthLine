@@ -274,14 +274,17 @@ export interface DoctorQuestionRow {
   updatedAt: string
 }
 
-export interface RetestReminder {
+export interface StoredReminder {
   id: string
   profileId: string
   testId: string
   testName: string
-  dueDate: string
+  icon: string
+  everyMonths: number | null
+  dueOn: string | null
+  sinceDay: string
+  setOn: string
   note: string | null
-  doneAt: string | null
 }
 
 export interface NewTimelineEvent {
@@ -665,7 +668,9 @@ export class Store {
       const moved = Number(this.db.prepare('UPDATE results SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId).changes)
       this.db.prepare('UPDATE OR IGNORE display_units SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
       this.db.prepare('DELETE FROM display_units WHERE test_id = ? AND profile_id = ?').run(ownId, profileId)
-      this.db.prepare('UPDATE retest_reminders SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
+      // One reminder per test: the joined test's own reminder wins over the own test's.
+      this.db.prepare('UPDATE OR IGNORE retest_reminders SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
+      this.db.prepare('DELETE FROM retest_reminders WHERE test_id = ? AND profile_id = ?').run(ownId, profileId)
       for (const p of printed) this.addLabAlias(testId, String(p.name), lang, String(p.lab))
       const othersUseIt = this.db.prepare('SELECT 1 FROM results WHERE test_id = ? LIMIT 1').get(ownId)
       if (!othersUseIt) {
@@ -1484,33 +1489,51 @@ export class Store {
     return Number(a.n) + Number(b.n) > 0
   }
 
-  // ---------- reminders and timeline (minimal, for later stages) ----------
+  // ---------- retest reminders (Stage 6 part 6; rules and states in core/reminders.ts, services/reminders.ts) ----------
 
-  addRetestReminder(input: { profileId: string; testId: string; dueDate: string; note?: string | null }): string {
-    const id = randomUUID()
-    this.db
-      .prepare('INSERT INTO retest_reminders (id, profile_id, test_id, due_date, note, done_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)')
-      .run(id, input.profileId, input.testId, input.dueDate, input.note ?? null, now())
-    return id
-  }
-
-  /** Earliest open reminder. */
-  nextRetest(profileId: string): RetestReminder | null {
-    const r = this.db
-      .prepare(`SELECT m.*, t.name AS test_name FROM retest_reminders m JOIN tests t ON t.id = m.test_id
-        WHERE m.profile_id = ? AND m.done_at IS NULL ORDER BY m.due_date LIMIT 1`)
-      .get(profileId) as Row | undefined
-    if (!r) return null
-    return {
+  listReminders(profileId: string): StoredReminder[] {
+    const rows = this.db
+      .prepare(`SELECT m.*, t.name AS test_name, t.icon AS test_icon FROM retest_reminders m JOIN tests t ON t.id = m.test_id
+        WHERE m.profile_id = ? ORDER BY m.created_at`)
+      .all(profileId) as Row[]
+    return rows.map((r) => ({
       id: String(r.id),
       profileId: String(r.profile_id),
       testId: String(r.test_id),
       testName: String(r.test_name),
-      dueDate: String(r.due_date),
-      note: str(r.note),
-      doneAt: str(r.done_at)
-    }
+      icon: String(r.test_icon),
+      everyMonths: r.every_months === null ? null : Number(r.every_months),
+      dueOn: str(r.due_on),
+      sinceDay: String(r.since_day),
+      setOn: String(r.set_on),
+      note: str(r.note)
+    }))
   }
+
+  /** Adds or replaces the test's one reminder. The note and the first creation time are kept on replace. */
+  setReminder(input: { profileId: string; testId: string; everyMonths: number | null; dueOn: string | null; sinceDay: string; setOn: string; note?: string | null }): string {
+    const at = now()
+    const old = this.db.prepare('SELECT id, note FROM retest_reminders WHERE profile_id = ? AND test_id = ?').get(input.profileId, input.testId) as Row | undefined
+    if (old) {
+      this.db
+        .prepare('UPDATE retest_reminders SET every_months = ?, due_on = ?, since_day = ?, set_on = ?, note = ?, updated_at = ? WHERE id = ?')
+        .run(input.everyMonths, input.dueOn, input.sinceDay, input.setOn, input.note === undefined ? str(old.note) : input.note, at, String(old.id))
+      return String(old.id)
+    }
+    const id = randomUUID()
+    this.db
+      .prepare(
+        'INSERT INTO retest_reminders (id, profile_id, test_id, every_months, due_on, since_day, set_on, note, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .run(id, input.profileId, input.testId, input.everyMonths, input.dueOn, input.sinceDay, input.setOn, input.note ?? null, at, at)
+    return id
+  }
+
+  removeReminder(profileId: string, testId: string): boolean {
+    return Number(this.db.prepare('DELETE FROM retest_reminders WHERE profile_id = ? AND test_id = ?').run(profileId, testId).changes) > 0
+  }
+
+  // ---------- timeline ----------
 
   addTimelineEvent(input: NewTimelineEvent): string {
     const id = randomUUID()

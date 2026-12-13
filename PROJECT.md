@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.12.1 committed (16747c7, with 0.12.0): High/Low/In range from the reported value on every screen (converted values no longer flip at a rounded edge). 0.12.0 Stage 6 part 5: Prepare visit report (#/visit/report, direction A): date range presets, checklist of key changes, results, medicine changes and questions, live preview of the real PDF, Save as PDF. 0.11.0 timeline in Ask my records committed (236b599).
-Broken:  nothing failing: typecheck 0, unit 793 (37 opt-in skipped), e2e 32/32 on the built app. Stage 2 "add results by hand" failed once in a full run ("2 to check", expected 1) and passed alone: flaky.
-Not checked: the visit report with a real AI review (AI wording and its * mark seen only in unit tests); screen reader on the checklist; real printing on paper. Earlier: real-model run of Ask prompt v3, Search screen reader, 100-document library, real HEIC.
-Next:    reminders in direction A "Strip on Latest" (N-028), in a new session. Follow-up: Stage 5 review guard pools numbers across findings.
-Waiting on Ali: 0.12.0 + 0.12.1 checklist; 0.11.0, 0.10.0, 0.9.0, 0.8.0, 0.7.0, 0.6.0 checklist results; two open Documents questions.
+Works:   0.13.0 built, NOT committed: retest reminders (Stage 6 part 6, direction A "Strip on Latest"): strip above the Latest table, "Retest overdue / due soon" under the test name (never in Lab flag), "Retest reminder" editor in the side column, "Retest reminders" list. Stage 6 is now complete. 0.12.1 and 0.12.0 committed (16747c7, 7fa63a7).
+Broken:  nothing failing: typecheck 0, unit 812 (37 opt-in skipped), e2e 33/33 on the built app.
+Not checked: reminders by Ali; screen reader on the strip and editor; the app left open past midnight (reload on focus or every 5 min is coded, not tested). Earlier: visit report with a real AI review, real printing, real-model run of Ask prompt v3, 100-document library, real HEIC.
+Next:    Ali's 0.13.0 checklist and his OK to commit; then Stage 7 (backup and restore, installer, portable) in a new session. Follow-up: Stage 5 review guard pools numbers across findings.
+Waiting on Ali: 0.13.0 checklist + commit; 0.12.0 + 0.12.1 checklist; 0.11.0 - 0.6.0 checklist results; two open Documents questions.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -109,6 +109,13 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
   - A timeline or document change marks only Ask answers outdated and moves only the Ask data version, so a summary being written meanwhile is not wrongly marked.
   - Settings now says Ask my records also sends the timeline to Anthropic.
 
+- Retest reminders (Claude, 2026-12-13, 0.13.0, Ali N-024 + N-028 direction A; details in docs/ARCHITECTURE.md):
+  - One reminder per test, "Every N months" (1-60) or "On a date". Due dates and states are worked out when read, never stored, so a new confirmed result moves a repeating reminder on and removing it moves it back. Why: "moves on by itself" without a background job.
+  - A dated reminder is done once a confirmed result is collected after the later of the newest result known and the day it was set. Why: a result already in the records, or drawn the morning it was set, isn't the retest.
+  - Due soon = within 30 days (the brief's number). Overdue is amber with a clock and words, never red; it sits under the test's name, never in the Lab flag column (N-028).
+  - Set from the Latest side column ("Retest reminder", inline editor in place of the mockup's popover: same look, nothing to position at 200%); the "See reminders" list changes or removes any reminder, also tests not on the latest report. New reminder defaults to every 6 months (guess, as in the mockup). Calculated values get none (retest the lab test). No note field (not in mockup A); the demo's notes show in the list.
+  - Reminders don't mark AI answers outdated and aren't sent to the AI (not health data the AI needs).
+
 - Visit report (Claude, 2026-12-13, 0.12.0; details in docs/ARCHITECTURE.md):
   - The preview is the PDF itself (made by main with printToPDF, drawn with pdf.js), not an HTML imitation. Why: "preview and edit the selection first" (BUILD.md) is only honest if the page shown is the file saved.
   - The renderer sends only the range and ticked ids; main rebuilds every value from the store for preview and save. Why: values are never editable, only included or left out.
@@ -137,9 +144,10 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 ## Tests and targets         (targets set before the work; change only under Target changes)
 | Test | How to run | Target | Set by | Status |
 |------|------------|--------|--------|--------|
-| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-13 (0.12.0) |
-| Unit tests | `npm run test:unit` | all pass | Claude | PASS 793 (37 opt-in skipped) 2026-12-13 (0.12.0) |
-| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 32/32 2026-12-13 (0.12.0) |
+| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-13 (0.13.0) |
+| Unit tests | `npm run test:unit` | all pass | Claude | PASS 812 (37 opt-in skipped) 2026-12-13 (0.13.0) |
+| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 33/33 2026-12-13 (0.13.0) |
+| Retest reminders (rules, states, migration 14, screens) | `npx vitest run tests/unit/reminders.test.ts`; screen: `npx playwright test tests/e2e/stage6-reminders.spec.ts` (after `npm run build`) | all pass; Overdue never in the Lab flag column; no sideways scroll at 900 px or 200% | Claude | PASS 16/16 and 1/1 2026-12-13 |
 | Documents library (store, read, search, links, remove) | `npx vitest run tests/unit/documents.test.ts`; screen: `npx playwright test tests/e2e/stage6-documents.spec.ts` (after `npm run build`) | all pass; original byte-for-byte; photo read by OCR in the built app | Claude | PASS 14/14 and 2/2 2026-12-13 |
 | Visit report (picking, data, printed page, save) | `npx vitest run tests/unit/visit.test.ts`; screen and PDF: `npx playwright test tests/e2e/stage6-visit-report.spec.ts` (after `npm run build`) | all pass; values and units as All results; flags from the reported unit; PDF text read back; Inter embedded | Claude | PASS 16/16 and 1/1 2026-12-13 |
 | Search across everything | `npx vitest run tests/unit/search.test.ts`; screen: `npx playwright test tests/e2e/stage6-search.spec.ts` (after `npm run build`) | all pass; only confirmed results; whole numbers; header one row at 1440 | Claude | PASS 11/11 and 1/1 2026-12-13 |
@@ -180,6 +188,14 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 - 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
 
 ### Ali's checklists
+0.13.0 Retest reminders (open with `npm.cmd start`, demo profile):
+1. On Latest, look above the results table: an amber strip "1 test due: Ferritin due 5 Jan 2027" with "See reminders". (A demo profile made before 0.13.0 only has a Vitamin D reminder, due 28 Feb 2027, so no strip yet.)
+2. Click the HbA1c row. In the right column, below the trend, press "Retest reminder · Not set" -> a box opens with "Every 6 months" and "Next due: 28 May 2027". Change 6 to 1 -> "Next due" changes to 28 Dec 2026 as you type. Press Save.
+3. The row now reads "Every month · Due 28 Dec 2026", the strip names HbA1c too, and under "HbA1c" in the table it says "Retest due soon" with a clock. The Lab flag column still says "In range".
+4. Press "See reminders" -> every reminder, due ones first. Press Change on HbA1c, choose "On a date", pick a date, Save. Then press Change again and "Remove reminder" -> it leaves the list, the strip and the table.
+5. Press Escape while a reminder box is open -> it closes without saving.
+6. Tell me if you're happy for me to commit 0.13.0.
+
 0.12.0 Visit report (open with `npm.cmd start`, demo profile):
 1. Press "Ask my records", then "Before your visit" -> press the yellow "Prepare visit report" button at the top right.
 2. The left side lists Key changes, Results, Medicine changes and Your questions with tick boxes; "12 months" is chosen; the right side shows the A4 page. Untick a test -> the page redraws without it a moment later.
@@ -283,7 +299,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-025 | 2026-12-12 | Timeline mockups (A departures board / B lanes / C chart with events): "Lets build B" | done 0.8.0 (not yet checked by Ali) |
 | N-026 | 2026-12-13 | Documents mockups (A list with reader / B shelves / C search first): "lets  go with design B" (other questions on search, adding and kinds not answered; safe defaults used, see Decisions) | built 0.9.0 (not yet checked by Ali) |
 | N-027 | 2026-12-13 | Where search lives: "Both (Recommended)" (a box in the header on every screen, opening a Search page that fills in as you type, with Ctrl+F) | done 0.10.0, committed (not yet checked by Ali; below 1600 px wide the header shows a magnifier button instead of the box) |
-| N-028 | 2026-12-13 | Visit report mockups: "A · Checklist beside page"; reminders mockups: "A · Strip on Latest"; "Commit 0.11.0" | committed 0.11.0; visit report A built 0.12.0 (not yet checked by Ali); reminders A to build (keep "Overdue" out of the lab-flag column) |
+| N-028 | 2026-12-13 | Visit report mockups: "A · Checklist beside page"; reminders mockups: "A · Strip on Latest"; "Commit 0.11.0" | committed 0.11.0; visit report A built 0.12.0 (not yet checked by Ali); reminders A built 0.13.0, "Overdue" kept out of the lab-flag column (not yet checked by Ali) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -295,13 +311,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.12.0 Stage 6 part 5, the doctor-visit report (direction A "Checklist beside page"), plus 0.12.1 (converted-flag fix, side session); committed together as 16747c7 on Ali's "commit".
-0.12.1    Statuses come from `history.reportedStatus(r)` (own value, unit and range, unrounded) in history.ts, latest.ts (rows, history, added by hand), sheets.ts (All results, Compare), ai/input.ts and services/visit.ts; findings inherit it from history. New `core/ruler.ts` `drawnValue` + `EDGE_NUDGE`: the ruler, HistoryChart and TrendChart draw a value that reaches an edge only by rounding on the side its status says. Test: tests/unit/reported-status.test.ts (glucose 101 mg/dL / 70-100 in mmol/L is high on Latest, history, All results, Compare, findings, visit report; drawing). Looked at in the built app (demo + hand-entered 101 mg/dL, mmol/L): history chart point drawn above the 5.6 edge with "5.6 ▲ High", table and detail High, Compare High with "1 now outside the lab range"; the ruler dot first straddled the edge, so the ruler now uses half of MIN_OUT_SHARE (middle of the red zone) and clearly clears it.
-CHANGED   new: core/visit.ts (picking), core/format.ts (fmtValue/unitLabel/rangeText moved from renderer lib/format.ts, re-exported there), main/services/visit.ts (data), main/services/visit-html.ts (A4 page), main/visit-pdf.ts (printToPDF, save dialog, fonts), renderer screens/VisitReportScreen.tsx + styles/visit-report.css, tests/unit/visit.test.ts, tests/e2e/stage6-visit-report.spec.ts, docs/screenshots/stage6-visit-report-*.png. Changed: shared/types.ts + api.ts (visit.*), ipc.ts, preload, sheets.ts (seriesOf/shown exported), VisitScreen.tsx (button), App.tsx (route), lib/pdf.ts (loadPdfBytes), dev fixture, ARCHITECTURE, CHANGELOG, package.json 0.12.0.
-TESTS     full npm test: typecheck 0, unit 793 (37 skipped), e2e 32/32; visit unit 16/16, visit e2e 1/1; screenshots at 1440, 900, 200% and empty looked at; saved PDFs looked at (12 months, All with 2 pages).
-OPEN      Pre-existing, outside this piece: the Stage 5 review guard (ai/stage5.ts checkReview) accepts numbers from any finding. Stage 2 "add results by hand" e2e is flaky in the full run. Older: Ask answers beyond the newest 20 don't refresh "outdated"; no profile check in main; no single-instance lock.
-FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.12.0: 10 findings. Fixed 8: flags from the reported unit; AI wording checked per finding; long finding keys refused by IPC (limit 300 -> 5000); lab flag and printed range kept; save could use ticks changed while printing (checklist inert while saving, "Saved" cleared on change); same-day columns get times; failed preview says it is out of date and dims; pending preview freed on leaving; AI-drafted questions marked. Kept 1 (key change sentence may name values before the range; matches the mockup). Half of #8 kept: Save stays on after a failed preview because Save rebuilds from the store.
-NEXT      Ali's 0.12.0 + 0.12.1 checklist; then a new session for reminders (direction A, docs/mockups/stage6-reminders-a.png).
+STATE     0.13.0 Stage 6 part 6, retest reminders (N-024 inside the app, N-028 direction A), built and tested, NOT committed (Ali to say).
+CHANGED   new: core/reminders.ts (rules, months, states, words), main/services/reminders.ts (list/set/remove, worked out on read), renderer components/Reminders.tsx (strip, DueTag, ReminderEditor, ReminderRow, NextRetest, RemindersDialog) + styles/reminders.css, tests/unit/reminders.test.ts, tests/e2e/stage6-reminders.spec.ts, docs/screenshots/stage6-reminders-*.png. Changed: db/database.ts (migration 14 rebuilds retest_reminders), store.ts (listReminders/setReminder/removeReminder replace addRetestReminder/nextRetest; mergeOwnTest keeps one reminder), demo.ts (LDL every 6 months, Vitamin D every 3, Ferritin on 5 Jan 2027), latest.ts (`reminders` replaces `nextRetest`), shared types/api, ipc, preload, ResultsTable (tag under name), SideColumn, LatestScreen (strip, list, reload when the day changes), Dialog (`fallbackFocus` when the opener is gone), tokens.css (`--due`), app.css (`.table-scroll` positioned: fixed a 43 px sideways scroll at 900 px from hidden screen-reader text in the Rate column), dev fixture, sample data, ARCHITECTURE, CHANGELOG, package.json 0.13.0.
+TESTS     full npm test: typecheck 0, unit 812 (37 skipped), e2e 33/33. Screenshots looked at: 1440 (full page, editor open), list, narrow 900, 200% (strip and editor), empty list and empty Latest.
+FINDINGS  Codex (Astra) out of quota until 15:23 and Gemini out for ~23 h, so a fresh-eyes Opus helper (high) reviewed instead: no must-fix, 4 should-fix, all fixed: focus kept inside the list after an editor closes; focus goes to the side column row when the "See reminders" that opened the list is gone; changing the months of a repeating reminder keeps the day it counts from (re-saving no longer clears an overdue one); Latest reloads when the day changes. The Codex review on this diff is still owed (run it once quota is back, before or after commit).
+OPEN      Codex second opinion on 0.13.0. Pre-existing: Stage 5 review guard (ai/stage5.ts checkReview) accepts numbers from any finding; Stage 2 "add results by hand" e2e flaky in full runs; Ask answers beyond the newest 20 don't refresh "outdated"; no profile check in main; no single-instance lock.
+NEXT      Ali's 0.13.0 checklist and commit; Codex review of 0.13.0; then Stage 7 in a new session.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -338,3 +353,4 @@ NEXT      Ali's 0.12.0 + 0.12.1 checklist; then a new session for reminders (dir
 - 2026-12-13 Stage 6 part 5: doctor-visit report built as 0.12.0 (direction A). Codex review: 10 findings, 8 fixed, 1 kept by design, 1 half kept; found a pre-existing converted-flag bug elsewhere (OPEN). Tests: typecheck 0, unit 793 (37 skipped), e2e 32/32. Not committed.
 - 2026-12-13 0.12.1 (side session): High/Low/In range from the reported value (own unit, unrounded) on Latest, history, All results, Compare, findings, AI input and visit report (`reportedStatus`); ruler and trend charts draw a value rounded onto an edge on its status's side (`drawnValue`). Tests: typecheck 0, unit 796 (37 skipped), e2e 32/32. Not committed.
 - 2026-12-13 Ali: "commit, and continue the next steps". 0.12.0 + 0.12.1 committed (16747c7); 5.6-on-5.6 checked in the built app, ruler offset widened. Tests: typecheck 0, unit 796 (37 skipped), e2e 32/32 (Stage 3 import e2e timed out once in a full run under load, passed alone and in a full rerun). Reminders handed to a new session.
+- 2026-12-13 Stage 6 part 6: retest reminders built as 0.13.0 (direction A). Codex and Gemini both out of quota; Opus fresh-eyes review: 0 must-fix, 4 should-fix, all fixed. Tests: typecheck 0, unit 812 (37 skipped), e2e 33/33. Not committed.

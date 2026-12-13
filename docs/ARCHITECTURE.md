@@ -299,7 +299,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - Documents join the timeline as their own kind (`doc:<id>` entries and a Documents lane, shown only when there are
   documents). A linked document shows on the entry it is linked to (`TimelineEntry.docs`); for a medicine, on its
   row (start, dose change or stop) nearest the document's date.
-- Not yet: timeline events in the AI input, reminders.
+- Not yet: timeline events in the AI input (done 0.11.0); reminders are on Latest (see Retest reminders).
 
 ## Documents library (Stage 6 part 2, direction B "Shelves")
 
@@ -401,6 +401,34 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - Tests: `tests/unit/visit.test.ts`; `tests/e2e/stage6-visit-report.spec.ts` saves two PDFs (the save dialog is answered
   by replacing `dialog.showSaveDialog` in the test) and reads their text back with pdf.js.
 
+## Retest reminders (Stage 6 part 6; Ali N-024 "Inside the app only", N-028 direction A "Strip on Latest")
+
+- One reminder per test per profile (`retest_reminders`, migration 14): either every N months (1-60) or on one date.
+  Nothing about the due date or state is stored: `services/reminders.ts listReminders` works them out each time from
+  the rule and the confirmed results (`store.confirmedResults`, so pending reports and hand results waiting for
+  review don't count; hand-entered confirmed results do). Removing or discarding a result moves a reminder back.
+- Rules and words in `core/reminders.ts` (pure, unit-tested, also used by the renderer for the live "Next due"):
+  every N months = newest confirmed result's day + N months (a missing day becomes the month's last: 31 Aug + 6 =
+  28/29 Feb); with no result yet, from the day it was set (`set_on`). A dated reminder is done once a confirmed result
+  was collected after `since_day` = the later of the newest result known and the day it was saved (so a result already
+  known, or one drawn the same day, doesn't count). States: overdue (due before today), soon (today to +30 days),
+  later, done. Today is `services/timeline.ts today()` (`HEALTHLINE_TODAY` in tests); the view carries it.
+- Checks in main (`checkRule`): whole months 1-60, a real date from today up to 10 years ahead, a catalogue or own
+  test (never `calc:` series or unmatched rows), an existing profile.
+- Screens (`components/Reminders.tsx`, `styles/reminders.css`): the strip above the Latest table ("2 tests due: ...",
+  overdue first, at most 3 named, hidden when nothing is due) with See reminders; a tag under the test's name in the
+  table ("Retest overdue" / "Retest due soon", clock icon, amber `--due`), never in the lab-flag column (N-028); in
+  the side column a "Retest reminder" row that opens the editor below it (Every N months / On a date, Next due as you
+  type, Save, Cancel, Remove reminder; Escape cancels); "Next retest: ..." at the foot of the side column; the "Retest
+  reminders" dialog lists every reminder (due first) with Change in place. Every change reloads Latest, and so does
+  using the window again on a new day (or a 5-minute check), so "due tomorrow" can't go stale overnight. Focus stays
+  in the list when an editor closes; if the link that opened the list is gone, `Dialog` `fallbackFocus` puts focus on
+  the side column's reminder row.
+- Changing only the months of a repeating reminder keeps its `set_on` (the base when the test has no result), so
+  re-saving can't clear an overdue reminder; a new reminder or a change of kind starts from the day it is saved.
+- `LatestView.reminders` replaced `nextRetest`. Joining an own test keeps one reminder (the joined test's wins).
+- Tests: `tests/unit/reminders.test.ts`, `tests/e2e/stage6-reminders.spec.ts` (demo profile, today 10 Feb 2027).
+
 ## Database migrations (`src/main/db/database.ts`)
 
 | Version | What it adds |
@@ -417,6 +445,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 | 11 | `doctor_questions`: Questions for my doctor, per profile, ordered, with source (ai draft or person), the finding it came from and the AI output that drafted it. |
 | 12 | Timeline: `medicines`, `medicine_spans` (one row per dose, `ends_on` = last day taken), `measurements` (fixed unit per kind); index on `timeline_events`. |
 | 13 | Documents: `documents` (original's SHA-256, stored name, details, text state), `document_pages` (text read, per page), `document_links` (to a timeline item). |
+| 14 | Retest reminders rebuilt: one per profile and test, `every_months` or `due_on`, `since_day`, `set_on`, `updated_at`. Open Stage 0 rows keep their date (earliest per test); done rows are dropped. |
 
 ## Packaging
 

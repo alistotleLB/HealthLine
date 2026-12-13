@@ -485,6 +485,39 @@ CREATE TABLE document_links (
 );
 CREATE INDEX idx_document_links_target ON document_links(target_type, target_id);
 `
+  },
+  {
+    version: 14,
+    name: 'stage 6: retest reminders with rules',
+    // Stage 6 part 6. One reminder per test per profile: either every N months (counted from the newest confirmed
+    // result, worked out when read) or on one date (due_on). since_day: a dated reminder is done once a confirmed
+    // result was collected after it (the later of the newest result known and the day it was set). set_on: the day
+    // it was saved (a repeating reminder on a test with no result counts from it). The Stage 0 table (dated only,
+    // done_at) is rebuilt: open rows keep their date, the earliest per test wins, done rows go.
+    sql: `
+CREATE TABLE retest_reminders_v14 (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  test_id TEXT NOT NULL REFERENCES tests(id),
+  every_months INTEGER CHECK (every_months BETWEEN 1 AND 60),
+  due_on TEXT,
+  since_day TEXT NOT NULL,
+  set_on TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK ((every_months IS NULL) <> (due_on IS NULL)),
+  UNIQUE (profile_id, test_id)
+);
+INSERT OR IGNORE INTO retest_reminders_v14 (id, profile_id, test_id, every_months, due_on, since_day, set_on, note, created_at, updated_at)
+SELECT m.id, m.profile_id, m.test_id, NULL, m.due_date,
+  MAX(substr(m.created_at, 1, 10), COALESCE((SELECT MAX(substr(p.collected_at, 1, 10)) FROM results r JOIN reports p ON p.id = r.report_id
+    WHERE r.profile_id = m.profile_id AND r.test_id = m.test_id AND r.status = 'confirmed' AND p.status = 'confirmed'), '')),
+  substr(m.created_at, 1, 10), m.note, m.created_at, m.created_at
+FROM retest_reminders m WHERE m.done_at IS NULL ORDER BY m.due_date, m.created_at;
+DROP TABLE retest_reminders;
+ALTER TABLE retest_reminders_v14 RENAME TO retest_reminders;
+`
   }
 ]
 

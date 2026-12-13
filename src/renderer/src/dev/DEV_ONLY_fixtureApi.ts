@@ -963,6 +963,16 @@ export function createDevFixtureApi(): HealthlineApi {
       save: async () => ({ kind: 'cancelled' }),
       showSaved: async () => {}
     },
+    // Preview only: reminders are checked against the built app, not the fixture.
+    reminders: {
+      list: async () => buildView().reminders,
+      set: async () => {
+        throw new Error('Not in the preview.')
+      },
+      remove: async () => {
+        throw new Error('Not in the preview.')
+      }
+    },
     // Preview only: the Stage 4 screens are checked against the built app, not the fixture.
     allResults: { get: async () => null },
     compare: { get: async () => null },

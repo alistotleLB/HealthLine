@@ -21,6 +21,7 @@ import { recoverAiChecks } from './services/aicheck'
 import { importFiles, retryBatch, type ImportDeps } from './services/import'
 import { buildLatest } from './services/latest'
 import { addQuestion, listQuestions, moveQuestion, removeQuestion, updateQuestion } from './services/questions'
+import { listReminders, removeReminder, setReminder } from './services/reminders'
 import { historyReview } from './ai/stage5-service'
 import {
   addEvent,
@@ -244,6 +245,9 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.questionsUpdate, (_e, id: unknown, q: unknown) => updateQuestion(s, id, q))
   ipcMain.handle(IPC.questionsRemove, (_e, id: unknown) => removeQuestion(s, id))
   ipcMain.handle(IPC.questionsMove, (_e, id: unknown, by: unknown) => moveQuestion(s, id, by))
+  ipcMain.handle(IPC.remindersList, (_e, profileId: unknown) => listReminders(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.remindersSet, (_e, profileId: unknown, testId: unknown, rule: unknown) => setReminder(s, profileId, testId, rule))
+  ipcMain.handle(IPC.remindersRemove, (_e, profileId: unknown, testId: unknown) => removeReminder(s, profileId, testId))
   ipcMain.handle(IPC.timelineGet, (_e, profileId: unknown) => buildTimeline(s, text(profileId, 'Profile id')))
   ipcMain.handle(IPC.timelineAddEvent, (_e, profileId: unknown, input: unknown) => addEvent(s, text(profileId, 'Profile id'), input))
   ipcMain.handle(IPC.timelineUpdateEvent, (_e, id: unknown, input: unknown) => updateEvent(s, id, input))

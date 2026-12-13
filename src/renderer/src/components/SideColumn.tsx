@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { ChevronRight, FileText, Info, TriangleAlert } from 'lucide-react'
-import type { HistoryPoint, LatestView, RefRange, ReportSummary, ResultRow } from '../../../shared/types'
+import type { HistoryPoint, LatestView, RefRange, RemindersView, ReportSummary, ResultRow } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
 import { fmtDate, fmtNum, fmtPct, fmtSigned, fmtValue, plural, rateBasis, sourceWords, unitLabel, rangeText } from '../lib/format'
 import { AiPanel, type CitedResult } from './AiPanel'
+import { NextRetest, ReminderRow } from './Reminders'
 import { StatusPill } from './StatusPill'
 import { TestIcon } from './TestIcon'
 import { TrendChart } from './TrendChart'
@@ -137,11 +138,13 @@ function UnitSwitch({ profileId, row, onChanged }: { profileId: string; row: Res
 function SelectedTest({
   row,
   profileId,
+  reminders,
   onOpenHistory,
   onUnitChanged
 }: {
   row: ResultRow
   profileId: string
+  reminders: RemindersView
   onOpenHistory: () => void
   onUnitChanged: () => Promise<void>
 }) {
@@ -221,6 +224,10 @@ function SelectedTest({
         </>
       )}
 
+      {!row.calculated && !row.test.id.startsWith('unmatched:') && (
+        <ReminderRow profileId={profileId} testId={row.test.id} testName={row.test.name} view={reminders} onChanged={onUnitChanged} />
+      )}
+
       <button type="button" className="row-button" onClick={onOpenHistory}>
         <FileText aria-hidden="true" size={18} />
         <span>Open full history</span>
@@ -237,7 +244,8 @@ export function SideColumn({
   onReview,
   onSelectRow,
   onUnitChanged,
-  onOpenSettings
+  onOpenSettings,
+  onSeeReminders
 }: {
   view: LatestView
   row: ResultRow | null
@@ -246,6 +254,7 @@ export function SideColumn({
   onSelectRow: (rowId: string) => void
   onUnitChanged: () => Promise<void>
   onOpenSettings: () => void
+  onSeeReminders: () => void
 }) {
   // Evidence cites result ids; map each (latest or earlier result) to the table row that shows its test.
   const rowFor = new Map<string, CitedResult>()
@@ -259,7 +268,7 @@ export function SideColumn({
   return (
     <aside className="side panel" aria-label="Selected test and notes">
       {row ? (
-        <SelectedTest key={row.rowId} row={row} profileId={view.profile.id} onOpenHistory={onOpenHistory} onUnitChanged={onUnitChanged} />
+        <SelectedTest key={row.rowId} row={row} profileId={view.profile.id} reminders={view.reminders} onOpenHistory={onOpenHistory} onUnitChanged={onUnitChanged} />
       ) : <p className="muted">Select a test to see its trend.</p>}
 
       <section className="side-section side-divided" aria-labelledby="review-title">
@@ -278,11 +287,7 @@ export function SideColumn({
         onOpenSettings={onOpenSettings}
       />
 
-      {view.nextRetest && (
-        <p className="caption retest">
-          Next retest: <strong>{view.nextRetest.testName}</strong>, due {fmtDate(view.nextRetest.dueDate)}
-        </p>
-      )}
+      <NextRetest view={view.reminders} onSeeAll={onSeeReminders} />
     </aside>
   )
 }

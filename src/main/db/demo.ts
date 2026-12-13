@@ -49,7 +49,7 @@ function flagFor(value: number, low: number | null, high: number | null): string
   return null
 }
 
-/** Creates the invented demo profile with its reports, results, AI summary and reminder. Returns the profile. */
+/** Creates the invented demo profile with its reports, results, AI summary and reminders. Returns the profile. */
 export function createDemoProfile(store: Store): Profile {
   return store.transaction(() => {
     if (!store.getTest('ferritin')) store.seedCatalogue(CATALOGUE)
@@ -173,7 +173,13 @@ export function createDemoProfile(store: Store): Profile {
       ]
     })
 
-    store.addRetestReminder({ profileId: profile.id, testId: 'vitamin-d', dueDate: '2027-02-28', note: 'Recheck vitamin D in 3 months (invented).' })
+    // Retest reminders (Stage 6 part 6), set on invented days after the last report.
+    const remind = (testId: string, everyMonths: number | null, dueOn: string | null, setOn: string, note: string | null): void => {
+      store.setReminder({ profileId: profile.id, testId, everyMonths, dueOn, sinceDay: setOn, setOn, note })
+    }
+    remind('ldl', 6, null, '2026-11-29', null)
+    remind('vitamin-d', 3, null, '2026-11-29', 'Recheck vitamin D in 3 months (invented).')
+    remind('ferritin', null, '2027-01-05', '2026-12-03', 'Dr Saliba asked for a recheck (invented).')
     addDemoTimeline(store, profile.id)
     return profile
   })

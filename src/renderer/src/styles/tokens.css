@@ -35,6 +35,9 @@
   --ai-pale: #f1eefb; /* AI summary box */
   --ai-edge: #ddd6f3;
   --unread: #9c4f00; /* printed line HealthLine did not read (N-014): dashed outline and its number. >= 5.9:1 on white */
+  --due: #874600; /* retest reminder overdue or due soon (Stage 6 part 6): clock icon and words, never in the lab-flag column. >= 6:1 on white and on --due-pale */
+  --due-pale: #fdf3e2; /* the "tests due" strip */
+  --due-edge: #e3a43c; /* the strip's outline */
 
   /* Range ruler and trend chart */
   --track: #e3e6e8;

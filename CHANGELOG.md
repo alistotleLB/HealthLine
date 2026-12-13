@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0 (unreleased)
+
+- Retest reminders: select a test on Latest, then choose Retest reminder beside it to be reminded every few months or on a date.
+- A reminder that repeats counts from your latest result and moves on by itself when a new result is confirmed.
+- When a retest is due within 30 days or overdue, a strip above your results says so, and the test is marked under its name. See reminders lists them all, to change or remove.
+
 ## 0.12.1 (unreleased)
 
 - High and Low are now right for results shown in another unit: a value just outside the lab range no longer reads "In range" after rounding (for example fasting glucose 101 mg/dL with range 70 - 100, shown in mmol/L).

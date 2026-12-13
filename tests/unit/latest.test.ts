@@ -57,7 +57,7 @@ describe('demo Latest view reproduces the mockup', () => {
     const ldlIds = row(v, 'ldl').history.slice(-3).map((h) => h.resultId)
     expect(v.aiSummary?.evidence[0].resultIds).toEqual(ldlIds)
     expect(v.aiSummary?.evidence[1].resultIds).toEqual(row(v, 'ferritin').history.map((h) => h.resultId))
-    expect(v.nextRetest).toMatchObject({ testId: 'vitamin-d', dueDate: '2027-02-28' })
+    expect(v.reminders.reminders.map((r) => [r.testId, r.dueOn]).sort()).toEqual([['ferritin', '2027-01-05'], ['ldl', '2027-05-28'], ['vitamin-d', '2027-02-28']])
   })
 
   it('ferritin: 38 vs 61, change -23 / -37.7%, rate ok over 5 results and 29 months', () => {

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { changeQuality, rateConcern, type ChangeQuality } from '../../../core/concern'
-import type { RangeStatus, ResultRow } from '../../../shared/types'
+import type { RangeStatus, Reminder, RemindersView, ResultRow } from '../../../shared/types'
 import { measureDecimals, fmtPct, fmtRate, fmtShortDate, fmtSigned, rateBasis, fmtValue, unitLabel, rangeText } from '../lib/format'
+import { DueTag } from './Reminders'
 import { Ruler } from './Ruler'
 import { StatusPill } from './StatusPill'
 import { TestIcon } from './TestIcon'
@@ -79,7 +80,8 @@ export function ResultRowView({
   focusable,
   forced,
   onSelect,
-  rowRef
+  rowRef,
+  reminder
 }: {
   row: ResultRow
   reportDate: string
@@ -88,6 +90,8 @@ export function ResultRowView({
   forced?: ForcedState
   onSelect?: () => void
   rowRef?: (el: HTMLTableRowElement | null) => void
+  /** Stage 6 part 6: the test's retest reminder; an overdue or due-soon one is tagged under the name, never in the flag column. */
+  reminder?: Reminder | null
 }) {
   const out = row.status === 'high' || row.status === 'low'
   const cls = ['row', selected && 'is-selected', out && 'is-out', forced === 'hover' && 'force-hover', forced === 'focus' && 'force-focus']
@@ -113,6 +117,7 @@ export function ResultRowView({
                 Calculated
               </span>
             )}
+            {reminder && !row.calculated && <DueTag reminder={reminder} />}
           </span>
         </span>
       </th>
@@ -215,8 +220,10 @@ export function ResultsTable({
   onOpen,
   label,
   focusOnMount,
-  onFocused
+  onFocused,
+  reminders
 }: {
+  reminders?: RemindersView
   rows: ResultRow[]
   reportDate: string
   selectedId: string | null
@@ -243,6 +250,7 @@ export function ResultsTable({
     return () => ro.disconnect()
   }, [])
   const focusNext = useRef<string | null>(null)
+  const reminderOf = new Map((reminders?.reminders ?? []).map((r) => [r.testId, r]))
 
   useEffect(() => {
     if (focusNext.current && focusNext.current === selectedId) {
@@ -297,6 +305,7 @@ export function ResultsTable({
                 row={row}
                 reportDate={reportDate}
                 selected={selected}
+                reminder={reminderOf.get(row.test.id) ?? null}
                 focusable={selected || (selectedId === null && idx === 0)}
                 onSelect={() => onSelect(row.rowId)}
                 rowRef={(el) => {

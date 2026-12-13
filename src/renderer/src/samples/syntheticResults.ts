@@ -136,7 +136,26 @@ export function buildSampleView(): LatestView {
         { label: 'Ferritin, 5 reports', resultIds: [byId('ferritin')] }
       ]
     },
-    nextRetest: { testId: 'ldl', testName: 'LDL cholesterol', dueDate: '2027-05-28' },
+    reminders: {
+      profileId: SAMPLE_PROFILE.id,
+      today: '2026-12-13',
+      reminders: [
+        {
+          id: 'dev-reminder-ldl',
+          testId: 'ldl',
+          testName: 'LDL cholesterol',
+          icon: 'heart',
+          rule: { kind: 'every', months: 6 },
+          dueOn: '2027-05-28',
+          state: 'later',
+          dueWords: 'Due 28 May 2027',
+          lastResultOn: '2026-11-28',
+          doneOn: null,
+          note: null
+        }
+      ],
+      lastResults: {}
+    },
     addedByHand: []
   }
 }

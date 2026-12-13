@@ -19,6 +19,7 @@ import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, reportedS
 import { withLab } from './labs'
 import { deriveAll, type DerivedResult } from './derived'
 import { baselineChange, unusualOf, verdictInfo } from './insight'
+import { listReminders } from './reminders'
 
 export { printedDecimals }
 
@@ -218,7 +219,6 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
   const aiSummary: AiSummary | null = ai
     ? { id: ai.id, text: ai.text, model: ai.model, createdAt: ai.createdAt, outdated: ai.outdated, evidence: ai.evidence }
     : null
-  const retest = store.nextRetest(profileId)
 
   // Hand-entered results collected on or after the shown report's day, newest first.
   const shownDay = latest.collectedAt.slice(0, 10)
@@ -256,7 +256,7 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
       rows,
       pending: waitingReports(store, profileId),
       aiSummary,
-      nextRetest: retest ? { testId: retest.testId, testName: retest.testName, dueDate: retest.dueDate } : null,
+      reminders: listReminders(store, profileId),
       addedByHand
     }
   }

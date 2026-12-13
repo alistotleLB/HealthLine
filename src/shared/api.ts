@@ -22,6 +22,8 @@ import type {
   ImportFile,
   ImportOutcome,
   LatestResponse,
+  ReminderRule,
+  RemindersView,
   NewProfile,
   Profile,
   ReviewView,
@@ -214,6 +216,13 @@ export interface HealthlineApi {
     /** Opens File Explorer at the report saved last. */
     showSaved(): Promise<void>
   }
+  /** Stage 6 part 6: retest reminders, inside the app only. One per test; every call returns the whole list. */
+  reminders: {
+    list(profileId: string): Promise<RemindersView>
+    /** Adds or replaces the test's reminder. Refused for a calculated value, a date in the past, or months outside 1-60. */
+    set(profileId: string, testId: string, rule: ReminderRule): Promise<RemindersView>
+    remove(profileId: string, testId: string): Promise<RemindersView>
+  }
 }
 
 export const IPC = {
@@ -300,7 +309,10 @@ export const IPC = {
   visitData: 'visit:data',
   visitPreview: 'visit:preview',
   visitSave: 'visit:save',
-  visitShowSaved: 'visit:showSaved'
+  visitShowSaved: 'visit:showSaved',
+  remindersList: 'reminders:list',
+  remindersSet: 'reminders:set',
+  remindersRemove: 'reminders:remove'
 } as const
 
 declare global {

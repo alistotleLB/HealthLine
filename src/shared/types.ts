@@ -130,10 +130,37 @@ export interface AiSummary {
   evidence: { label: string; resultIds: string[] }[]
 }
 
-export interface RetestDue {
+/** Stage 6 part 6: a retest reminder's rule. "every" counts from the latest confirmed result; "on" is one date. */
+export type ReminderRule = { kind: 'every'; months: number } | { kind: 'on'; day: string }
+/** overdue = past due; soon = due within 30 days; done = a dated reminder met by a newer confirmed result. */
+export type ReminderState = 'overdue' | 'soon' | 'later' | 'done'
+
+export interface Reminder {
+  id: string
   testId: string
   testName: string
-  dueDate: string
+  icon: string
+  rule: ReminderRule
+  /** yyyy-mm-dd */
+  dueOn: string
+  state: ReminderState
+  /** "Overdue by 23 days", "Due 5 Jan 2027", "Done: retested 2 Jan 2027" (core/reminders.ts). */
+  dueWords: string
+  /** Day of the newest confirmed result for this test, or null. */
+  lastResultOn: string | null
+  /** The day of the result that met a dated reminder. */
+  doneOn: string | null
+  note: string | null
+}
+
+export interface RemindersView {
+  profileId: string
+  /** HealthLine's today (yyyy-mm-dd), so the screen's "Next due" preview matches main. */
+  today: string
+  /** Overdue and due soon first (by due date), then later, then done. */
+  reminders: Reminder[]
+  /** Newest confirmed result day per test id, for the preview of a reminder not set yet. */
+  lastResults: Record<string, string>
 }
 
 export interface LatestView {
@@ -145,7 +172,8 @@ export interface LatestView {
   rows: ResultRow[]
   pending: ReportSummary[]
   aiSummary: AiSummary | null
-  nextRetest: RetestDue | null
+  /** Stage 6 part 6: every retest reminder of the profile (the strip, the row tags and the side column read it). */
+  reminders: RemindersView
   /** Hand-entered results collected on or after the shown report's day (Stage 2), newest first. */
   addedByHand: HandResult[]
 }
