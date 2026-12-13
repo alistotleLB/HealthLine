@@ -50,7 +50,7 @@ function toInput(f: Fields): DocumentInput {
   return { kind: f.kind as DocumentKind, title: f.title.trim(), datedOn: f.datedOn, author: f.author.trim() || null, note: f.note.trim() || null }
 }
 
-function DetailFields({ idp, f, set, errors, withNote }: { idp: string; f: Fields; set: (p: Partial<Fields>) => void; errors: Errors; withNote: boolean }) {
+function DetailFields({ idp, f, set, errors, withNote, dateHint }: { idp: string; f: Fields; set: (p: Partial<Fields>) => void; errors: Errors; withNote: boolean; dateHint?: string | null }) {
   const err = (k: keyof Fields) =>
     errors[k] ? (
       <span id={`${idp}-${k}-err`} className="field-error">
@@ -79,8 +79,23 @@ function DetailFields({ idp, f, set, errors, withNote }: { idp: string; f: Field
       </label>
       <label className="field-label" htmlFor={`${idp}-date`}>
         Date on the document
-        <input id={`${idp}-date`} className="input" type="date" max={localToday()} min="1900-01-01" value={f.datedOn} onChange={(e) => set({ datedOn: e.target.value })} {...aria('datedOn')} />
+        <input
+          id={`${idp}-date`}
+          className="input"
+          type="date"
+          max={localToday()}
+          min="1900-01-01"
+          value={f.datedOn}
+          onChange={(e) => set({ datedOn: e.target.value })}
+          {...aria('datedOn')}
+          aria-describedby={[errors.datedOn ? `${idp}-datedOn-err` : '', dateHint ? `${idp}-date-hint` : ''].filter(Boolean).join(' ') || undefined}
+        />
         {err('datedOn')}
+        {dateHint && !errors.datedOn && (
+          <span id={`${idp}-date-hint`} className="caption" aria-live="polite">
+            {dateHint}
+          </span>
+        )}
       </label>
       <label className="field-label" htmlFor={`${idp}-author`}>
         From <span className="muted">(optional)</span>
@@ -98,11 +113,23 @@ function DetailFields({ idp, f, set, errors, withNote }: { idp: string; f: Field
 
 // ---------- add ----------
 
+/** The date suggestion for one file: still looking, found (filled in), or nothing found. Null once the person
+ *  changes the date themselves. */
+type DateSuggest = { state: 'looking' } | { state: 'found'; printed: string; page: number } | { state: 'none' } | null
+
 interface Row {
   file: ImportFile
   f: Fields
   errors: Errors
   problem: string | null
+  suggest: DateSuggest
+}
+
+function suggestText(s: DateSuggest, pages: boolean): string | null {
+  if (!s) return null
+  if (s.state === 'looking') return 'Looking for the date on the document…'
+  if (s.state === 'none') return 'No date found on the document. Choose it.'
+  return `Suggested from the document: “${s.printed}”${pages ? `, page ${s.page}` : ''}. Check it.`
 }
 
 export function AddDocumentsDialog({
@@ -124,13 +151,44 @@ export function AddDocumentsDialog({
 }) {
   const idp = 'ad' + useId().replace(/[^a-zA-Z0-9]/g, '')
   const [rows, setRows] = useState<Row[]>(() =>
-    files.map((file) => ({ file, f: { title: titleFromFileName(file.name), kind: kind ?? '', datedOn: '', author: '', note: '' }, errors: {}, problem: null }))
+    files.map((file) => ({ file, f: { title: titleFromFileName(file.name), kind: kind ?? '', datedOn: '', author: '', note: '' }, errors: {}, problem: null, suggest: { state: 'looking' } }))
   )
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [addedSoFar, setAddedSoFar] = useState<{ n: number; first: string | null }>({ n: 0, first: null })
 
-  const set = (i: number, p: Partial<Fields>) => setRows((rs) => rs.map((r, k) => (k === i ? { ...r, f: { ...r.f, ...p }, errors: {} } : r)))
+  const set = (i: number, p: Partial<Fields>) =>
+    setRows((rs) => rs.map((r, k) => (k === i ? { ...r, f: { ...r.f, ...p }, errors: {}, suggest: 'datedOn' in p ? null : r.suggest } : r)))
+
+  // Ali, 2026-12-13: "Suggest a date". Each file is read once here (the reading is kept for adding); a date the
+  // person has already chosen is never replaced.
+  useEffect(() => {
+    let live = true
+    void (async () => {
+      const api = await getApi()
+      await Promise.all(
+        files.map(async (file) => {
+          let s: Awaited<ReturnType<typeof api.documents.suggestDate>> = null
+          try {
+            s = await api.documents.suggestDate(file)
+          } catch {
+            s = null
+          }
+          if (!live) return
+          setRows((rs) =>
+            rs.map((r) => {
+              if (r.file !== file || !r.suggest || r.suggest.state !== 'looking') return r
+              if (!s || r.f.datedOn) return { ...r, suggest: r.f.datedOn ? null : { state: 'none' } }
+              return { ...r, f: { ...r.f, datedOn: s.day }, suggest: { state: 'found', printed: s.printed, page: s.page } }
+            })
+          )
+        })
+      )
+    })()
+    return () => {
+      live = false
+    }
+  }, [files])
 
   const submit = async () => {
     const checked = rows.map((r) => ({ ...r, errors: check(r.f) }))
@@ -209,7 +267,8 @@ export function AddDocumentsDialog({
                 {r.problem}
               </p>
             )}
-            <DetailFields idp={`${idp}-${i}`} f={r.f} set={(p) => set(i, p)} errors={r.errors} withNote={false} />
+            <DetailFields idp={`${idp}-${i}`} f={r.f} set={(p) => set(i, p)} errors={r.errors} withNote={false} dateHint={suggestText(r.suggest, r.file.name.toLowerCase().endsWith('.pdf'))} />
+            {r.f.kind === 'blood_test' && <p className="caption">This keeps the paper only. To add its results to your charts, use Import reports instead.</p>}
           </li>
         ))}
       </ol>

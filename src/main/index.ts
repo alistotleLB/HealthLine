@@ -1,10 +1,39 @@
 import { app, BrowserWindow, shell } from 'electron'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerIpc } from './ipc'
+import { RestoreRecoveryError } from './services/backup'
+import { showStartupProblem } from './startup-problem'
 
-// HEALTHLINE_DATA_DIR lets tests run against a throwaway data folder.
-if (process.env.HEALTHLINE_DATA_DIR) app.setPath('userData', process.env.HEALTHLINE_DATA_DIR)
+// Where the data lives, set before anything reads userData:
+// - HEALTHLINE_DATA_DIR lets tests run against a throwaway data folder;
+// - the portable exe (electron-builder sets PORTABLE_EXECUTABLE_DIR) keeps it in "HealthLine data" next to itself;
+// - the installed app uses the normal userData folder (%APPDATA%\HealthLine).
+const dataDir =
+  process.env.HEALTHLINE_DATA_DIR ||
+  (process.env.PORTABLE_EXECUTABLE_DIR ? join(process.env.PORTABLE_EXECUTABLE_DIR, 'HealthLine data') : '')
+// A folder that can't be written (e.g. the portable exe on a read-only drive or under Program Files) is reported in
+// the app's own window once Electron is ready, never with Electron's native error box.
+let dataDirProblem: string | null = null
+if (dataDir) {
+  try {
+    mkdirSync(dataDir, { recursive: true })
+    app.setPath('userData', dataDir)
+  } catch {
+    dataDirProblem = dataDir
+  }
+}
+
+// One HealthLine per data folder: Electron keys the lock on userData (set above), so test runs with
+// different HEALTHLINE_DATA_DIR folders still start side by side. A second launch brings the first window forward.
+const firstInstance = app.requestSingleInstanceLock()
+
+let mainWindow: BrowserWindow | null = null
+
+function windowIcon(): string {
+  return app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png')
+}
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -14,6 +43,7 @@ function createWindow(): void {
     minHeight: 560,
     show: false,
     title: 'HealthLine',
+    icon: windowIcon(),
     backgroundColor: '#F4F5F7',
     autoHideMenuBar: true,
     webPreferences: {
@@ -22,6 +52,10 @@ function createWindow(): void {
       nodeIntegration: false,
       sandbox: false
     }
+  })
+  mainWindow = win
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null
   })
   win.once('ready-to-show', () => win.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -53,13 +87,38 @@ function createWindow(): void {
   else void win.loadFile(join(__dirname, '../renderer/index.html'))
 }
 
-app.whenReady().then(() => {
-  registerIpc()
-  createWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+if (!firstInstance) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    const win = mainWindow
+    if (!win) return
+    if (win.isMinimized()) win.restore()
+    if (!win.isVisible()) win.show()
+    win.focus()
   })
-})
+  app.whenReady().then(() => {
+    if (dataDirProblem) {
+      showStartupProblem("HealthLine can't save its data here", [
+        `HealthLine keeps its data in a folder next to itself ("${dataDirProblem}"), and that folder can't be created or written.`,
+        'Move HealthLine to a folder you can write to, such as Documents or a USB drive, and open it from there.'
+      ])
+      return
+    }
+    try {
+      registerIpc()
+    } catch (err) {
+      // Nothing is opened (no database, no automatic backups) until the problem is solved; the next start tries again.
+      if (err instanceof RestoreRecoveryError) showStartupProblem("HealthLine couldn't finish a restore", [err.message])
+      else showStartupProblem("HealthLine couldn't open its data", [(err as Error)?.message || 'Something went wrong.', 'Close other programs and open HealthLine again.'])
+      return
+    }
+    createWindow()
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

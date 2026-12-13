@@ -385,6 +385,33 @@ describe('Ask my records: timeline (Stage 6)', () => {
     expect(store.latestAiOutput(p.id, SUMMARY_KIND, reportId)!.outdated).toBe(false)
   })
 
+  it('an answer older than the newest 20 still picks up "outdated" when asked for by id', async () => {
+    const p = ensureDemoProfile(store)
+    const other = store.createProfile({ name: 'Other', dateOfBirth: '1990-01-01', sex: 'male' })
+    const save = (profileId: string, i: number) =>
+      store.saveAiOutput({
+        profileId,
+        kind: ASK_KIND,
+        text: JSON.stringify({ question: `Question ${i}`, sentences: [], table: [], answerable: true, basedOnResults: 1 }),
+        model: 'm',
+        input: null,
+        evidence: [],
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString()
+      })
+    const oldest = save(p.id, 0)
+    for (let i = 1; i <= 25; i++) save(p.id, i)
+    const theirs = save(other.id, 30)
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    addMeasurement(store, p.id, { kind: 'weight', value: '82.4', value2: null, measuredOn: '2026-11-18', note: null })
+    const history = await ai.askHistory(p.id, [oldest, theirs, 'no-such-id'])
+    expect(history.slice(0, 20).every((h) => h.outdated)).toBe(true)
+    const back = history.find((h) => h.id === oldest)
+    expect(back?.outdated).toBe(true)
+    // Another profile's answer is never returned, whatever id is sent.
+    expect(history.some((h) => h.id === theirs)).toBe(false)
+    expect(history).toHaveLength(21)
+  })
+
   it('reads answers saved before timeline citations', async () => {
     const p = ensureDemoProfile(store)
     const ai = createAiService(store, { provider: new StandInProvider() })

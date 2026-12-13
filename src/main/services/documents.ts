@@ -3,6 +3,7 @@
 // never becomes results (BUILD.md section 2). Every check is made here, never trusted from the renderer.
 import type {
   DocumentAddOutcome,
+  DocumentDateSuggestion,
   DocumentInput,
   DocumentKind,
   DocumentLink,
@@ -14,6 +15,7 @@ import type {
   TimelineEntryKind
 } from '../../shared/types'
 import { dayOf, fmtDay, isDay } from '../../core/days'
+import { suggestDocumentDate } from '../../core/docdate'
 import { MEASUREMENTS, measurementText } from '../../core/measurements'
 import { findExcerpt, matchesAll, queryWords, dayWords } from '../../core/search'
 import type { Store, StoredDocument } from '../db/store'
@@ -21,6 +23,7 @@ import { readOriginalBytes, removeOriginal, sha256, sniffMime, writeOriginal } f
 import { AI_KINDS_USING_TIMELINE, today } from './timeline'
 
 export const DOCUMENT_KINDS: { kind: DocumentKind; label: string }[] = [
+  { kind: 'blood_test', label: 'Blood test' },
   { kind: 'prescription', label: 'Prescription' },
   { kind: 'imaging', label: 'Imaging report' },
   { kind: 'visit_note', label: 'Visit note' },
@@ -167,6 +170,49 @@ export async function readDocumentText(bytes: Uint8Array, mime: string): Promise
   return { pageCount: read.pageCount, pages, failedPages: read.failedPages.map((f) => f.page).sort((a, b) => a - b) }
 }
 
+// Text read for a date suggestion, kept briefly so adding the same file doesn't read (OCR) it twice.
+const readEarly = new Map<string, Promise<ReadText>>()
+const READ_EARLY_MAX = 20
+
+function readKept(bytes: Uint8Array, mime: string, deps: DocumentDeps, hash = sha256(bytes)): Promise<ReadText> {
+  const kept = readEarly.get(hash)
+  if (kept) {
+    readEarly.delete(hash)
+    return kept
+  }
+  return (deps.readText ?? readDocumentText)(bytes, mime)
+}
+
+/** Reads a file before it is added and suggests the date printed on it (a suggestion the person checks). */
+export async function suggestDate(file: unknown, deps: DocumentDeps = {}): Promise<DocumentDateSuggestion | null> {
+  const bytes = fileBytes((file as { bytes?: unknown } | null)?.bytes)
+  const mime = sniffMime(bytes)
+  if (!mime || !ACCEPTED.has(mime)) return null
+  const hash = sha256(bytes)
+  let read = readEarly.get(hash)
+  if (!read) {
+    read = (deps.readText ?? readDocumentText)(bytes, mime)
+    readEarly.set(hash, read)
+    read.catch(() => readEarly.delete(hash))
+    while (readEarly.size > READ_EARLY_MAX) readEarly.delete(readEarly.keys().next().value as string)
+  }
+  try {
+    return suggestDocumentDate((await read).pages, today())
+  } catch {
+    return null
+  }
+}
+
+function fileBytes(bytesIn: unknown): Uint8Array {
+  let bytes: Uint8Array
+  if (bytesIn instanceof ArrayBuffer) bytes = new Uint8Array(bytesIn)
+  else if (ArrayBuffer.isView(bytesIn)) bytes = new Uint8Array(bytesIn.buffer, bytesIn.byteOffset, bytesIn.byteLength)
+  else throw new Error('This file could not be read.')
+  if (bytes.byteLength === 0) throw new Error('This file is empty or too large (100 MB at most).')
+  if (bytes.byteLength > MAX_BYTES) throw new Error('This file is too large (100 MB at most).')
+  return bytes
+}
+
 let queue: Promise<void> = Promise.resolve()
 let pending = 0
 
@@ -189,7 +235,7 @@ async function readOne(store: Store, id: string, deps: DocumentDeps): Promise<vo
   let result: ReadText | null = null
   try {
     const bytes = readOriginalBytes(store, d.storedPath)
-    result = await (deps.readText ?? readDocumentText)(bytes, d.mime)
+    result = await readKept(bytes, d.mime, deps)
   } catch {
     result = null
   }
@@ -229,13 +275,7 @@ export function addDocuments(store: Store, profileId: string, items: unknown, de
     const name = typeof item?.file?.name === 'string' && item.file.name ? item.file.name.slice(0, 255) : 'Unnamed file'
     try {
       const info = details(item)
-      const bytesIn: unknown = item?.file?.bytes
-      let bytes: Uint8Array
-      if (bytesIn instanceof ArrayBuffer) bytes = new Uint8Array(bytesIn)
-      else if (ArrayBuffer.isView(bytesIn)) bytes = new Uint8Array(bytesIn.buffer, bytesIn.byteOffset, bytesIn.byteLength)
-      else throw new Error('This file could not be read.')
-      if (bytes.byteLength === 0) throw new Error('This file is empty or too large (100 MB at most).')
-      if (bytes.byteLength > MAX_BYTES) throw new Error('This file is too large (100 MB at most).')
+      const bytes = fileBytes(item?.file?.bytes)
       const mime = sniffMime(bytes)
       if (!mime || !ACCEPTED.has(mime)) throw new Error('HealthLine keeps PDFs and photos (JPEG, PNG, HEIC). This file is neither.')
       const hash = sha256(bytes)

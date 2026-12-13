@@ -83,6 +83,9 @@
   font-size: var(--fs-body);
 }
 
+.doc-icon-blood_test {
+  color: var(--icon-rose);
+}
 .doc-icon-prescription {
   color: var(--icon-purple);
 }
@@ -388,6 +391,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   gap: var(--s3) var(--s4);
+  align-items: start;
 }
 
 .doc-field-title {

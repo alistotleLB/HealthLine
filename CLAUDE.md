@@ -7,6 +7,7 @@ Read `PROJECT.md` first (state, decisions, design direction). Requirements: `BUI
 - `src/core/` pure calculations (trend, eGFR, ranges, ruler geometry, number/date parsing, test matching, plausibility, unit conversion with cited rules in `conversion-rules.ts` and `docs/CONVERSIONS.md`). No I/O. Every function has unit tests in `tests/unit/`.
 - `src/main/` Electron main: `db/` is the only code that touches SQLite (`node:sqlite`); `extract/` reads text PDFs (pdf.js); `services/` import, review, history and view models; `ai/` model interface, prompts, key in Credential Manager; `ipc.ts` registers handlers.
 - `src/preload/` exposes the API. `src/renderer/` React UI; it never imports Electron or Node.
+- `build/` installer art and icon (made by `tools/installer-art.mjs`); `npm run dist` makes the installer and portable exe in `dist/`.
 - `tools/samples/` synthetic report generator. `samples/` its output.
 - `tests/unit` (vitest), `tests/e2e` (Playwright against the built app in `out/`).
 

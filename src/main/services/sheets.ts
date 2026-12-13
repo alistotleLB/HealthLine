@@ -17,6 +17,7 @@ import type { ConfirmedResult, StoredReport, Store } from '../db/store'
 import { deriveAll, type DerivedResult } from './derived'
 import { displayUnitOf, exactValue, measureOf, refOf, reportedStatus, toDisplay } from './history'
 import { unusualOf, verdictInfo } from './insight'
+import { requireReportOf } from '../profile-check'
 
 type TestInfo = Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind'>
 
@@ -148,6 +149,8 @@ const methodKey = (m: string | null | undefined): string | null => ((m ?? '').tr
 export function buildCompare(store: Store, profileId: string, reportA?: string | null, reportB?: string | null): CompareView | null {
   const profile = store.getProfile(profileId)
   if (!profile) return null
+  // Another profile's report is refused rather than quietly swapped for one of this profile's.
+  for (const id of [reportA, reportB]) if (id) requireReportOf(store, profileId, id)
   const reports = store.listReports(profileId, 'confirmed') // newest first
   if (reports.length < 2) return null
   const lab = reports.filter((r) => r.sourceKind !== 'manual')

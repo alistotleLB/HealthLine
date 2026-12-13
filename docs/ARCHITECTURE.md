@@ -308,8 +308,14 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 
 - `documents` (migration 13) is apart from `source_files`, so one file can be both a lab report and a document. A
   document is unique per profile by SHA-256; the original is written byte-for-byte to `<dataDir>/files/` (same
-  `writeOriginal` as imports). Kinds (prescription, imaging, visit_note, other) are checked in
-  `services/documents.ts`, not by the schema, so more can be added without a migration.
+  `writeOriginal` as imports). Kinds (blood_test, prescription, imaging, visit_note, other; blood_test added in
+  0.14.0) are checked in `services/documents.ts`, not by the schema, so more can be added without a migration. A
+  blood test kept here is the paper only; its results come in through Import.
+- Suggested date (0.14.0, Ali: "Suggest a date"): the Add dialog calls `documents.suggestDate(file)` for each file;
+  main reads the text with the same reader and `src/core/docdate.ts` picks the date: a date after a word such as
+  Date/Dated/Le first, otherwise the first one; birthdays, expiry and next-appointment dates, future dates and
+  either-way dates (04/05/2025) are skipped unless another date on the page shows the order. The reading is kept
+  (by SHA-256, newest 20) so adding the file doesn't read it twice. A date the person chose is never replaced.
 - Text for search only (BUILD.md s2: no structured rows): `readDocumentText` runs the import's `readDocument`
   (pdf.js text for text pages, straightening + PaddleOCR for scans and photos) and joins each page's lines into
   `document_pages` (one row per page, source 'text' or 'ocr'). Reading runs in the background, one document at a
@@ -432,6 +438,15 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - `LatestView.reminders` replaced `nextRetest`. Joining an own test keeps one reminder (the joined test's wins).
 - Tests: `tests/unit/reminders.test.ts`, `tests/e2e/stage6-reminders.spec.ts` (demo profile, today 10 Feb 2027).
 
+## Backup and restore (Stage 7 part 1)
+
+- **Files:** `services/backup.ts` does the work with every path passed in (unit-tested in plain Node, `tests/unit/backup.test.ts`); `backup-main.ts` is the Electron side (native save/open/folder dialogs, File Explorer, the hourly timer, restart); `ipc.ts` registers `backup:*`; UI in `renderer/src/screens/BackupSettings.tsx` (Settings > Backup).
+- **Format** (`.hlbackup`, format 1): gzip (node:zlib, streamed) of `HLBACKUP` + format (uint32 LE) + manifest length (uint32 LE) + manifest JSON + entry bytes in manifest order. Manifest: app version, schema version, created at, profiles with confirmed-result and document counts, the row count of every table, and entries `{name, size, sha256}`. Entries: `healthline.db` (a `VACUUM INTO` copy, never the live file) then every file under `files/` as `files/<relative path>`. Nothing else: the AI key stays in Credential Manager and is not backed up (the screen says so). A newer format number is refused.
+- **Checked before success:** written to `<name>.part`, read back from disk (every entry's size and sha256, `PRAGMA integrity_check` on the database copy opened read-only, schema version and every table's row count against the manifest), then renamed. Any failure deletes the part file and the screen says what went wrong.
+- **Restore:** the chosen file is checked the same way while it is unpacked into `<dataDir>/restore-incoming` (same drive, so the swap is a rename). Entry names are limited to `healthline.db` and `files/...` with no `..`. A schema newer than this build knows (`latestSchemaVersion()`: the migrations applied to an in-memory database) is refused; an older one is migrated by the normal open. The renderer gets a token and a summary for the app's own confirm dialog; on "Replace and restore" a "Before restore …" backup of the current data is saved in `<dataDir> safety backups` beside the data folder (newest 5 kept), the store is closed, the current database (+ -wal/-shm) and `files/` move to `<dataDir>/restore-previous`, the backup's move in, a `swap-done` marker is written, and the old copies are deleted. A failure midway moves everything back; a crash midway is undone by `recoverInterruptedRestore` before the store opens on the next start (`getStore` in ipc.ts). Then `app.relaunch()` + `app.exit(0)` (tests set `HEALTHLINE_TEST_NO_RELAUNCH=1` to exit without restarting). Chromium's own files in userData are never touched.
+- **Safety rules (review fixes):** the staged database is opened and migrated (`migrateStaged`, journal mode DELETE, integrity check) before the swap, so a backup that can't be brought up to date is refused with nothing changed. The `.part` file, the staged database and files and the `swap-done` marker are fsynced before they are read back or renamed. Unpacking is refused when the manifest's total is over 100x the file size (floor 64 MB; originals barely compress, the database about 3-10x) or over the data drive's free space less 200 MB. Rollback moves the backup's items to `restore-discard` before moving the kept ones back and deletes them last. If `restore-previous` (without `swap-done`) is still there after recovery, `recoverInterruptedRestore` throws `RestoreRecoveryError`: index.ts shows the app's own message window (`startup-problem.ts`) and opens no database and no automatic backups. The same window reports a portable data folder that can't be written. The restart after a restore uses `PORTABLE_EXECUTABLE_FILE` as execPath in the portable build.
+- **Automatic backups:** settings keys `backup.frequency` (off/daily/weekly), `backup.folder` (null = `Documents\HealthLine backups`, created when first used), `backup.lastAuto` (JSON: at, ok, fileName, message) and `backup.lastAutoSavedAt`. Due after 23 hours (daily) or 7 days less an hour (weekly) since the last saved one; checked 15 s after start, every hour, and straight away when turned on or the folder changes. A chosen folder that is missing (an unplugged drive) is never created: Settings shows "Last automatic backup: couldn't save, the folder isn't there". After each saved one the oldest files named `HealthLine automatic backup YYYY-MM-DD HHMM[ (n)].hlbackup` beyond 5 are deleted; nothing else in the folder is touched. One backup or restore runs at a time.
+
 ## Database migrations (`src/main/db/database.ts`)
 
 | Version | What it adds |
@@ -456,3 +471,24 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 data and the PaddleOCR mobile models (`extraResources`). From onnxruntime-web only the Node entry, the threaded
 SIMD WASM and its loader script ship; tesseract.js and the WASM files are unpacked from app.asar because worker
 threads cannot load scripts from inside it.
+
+### Installer and portable (Stage 7 part 2)
+
+`npm run dist` builds the app and runs `electron-builder --win nsis portable`; both files land in `dist/`
+(gitignored): `HealthLine-Setup-<version>.exe` and `HealthLine-Portable-<version>.exe`. No publish config yet:
+updates through GitHub Releases come with the first public release.
+
+- **Installer:** assisted NSIS (not one-click), per-user (`build/installer.nsh` `customInstallMode` skips the
+  "for me / all users" page), install folder can be changed, desktop and Start-menu shortcuts, finish page with
+  "Open HealthLine". Skinned in the app's ink and signal yellow: `MUI_BGCOLOR` 151922 / `MUI_TEXTCOLOR` F3F4F0,
+  welcome/finish sidebar art and header image. Uninstalling keeps the records (`deleteAppDataOnUninstall: false`).
+- **Icon and art:** `build/icon.svg` is the source (yellow pulse line and reading dot on an ink tile).
+  `npm run icons` (`tools/installer-art.mjs`, offscreen Electron, Inter from @fontsource) redraws `icon.png`
+  (512), `icon.ico` (16 to 256, PNG entries, a bolder cut at 32 px and below) and the three BMPs. The window icon is
+  `build/icon.png`, shipped as `resources/icon.png`.
+- **Where data lives** (`src/main/index.ts`, set before anything reads userData): `HEALTHLINE_DATA_DIR` if set
+  (tests); else the portable exe's `HealthLine data` folder next to the .exe (`PORTABLE_EXECUTABLE_DIR`, set by
+  electron-builder's portable launcher); else the normal userData folder (`%APPDATA%\HealthLine`).
+- **One window per data folder:** `app.requestSingleInstanceLock()` runs after userData is set. Electron keys the
+  lock on the userData folder, so parallel test runs with different data folders start side by side, while a second
+  launch on the same folder focuses and restores the first window and quits.

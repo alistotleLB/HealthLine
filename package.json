@@ -1,6 +1,6 @@
 {
     "name": "healthline",
-    "version": "0.13.1",
+    "version": "0.14.0",
     "description": "Personal medical records, with blood work at the centre.",
     "main": "./out/main/index.js",
     "scripts": {
@@ -11,7 +11,9 @@
         "test:e2e": "npm run build && playwright test",
         "test": "npm run typecheck && npm run test:unit && npm run test:e2e",
         "samples": "electron tools/samples/generate.mjs",
-        "start": "electron-vite build && electron ."
+        "start": "electron-vite build && electron .",
+        "dist": "electron-vite build && electron-builder --win nsis portable",
+        "icons": "electron tools/installer-art.mjs"
     },
     "author": "",
     "license": "ISC",

@@ -20,6 +20,7 @@ import {
   readTextAgain,
   removeDocument,
   searchDocuments,
+  suggestDate,
   unlinkDocument,
   updateDocument,
   type DocumentDeps
@@ -289,5 +290,25 @@ describe('search', () => {
     expect(searchDocuments(store, demo.id, 'normal liver gallbladder stones pancreas kidneys conclusion ultrasound xyzzy')).toEqual([])
     expect(searchDocuments(store, demo.id, '   ')).toEqual([])
     expect(() => searchDocuments(store, demo.id, 'x'.repeat(201))).toThrow('Type at most 200 characters to search.')
+  })
+})
+
+describe('suggesting the date (Ali, 2026-12-13)', () => {
+  it('finds the labelled date with the real reader and reads the file only once when it is then added', async () => {
+    const bytes = pdf(['Cedar Imaging Centre (invented)', 'Patient date of birth 14/07/1985', 'Date of examination: 18/11/2026'])
+    let reads = 0
+    const counting: DocumentDeps = { readText: async (b, m) => (reads++, readDocumentText(b, m)) }
+    expect(await suggestDate({ name: 'us.pdf', bytes }, counting)).toEqual({ day: '2026-11-18', printed: '18/11/2026', page: 1 })
+    const { outcomes } = addDocuments(store, pid, [{ ...details, kind: 'blood_test', datedOn: '2026-11-18', file: { name: 'us.pdf', bytes } }], counting)
+    expect(outcomes[0].kind).toBe('added')
+    await documentsIdle()
+    expect(reads).toBe(1)
+    expect(buildDocuments(store, pid).documents[0]).toMatchObject({ kind: 'blood_test', textState: 'read' })
+  })
+
+  it('suggests nothing when no usable date is printed, and refuses files that are not documents', async () => {
+    expect(await suggestDate({ name: 'a.pdf', bytes: pdf(['Next visit 2027-02-01']) }, stub('Next visit 2027-02-01'))).toBeNull()
+    expect(await suggestDate({ name: 'a.txt', bytes: new TextEncoder().encode('Date: 2026-01-01').buffer }, stub('Date: 2026-01-01'))).toBeNull()
+    await expect(suggestDate({ name: 'a.pdf', bytes: new ArrayBuffer(0) })).rejects.toThrow(/empty/)
   })
 })

@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.13.1 committed: Review my history and Questions for my doctor now check each AI sentence against its own finding's numbers only (was: any finding's). 0.13.0 committed (9fc7f53): retest reminders (Stage 6 part 6, direction A "Strip on Latest"): strip above the Latest table, "Retest overdue / due soon" under the test name (never in Lab flag), "Retest reminder" editor in the side column, "Retest reminders" list. Stage 6 is now complete. 0.12.1 and 0.12.0 committed (16747c7, 7fa63a7).
-Broken:  nothing failing: typecheck 0, unit 813 (37 opt-in skipped), e2e 33/33 on the built app.
-Not checked: reminders by Ali; screen reader on the strip and editor; the app left open past midnight (reload on focus or every 5 min is coded, not tested). Earlier: visit report with a real AI review, real printing, real-model run of Ask prompt v3, 100-document library, real HEIC.
-Next:    Codex review of 0.13.0 + 0.13.1 once its quota is back (after 15:23 on 2026-12-13; queued to start at 15:25); Ali's 0.13.0 checklist; then Stage 7 (backup and restore, installer, portable) in a new session.
-Waiting on Ali: 0.13.0 checklist; 0.12.0 + 0.12.1 checklist; 0.11.0 - 0.6.0 checklist results; two open Documents questions.
+Works:   0.14.0 committed. Stage 7: Settings > Backup (one .hlbackup file, checked before "saved"; restore checks, migrates, keeps a safety copy, swaps safely and restarts; automatic daily/weekly, newest 5), branded per-user installer and portable exe (`npm run dist` -> dist/), app icon, one HealthLine per data folder. Documents: Blood tests shelf, date suggested from the document. Fixed: profile checks in main, Ask "outdated" beyond the newest 20, flaky Stage 2 test. 0.13.1 committed (93cec0c).
+Broken:  nothing failing: typecheck 0, unit 840 (37 opt-in skipped), e2e 34/34 on the built app.
+Not checked: everything in 0.14.0 by Ali; installer inner pages by eye; restore on a real second computer; portable restart after a restore on the built exe; free-space refusal (not unit tested); installers not code-signed (SmartScreen warns).
+Next:    Ali's 0.14.0 checklist. Before the first public release: GitHub repo name (Ali), then updates (electron-updater), About window, What's new dialog, first-run tour (global rules). Codex review on hold.
+Waiting on Ali: 0.14.0 checklist; 0.13.0, 0.12.0 + 0.12.1 checklists; 0.11.0 - 0.6.0 checklist results; GitHub repo name.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -31,7 +31,7 @@ Version 1 as in BUILD.md sections 2-6. Out of scope for v1: encryption and priva
 4. History views, report comparison, calculations  (done, committed 0.6.0; Ali's checklist pending)
 5. Remaining AI features
 6. Timeline, document library, doctor-visit PDF, reminders
-7. Backup and restore, Windows installer, portable version
+7. Backup and restore, Windows installer, portable version  (committed 0.14.0; Ali's checklist pending)
 
 ## Design direction
 Mockup look with section 5 rules. Approved mockup: `docs/mockups/approved-home.webp`.
@@ -188,6 +188,15 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 - 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
 
 ### Ali's checklists
+0.14.0 Backup, installer, Documents (open with `npm.cmd start`, demo profile):
+1. Settings (your name menu) -> Backup: press "Back up now", save to your Desktop -> "Backup saved and checked." with "Show in folder".
+2. Add a test profile or a note, then "Restore from a backup…", choose that file -> HealthLine shows what's in it and asks first; after "Restore" it restarts and the added item is gone.
+3. Under Automatic backups choose "Every day" -> "Last automatic backup" shows one saved in Documents\HealthLine backups.
+4. Documents: the new "Blood tests" shelf is first. Drag a PDF report from `samples\tune` onto any shelf -> the date is filled in, with "Suggested from the document: … Check it."
+5. Double-click `dist\HealthLine-Setup-0.14.0.exe` -> the dark HealthLine installer (Windows may warn first: "More info" -> "Run anyway"; it isn't signed). Install, open, then start HealthLine again -> the same window comes forward, no second copy. Uninstall from Windows Settings > Apps.
+6. Copy `dist\HealthLine-Portable-0.14.0.exe` to a USB stick or a folder and run it -> a "HealthLine data" folder appears next to it.
+7. Tell me if you're happy for me to commit 0.14.0.
+
 0.13.0 Retest reminders (open with `npm.cmd start`, demo profile):
 1. On Latest, look above the results table: an amber strip "1 test due: Ferritin due 5 Jan 2027" with "See reminders". (A demo profile made before 0.13.0 only has a Vitamin D reminder, due 28 Feb 2027, so no strip yet.)
 2. Click the HbA1c row. In the right column, below the trend, press "Retest reminder · Not set" -> a box opens with "Every 6 months" and "Next due: 28 May 2027". Change 6 to 1 -> "Next due" changes to 28 Dec 2026 as you type. Press Save.
@@ -300,6 +309,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-026 | 2026-12-13 | Documents mockups (A list with reader / B shelves / C search first): "lets  go with design B" (other questions on search, adding and kinds not answered; safe defaults used, see Decisions) | built 0.9.0 (not yet checked by Ali) |
 | N-027 | 2026-12-13 | Where search lives: "Both (Recommended)" (a box in the header on every screen, opening a Search page that fills in as you type, with Ctrl+F) | done 0.10.0, committed (not yet checked by Ali; below 1600 px wide the header shows a magnifier button instead of the box) |
 | N-028 | 2026-12-13 | Visit report mockups: "A · Checklist beside page"; reminders mockups: "A · Strip on Latest"; "Commit 0.11.0" | committed 0.11.0; visit report A built 0.12.0 (not yet checked by Ali); reminders A built 0.13.0, "Overdue" kept out of the lab-flag column (not yet checked by Ali) |
+| N-029 | 2026-12-13 | "ignore codex for now"; Documents questions: date "Suggest a date", kinds "add blood tests"; "Fix the problems, and start stage 7" | 0.14.0: date suggested from the document, Blood tests shelf, 4 known problems fixed, Stage 7 built (backup and restore, installer, portable); not yet checked by Ali |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -311,12 +321,13 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.13.1 committed (Ali: "Yes, commit it"). The Codex review of 0.13.0 was tried at 13:27 on 2026-12-13: Codex out of quota until 15:23, Gemini until 2026-12-14 ~12:00.
-CHANGED   src/main/ai/stage5.ts: new findingScopes(); checkReview and checkQuestions allow each sentence only its own finding's numbers (wording, counts, evidence) plus today, age and basedOn, never another finding's or the existing questions'. tests/unit/stage5.test.ts: one new test (fails on the old code). ARCHITECTURE (guard note), CHANGELOG 0.13.1, package.json 0.13.1.
-TESTS     full npm test: typecheck 0, unit 813 (37 skipped), e2e 33/33.
-CODEX     brief for the owed review: write a brief like the one used on 2026-12-13 (commit 9fc7f53 reminders: due-date month maths, which results count, migration 14, per-profile isolation, IPC validation, stale UI state, focus) and add the 0.13.1 diff; ask-codex.ps1 -Hard -Dir <project>.
-OPEN      Codex second opinion on 0.13.0/0.13.1. Pre-existing: Stage 2 "add results by hand" e2e flaky in full runs; Ask answers beyond the newest 20 don't refresh "outdated"; no profile check in main; no single-instance lock.
-NEXT      Codex review (queued for 15:25); Ali's 0.13.0 checklist; then Stage 7 in a new session.
+STATE     0.14.0 committed (Ali: "Commit it now"); his checklist not yet done. 0.13.1 committed as 93cec0c.
+CHANGED   Backup: src/main/services/backup.ts, backup-main.ts, startup-problem.ts, screens/BackupSettings.tsx, Settings screen, getStore recovery in ipc.ts. Installer: build/ (icon, NSIS art, installer.nsh), tools/installer-art.mjs, electron-builder.yml, src/main/index.ts (portable data folder, single-instance lock, icon), `dist` and `icons` scripts. Documents: src/core/docdate.ts, documents.suggestDate, blood_test kind. Fixes: src/main/profile-check.ts (requireProfile, requireReportOf) in every profile handler; askHistory(profileId, alsoIds); tests/e2e/stage2.spec.ts waits on real conditions.
+REVIEW    Opus fresh-eyes review of backup: 6 should-fix (no migrate before swap, rollback could lose the kept db, no fsync, portable relaunch path, no size cap, portable mkdir crash), all fixed with tests.
+TESTS     full npm test: typecheck 0, unit 840 (37 skipped), e2e 34/34. dist: Setup 206 MB, Portable 180 MB.
+CODEX     on hold (Ali). Brief for 0.13.0/0.13.1 in the scratchpad was not run; when back, also review 0.14.0 backup.ts.
+OPEN      GitHub repo name for updates/About; restore while an import or document reading runs is refused (data left as it was) rather than waited for; "From (optional)" label wraps onto two lines in the Add document dialog (old).
+NEXT      Ali's 0.14.0 checklist; then the release pieces (updates, About, What's new, tour) in a new session.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -357,3 +368,6 @@ NEXT      Codex review (queued for 15:25); Ali's 0.13.0 checklist; then Stage 7 
 - 2026-12-13 Ali: "Commit 0.13.0". Committed as 9fc7f53.
 - 2026-12-13 Ali: "continue". Codex review of 0.13.0 tried: out of quota until 15:23 (Gemini until tomorrow). Fixed the Stage 5 follow-up as 0.13.1: review and question sentences checked against their own finding's numbers only. Tests: typecheck 0, unit 813 (37 skipped), e2e 33/33. Not committed.
 - 2026-12-13 Ali: "Yes, commit it". 0.13.1 committed.
+- 2026-12-13 Ali: "ignore codex for now". Queued Codex review of 0.13.0 + 0.13.1 cancelled before it ran.
+- 2026-12-13 Ali: Documents "Suggest a date", "add blood tests"; "Fix the problems, and start stage 7". 0.14.0 built by Claude + 3 Opus helpers (backup, installer, fixes); Opus review of backup: 6 should-fix, all fixed. Tests: typecheck 0, unit 840 (37 skipped), e2e 34/34. dist built (Setup 206 MB, Portable 180 MB). Not committed.
+- 2026-12-13 Ali: "Commit it now" (before his 0.14.0 checklist). 0.14.0 committed.

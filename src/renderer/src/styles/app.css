@@ -2111,6 +2111,66 @@ kbd {
   width: auto;
 }
 
+/* Settings > Backup */
+.backup-actions,
+.backup-frequency,
+.backup-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.backup-frequency {
+  gap: var(--s4);
+}
+
+.backup-busy {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.backup-result,
+.backup-auto,
+.backup-restore {
+  display: grid;
+  gap: var(--s2);
+}
+
+.backup-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+}
+
+/* Long Windows paths wrap anywhere instead of widening the page. */
+.backup-path {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.backup-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--s1) var(--s4);
+  margin: 0;
+}
+
+.backup-facts dt {
+  font-weight: 600;
+}
+
+.backup-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.backup-profile {
+  display: block;
+}
+
 @media (max-width: 1099px) {
   .review-grid {
     grid-template-columns: minmax(0, 1fr);

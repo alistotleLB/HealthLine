@@ -246,6 +246,10 @@ test('Stage 2: add results by hand from a paper report', async () => {
   // A lab report first, so the hand-entered results are newer than the report Latest shows.
   await importAndReview(page, T07A, 't07a-qadisha-en-original.pdf')
   await acceptAllAndConfirm(page)
+  // Latest reloads quietly after Confirm and can briefly show the report as still waiting for review: read the
+  // masthead only once the fresh view is in (the flash is set after that reload).
+  await expect(page.locator('.flash')).toContainText('added to your records')
+  await expect(page.locator('.masthead')).toContainText('Confirmed by you on')
   await expect(page.locator('table.results tbody tr').first()).toBeVisible()
   const shownBefore = await page.locator('.masthead').innerText()
 
@@ -279,8 +283,13 @@ test('Stage 2: add results by hand from a paper report', async () => {
   await shots('manual-typing', ldl)
 
   // 200% text: nothing runs off the side and no text box is cut.
+  const fullWidth = await page.evaluate(() => window.innerWidth)
+  const laidOutAt = async (w: number): Promise<void> => {
+    await expect.poll(async () => Math.abs((await page.evaluate(() => window.innerWidth)) - w) <= 1).toBe(true)
+    await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  }
   await L.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(2))
-  await page.waitForTimeout(400)
+  await laidOutAt(fullWidth / 2)
   const overflow = await page.evaluate(() => {
     const wide = document.documentElement.scrollWidth > window.innerWidth + 1
     const clipped = [...document.querySelectorAll<HTMLElement>('.mn .mn-name, .mn .mn-flag-text, .mn button, .mn-summary p')]
@@ -299,7 +308,7 @@ test('Stage 2: add results by hand from a paper report', async () => {
     win.webContents.setZoomFactor(1)
     win.setIgnoreMouseEvents(false)
   })
-  await page.waitForTimeout(300)
+  await laidOutAt(fullWidth)
 
   await ldl.getByRole('button', { name: "It's right" }).click()
   await expect(ldl.locator('.mn-flag')).toContainText('Marked right')
@@ -308,7 +317,7 @@ test('Stage 2: add results by hand from a paper report', async () => {
 
   // Back on Latest: the lab report stays on top; the hand-entered results are listed below it.
   await expect(page.locator('.flash')).toContainText('3 results from 2 Nov 2026 added by hand')
-  expect(await page.locator('.masthead').innerText()).toBe(shownBefore)
+  await expect.poll(() => page.locator('.masthead').innerText()).toBe(shownBefore)
   const list = page.locator('.by-hand')
   await expect(list.getByRole('heading', { name: 'Added by hand since this report' })).toBeVisible()
   await expect(list.locator('li')).toHaveCount(3)

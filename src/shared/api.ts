@@ -1,6 +1,11 @@
 // The one bridge between renderer and main. Preload exposes it as window.healthline.
 // Channel names are the keys of IPC below; the main process registers one handler per channel.
 import type {
+  BackupFrequency,
+  BackupSaveResult,
+  BackupSchedule,
+  RestorePickResult,
+  RestoreResult,
   AiProvider,
   AiSettings,
   AiStatus,
@@ -38,6 +43,7 @@ import type {
   MeasurementInput,
   DocumentAddInput,
   DocumentAddOutcome,
+  DocumentDateSuggestion,
   DocumentInput,
   DocumentLinkRef,
   DocumentsView,
@@ -142,8 +148,8 @@ export interface HealthlineApi {
     suggestQuestions(profileId: string, findingKeys: string[]): Promise<QuestionsResult>
     /** Stage 5: Ask my records. Answers only from confirmed results; every sentence cites them. */
     ask(profileId: string, question: string, earlierIds?: string[]): Promise<AskResult>
-    /** Stage 5: earlier answers, newest first (at most 20). */
-    askHistory(profileId: string): Promise<AskAnswer[]>
+    /** Stage 5: earlier answers, newest first (at most 20), then any of `alsoIds` older than those (to refresh "outdated"). */
+    askHistory(profileId: string, alsoIds?: string[]): Promise<AskAnswer[]>
   }
   /** Stage 5: Questions for my doctor. Every call returns the whole list in order. */
   questions: {
@@ -189,6 +195,8 @@ export interface HealthlineApi {
     remove(id: string): Promise<DocumentsView>
     /** Reads the text again (after a failure). */
     readAgain(id: string): Promise<DocumentsView>
+    /** Reads a file before it is added and suggests the date printed on it; null when none is found. */
+    suggestDate(file: ImportFile): Promise<DocumentDateSuggestion | null>
     link(id: string, target: DocumentLinkRef): Promise<DocumentsView>
     unlink(id: string, target: DocumentLinkRef): Promise<DocumentsView>
     /** The text read from the document, page by page (for search; never results). */
@@ -222,6 +230,26 @@ export interface HealthlineApi {
     /** Adds or replaces the test's reminder. Refused for a calculated value, a date in the past, or months outside 1-60. */
     set(profileId: string, testId: string, rule: ReminderRule): Promise<RemindersView>
     remove(profileId: string, testId: string): Promise<RemindersView>
+  }
+  /** Stage 7 part 1: backup and restore. Paths are chosen in main (native dialogs); the renderer never sends one. */
+  backup: {
+    /** Native save dialog, then writes the backup and checks it from disk before reporting it saved. */
+    saveNow(): Promise<BackupSaveResult>
+    /** Opens File Explorer at the backup saved last (by hand or automatically). */
+    showSaved(): Promise<void>
+    /** Native open dialog, then checks and unpacks the backup beside the data. Nothing is replaced yet. */
+    pickRestore(): Promise<RestorePickResult>
+    /** Saves a "Before restore" copy of the current data, swaps the backup in and restarts HealthLine. */
+    restore(token: string): Promise<RestoreResult>
+    /** Throws away an unpacked backup that was not restored. */
+    cancelRestore(token: string): Promise<void>
+    schedule(): Promise<BackupSchedule>
+    /** Turning it on saves the first automatic backup straight away when one is due. */
+    setFrequency(frequency: BackupFrequency): Promise<BackupSchedule>
+    /** Native folder picker for automatic backups. */
+    pickFolder(): Promise<BackupSchedule>
+    /** Opens File Explorer at the automatic backups folder. */
+    showFolder(): Promise<void>
   }
 }
 
@@ -299,6 +327,7 @@ export const IPC = {
   documentsUpdate: 'documents:update',
   documentsRemove: 'documents:remove',
   documentsReadAgain: 'documents:readAgain',
+  documentsSuggestDate: 'documents:suggestDate',
   documentsLink: 'documents:link',
   documentsUnlink: 'documents:unlink',
   documentsText: 'documents:text',
@@ -312,7 +341,16 @@ export const IPC = {
   visitShowSaved: 'visit:showSaved',
   remindersList: 'reminders:list',
   remindersSet: 'reminders:set',
-  remindersRemove: 'reminders:remove'
+  remindersRemove: 'reminders:remove',
+  backupSaveNow: 'backup:saveNow',
+  backupShowSaved: 'backup:showSaved',
+  backupPickRestore: 'backup:pickRestore',
+  backupRestore: 'backup:restore',
+  backupCancelRestore: 'backup:cancelRestore',
+  backupSchedule: 'backup:schedule',
+  backupSetFrequency: 'backup:setFrequency',
+  backupPickFolder: 'backup:pickFolder',
+  backupShowFolder: 'backup:showFolder'
 } as const
 
 declare global {

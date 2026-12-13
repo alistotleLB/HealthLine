@@ -869,7 +869,16 @@ export interface TimelineEventInput {
 // Prescriptions, imaging reports, visit notes and other papers. Kept byte-for-byte; their text is read for search
 // only and never becomes results (BUILD.md section 2).
 
-export type DocumentKind = 'prescription' | 'imaging' | 'visit_note' | 'other'
+export type DocumentKind = 'blood_test' | 'prescription' | 'imaging' | 'visit_note' | 'other'
+
+/** A date found on a file before it is added: only a suggestion the person checks. */
+export interface DocumentDateSuggestion {
+  /** YYYY-MM-DD */
+  day: string
+  /** As printed on the document. */
+  printed: string
+  page: number
+}
 
 /** Reading the text for search: 'reading' while it runs, 'read' with text, 'no_text' (nothing legible), 'failed'. */
 export type DocumentTextState = 'reading' | 'read' | 'no_text' | 'failed'
@@ -1084,3 +1093,48 @@ export interface VisitSelection {
 }
 
 export type VisitSaveResult = { kind: 'saved'; fileName: string; path: string } | { kind: 'cancelled' }
+
+// ---------- Stage 7 part 1: backup and restore ----------
+
+/** What a backup file holds, read from its checked contents. */
+export interface BackupSummary {
+  /** When the backup was made (ISO, UTC). */
+  createdAt: string
+  appVersion: string
+  schemaVersion: number
+  profiles: { name: string; results: number; documents: number }[]
+  /** Confirmed results across every profile. */
+  results: number
+  documents: number
+  /** Stored files (original reports, documents, page pictures). */
+  files: number
+  sizeBytes: number
+}
+
+export type BackupSaveResult = { kind: 'saved'; fileName: string; path: string; summary: BackupSummary } | { kind: 'cancelled' }
+
+/** A chosen backup, fully checked and unpacked beside the data, waiting for "Replace and restore". */
+export type RestorePickResult =
+  | { kind: 'ready'; token: string; fileName: string; summary: BackupSummary; safetyFolder: string }
+  | { kind: 'cancelled' }
+
+/** restored false: the swap failed and the data was put back as it was; HealthLine restarts either way. */
+export interface RestoreResult {
+  kind: 'restarting'
+  restored: boolean
+  message: string | null
+}
+
+export type BackupFrequency = 'off' | 'daily' | 'weekly'
+
+export interface BackupSchedule {
+  frequency: BackupFrequency
+  /** The chosen folder; null until one is chosen (defaultFolder is used then). */
+  folder: string | null
+  defaultFolder: string
+  /** The last automatic attempt; message is plain words when it failed. */
+  last: { at: string; ok: boolean; fileName: string | null; message: string | null } | null
+  /** The last automatic backup that was saved and checked. */
+  lastSavedAt: string | null
+  running: boolean
+}

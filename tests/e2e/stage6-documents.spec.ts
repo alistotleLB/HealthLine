@@ -65,12 +65,18 @@ test('Stage 6: documents are added on their shelf, read for search, linked to th
   await page.getByRole('button', { name: 'Clear the search' }).click()
   await expect(page.locator('.doc-card')).toHaveCount(4)
 
-  // Drop a PDF on the Visit notes shelf: the kind is already chosen; the date must be.
+  // Drop a PDF on the Visit notes shelf: the kind is already chosen; the date is suggested from the document
+  // (the collection date, not the date of birth) and can be changed; an empty date is refused.
   await dropFiles(page, [resolve(ROOT, 'samples/tune/t01-qadisha-en-text.pdf')], '[data-doc-kind="visit_note"]')
   const add = page.getByRole('dialog', { name: 'Add a document' })
   await expect(add).toBeVisible()
   await expect(add.getByLabel('Kind')).toHaveValue('visit_note')
   await expect(add.getByLabel('Title')).toHaveValue('T01 qadisha en text')
+  await expect(add.getByLabel('Date on the document')).toHaveValue('2025-02-14', { timeout: 15_000 })
+  await expect(add.getByText(/^Suggested from the document: .*page 1\. Check it\.$/)).toBeVisible()
+  await shot('documents-add-suggested', false)
+  await add.getByLabel('Date on the document').fill('')
+  await expect(add.getByText(/Suggested from the document/)).toBeHidden()
   await add.getByRole('button', { name: 'Add document' }).click()
   await expect(add.getByText('Choose the date on the document.')).toBeVisible()
   await add.getByLabel('Date on the document').fill('2026-11-18')

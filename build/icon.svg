@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- HealthLine mark: a signal-yellow pulse line ending in a reading dot, on the ink tile.
+       Colours from src/renderer/src/styles/tokens.css (--header #151922, --signal #ffd21f).
+       tools/installer-art.mjs renders this to icon.png and icon.ico (a bolder cut for 32 px and below). -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#151922"/>
+  <polyline points="88,288 184,288 232,168 296,368 340,288" fill="none" stroke="#ffd21f"
+            stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="420" cy="288" r="36" fill="#ffd21f"/>
+</svg>

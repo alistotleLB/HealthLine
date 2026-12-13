@@ -72,7 +72,7 @@ const api: HealthlineApi = {
     reviewHistory: (profileId) => call(IPC.aiReviewHistory, profileId),
     suggestQuestions: (profileId, keys) => call(IPC.aiSuggestQuestions, profileId, keys),
     ask: (profileId, question, earlierIds) => call(IPC.aiAsk, profileId, question, earlierIds ?? []),
-    askHistory: (profileId) => call(IPC.aiAskHistory, profileId)
+    askHistory: (profileId, alsoIds) => call(IPC.aiAskHistory, profileId, alsoIds ?? [])
   },
   questions: {
     list: (profileId) => call(IPC.questionsList, profileId),
@@ -104,6 +104,7 @@ const api: HealthlineApi = {
     update: (id, input) => call(IPC.documentsUpdate, id, input),
     remove: (id) => call(IPC.documentsRemove, id),
     readAgain: (id) => call(IPC.documentsReadAgain, id),
+    suggestDate: (file) => call(IPC.documentsSuggestDate, file),
     link: (id, target) => call(IPC.documentsLink, id, target),
     unlink: (id, target) => call(IPC.documentsUnlink, id, target),
     text: (id) => call(IPC.documentsText, id),
@@ -130,6 +131,17 @@ const api: HealthlineApi = {
     list: (profileId) => call(IPC.remindersList, profileId),
     set: (profileId, testId, rule) => call(IPC.remindersSet, profileId, testId, rule),
     remove: (profileId, testId) => call(IPC.remindersRemove, profileId, testId)
+  },
+  backup: {
+    saveNow: () => call(IPC.backupSaveNow),
+    showSaved: () => call(IPC.backupShowSaved),
+    pickRestore: () => call(IPC.backupPickRestore),
+    restore: (token) => call(IPC.backupRestore, token),
+    cancelRestore: (token) => call(IPC.backupCancelRestore, token),
+    schedule: () => call(IPC.backupSchedule),
+    setFrequency: (frequency) => call(IPC.backupSetFrequency, frequency),
+    pickFolder: () => call(IPC.backupPickFolder),
+    showFolder: () => call(IPC.backupShowFolder)
   }
 }
 

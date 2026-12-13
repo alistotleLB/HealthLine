@@ -151,8 +151,20 @@ export function createStage5(store: Store, call: Call, now: () => Date) {
     reviewHistory,
     suggestQuestions,
     ask,
-    async askHistory(profileId: string): Promise<AskAnswer[]> {
-      return store.listAiOutputs(profileId, ASK_KIND, 20).map(toAnswer)
+    /** The newest 20 answers, then any of `alsoIds` (answers still shown in the conversation) older than those, so
+     *  every answer on screen picks up "outdated". Only this profile's own Ask answers are returned. */
+    async askHistory(profileId: string, alsoIds?: unknown): Promise<AskAnswer[]> {
+      const newest = store.listAiOutputs(profileId, ASK_KIND, 20)
+      const seen = new Set(newest.map((o) => o.id))
+      const ids = Array.isArray(alsoIds) ? alsoIds.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 100).slice(0, 500) : []
+      const older: StoredAiOutput[] = []
+      for (const id of ids) {
+        if (seen.has(id)) continue
+        seen.add(id)
+        const o = store.getAiOutput(id)
+        if (o && o.profileId === profileId && o.kind === ASK_KIND) older.push(o)
+      }
+      return [...newest, ...older].map(toAnswer)
     }
   }
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.0 (unreleased)
+
+- Backup and restore: Settings > Backup saves everything in one file, checks it, and can bring it all back on this or a new computer.
+- Automatic backups: every day or every week, to a folder you choose; the newest 5 are kept.
+- Documents: a Blood tests shelf, and the date printed on a document is suggested when you add it.
+- Windows installer and a portable version that keeps its records next to it.
+- HealthLine opens only once: starting it again brings the open window forward.
+
 ## 0.13.1 (unreleased)
 
 - General performance and stability improvements.

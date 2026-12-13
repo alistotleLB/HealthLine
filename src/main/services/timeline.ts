@@ -61,7 +61,7 @@ function doseText(dose: string, frequency: string | null): string {
 // Same-day order in the list (newest first overall): reports, medicines, measurements, illnesses, symptoms, notes.
 const KIND_ORDER: Record<TimelineEntry['kind'], number> = { lab_report: 0, medicine: 1, supplement: 2, measurement: 3, illness: 4, symptom: 5, note: 6, document: 7 }
 
-const DOC_KIND_WORDS: Record<DocumentKind, string> = { prescription: 'Prescription', imaging: 'Imaging report', visit_note: 'Visit note', other: 'Document' }
+const DOC_KIND_WORDS: Record<DocumentKind, string> = { blood_test: 'Blood test', prescription: 'Prescription', imaging: 'Imaging report', visit_note: 'Visit note', other: 'Document' }
 
 export function buildTimeline(store: Store, profileId: string, day: string = today()): TimelineView {
   const profile = store.getProfile(profileId)

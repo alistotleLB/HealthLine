@@ -148,6 +148,9 @@
 .sr-icon-note {
   color: var(--muted);
 }
+.sr-icon-blood_test {
+  color: var(--icon-rose);
+}
 .sr-icon-prescription {
   color: var(--icon-purple);
 }

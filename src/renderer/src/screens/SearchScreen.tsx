@@ -18,7 +18,7 @@ const GROUP_IN: Record<SearchGroupKey, string> = { results: 'in lab results', ti
 
 const shelf = (k: SearchHitKind) => SHELVES.find((s) => s.kind === k)
 
-const KIND: Record<Exclude<SearchHitKind, 'prescription' | 'imaging' | 'visit_note' | 'other'>, { word: string; Icon: LucideIcon }> = {
+const KIND: Record<Exclude<SearchHitKind, 'blood_test' | 'prescription' | 'imaging' | 'visit_note' | 'other'>, { word: string; Icon: LucideIcon }> = {
   test: { word: 'Lab result', Icon: TestTube },
   report: { word: 'Lab report', Icon: FlaskConical },
   medicine: { word: 'Medicine', Icon: Pill },

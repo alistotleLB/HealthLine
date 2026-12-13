@@ -1,10 +1,43 @@
-# Packaging (electron-builder). Stage 2 adds only what local OCR needs; the release settings (installer, icons,
-# updates) come with the first release.
+# Packaging (electron-builder). Build both Windows files with `npm run dist` (dist/). Updates (electron-updater,
+# GitHub Releases) come with the first public release: there is no publish config yet.
 appId: app.healthline.desktop
 productName: HealthLine
+directories:
+  output: dist
+  buildResources: build
+
+# Windows: a branded assisted installer and a portable exe. Icon and installer art come from
+# tools/installer-art.mjs (build/icon.svg -> icon.png, icon.ico and the BMPs).
+win:
+  icon: build/icon.ico
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: HealthLine
+  artifactName: HealthLine-Setup-${version}.exe
+  include: build/installer.nsh
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp
+  uninstallerSidebar: build/uninstallerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
+  # The user's records live in userData; uninstalling never deletes them.
+  deleteAppDataOnUninstall: false
+# The portable exe keeps its data in "HealthLine data" next to itself (src/main/index.ts).
+portable:
+  artifactName: HealthLine-Portable-${version}.exe
 
 # OCR language data, read from process.resourcesPath/tessdata in the packaged app (src/main/extract/ocr.ts).
 extraResources:
+  # Window icon, read from process.resourcesPath/icon.png in the packaged app (src/main/index.ts).
+  - from: build/icon.png
+    to: icon.png
   - from: resources/tessdata
     to: tessdata
     filter:

@@ -1,10 +1,11 @@
-// Settings: AI provider, model and the API key. The key is pasted once into a password field, saved to
+// Settings: AI provider, model and the API key; then Backup (BackupSettings.tsx). The key is pasted once into a password field, saved to
 // Windows Credential Manager by the main process, and never shown again (only "A key is saved").
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, KeyRound } from 'lucide-react'
 import type { AiProvider, AiSettings, AiStatus } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
+import { BackupSettings } from './BackupSettings'
 
 export const DEFAULT_MODEL = 'claude-opus-5-5'
 
@@ -179,6 +180,8 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
             </p>
           )}
         </section>
+
+        <BackupSettings />
       </div>
     </div>
   )

@@ -930,6 +930,7 @@ export function createDevFixtureApi(): HealthlineApi {
         update: no,
         remove: no,
         readAgain: no,
+        suggestDate: async () => null,
         link: no,
         unlink: no,
         text: async () => [],
@@ -962,6 +963,22 @@ export function createDevFixtureApi(): HealthlineApi {
       },
       save: async () => ({ kind: 'cancelled' }),
       showSaved: async () => {}
+    },
+    // Preview only: backup and restore need the main process; they are checked against the built app.
+    backup: {
+      saveNow: async () => ({ kind: 'cancelled' }),
+      showSaved: async () => {},
+      pickRestore: async () => ({ kind: 'cancelled' }),
+      restore: async () => {
+        throw new Error('Restore needs the desktop app.')
+      },
+      cancelRestore: async () => {},
+      schedule: async () => ({ frequency: 'off', folder: null, defaultFolder: 'C:\\Users\\you\\Documents\\HealthLine backups', last: null, lastSavedAt: null, running: false }),
+      setFrequency: async () => {
+        throw new Error('Automatic backups need the desktop app.')
+      },
+      pickFolder: async () => ({ frequency: 'off', folder: null, defaultFolder: 'C:\\Users\\you\\Documents\\HealthLine backups', last: null, lastSavedAt: null, running: false }),
+      showFolder: async () => {}
     },
     // Preview only: reminders are checked against the built app, not the fixture.
     reminders: {

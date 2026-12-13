@@ -1,5 +1,5 @@
 // Documents library, direction B "Shelves" (Ali, 2026-12-13; docs/mockups/stage6-documents-b.png).
-// Four shelves by kind, newest first, each card a real thumbnail of the first page; a drawer on the right shows the
+// Five shelves by kind, newest first, each card a real thumbnail of the first page; a drawer on the right shows the
 // selected document, its details and links. The search box filters every shelf as you type (titles, sources and the
 // text HealthLine read). Dropping files on a shelf adds them as that kind.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -325,7 +325,7 @@ export function DocumentsScreen({
               <button type="button" className="link-button" onClick={() => void pick(s.kind)}>
                 add {s.kind === 'other' ? 'one' : `a ${s.one.toLowerCase()}`}
               </button>
-              .
+              .{s.kind === 'blood_test' && ' To add the results to your charts, use Import instead.'}
             </p>
           ) : (
             <ul className="doc-cards">

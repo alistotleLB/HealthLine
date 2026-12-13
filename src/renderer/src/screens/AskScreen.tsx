@@ -55,9 +55,11 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
     if (!profileId) return
     try {
       const api = await getApi()
-      const [s, history, review, timeline] = await Promise.all([api.ai.status(), api.ai.askHistory(profileId), api.history.review(profileId), api.timeline.get(profileId)])
+      // The conversation's own answer ids go along, so answers older than the newest 20 are refreshed too.
+      const shown = (conversations.get(profileId) ?? []).flatMap((t) => (t.state === 'answered' ? [t.answer.id] : []))
+      const [s, history, review, timeline] = await Promise.all([api.ai.status(), api.ai.askHistory(profileId, shown), api.history.review(profileId), api.timeline.get(profileId)])
       setStatus(s)
-      setEarlier(history)
+      setEarlier(history.slice(0, 20))
       // Answers kept in this conversation pick up "outdated" when the records changed while away from this screen.
       const fresh = new Map(history.map((h) => [h.id, h.outdated]))
       setTurns((prev) =>
