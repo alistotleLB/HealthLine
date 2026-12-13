@@ -100,6 +100,19 @@ export function Loading() {
   )
 }
 
+/** Shown instead of the app when a release build starts without its link to the data (see api.ts). */
+export function StartupError() {
+  return (
+    <div className="page-narrow">
+      <div className="panel placeholder error-panel" role="alert">
+        <h1 className="page-title">HealthLine couldn't start</h1>
+        <p>Part of HealthLine didn't load, so it can't show your records. Your records have not been changed.</p>
+        <p>Close HealthLine and open it again. If this keeps happening, download HealthLine again and install it over this copy.</p>
+      </div>
+    </div>
+  )
+}
+
 export function LoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])

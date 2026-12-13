@@ -25,6 +25,7 @@ import { basename, dirname, join } from 'node:path'
 import { finished, pipeline } from 'node:stream/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { createGunzip, createGzip } from 'node:zlib'
+import { missingFilesSentence } from '../../shared/backup-words'
 import type { BackupFrequency, BackupSchedule, BackupSummary } from '../../shared/types'
 import { DB_FILE, migrate } from '../db/database'
 import type { Store } from '../db/store'
@@ -223,8 +224,30 @@ export interface WriteBackupOptions {
   now?: Date
 }
 
+/**
+ * Stored files the database points at that are not in the files folder (deleted or moved by hand): the backup is
+ * still saved, and their names are reported so the person knows they are not in it. Page pictures are named by page.
+ */
+function missingStoredFiles(dbPath: string, onDisk: Set<string>): string[] {
+  const db = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name))
+    const rows: { path: string; name: string }[] = []
+    const add = (table: string, sql: string) => {
+      if (tables.has(table)) rows.push(...(db.prepare(sql).all() as { path: string; name: string }[]))
+    }
+    add('source_files', 'SELECT stored_path AS path, original_name AS name FROM source_files')
+    add('documents', 'SELECT stored_path AS path, original_name AS name FROM documents')
+    add('report_pages', "SELECT image_path AS path, 'Page ' || page || ' picture' AS name FROM report_pages WHERE image_path IS NOT NULL")
+    const missing = rows.filter((r) => !onDisk.has(basename(r.path))).map((r) => r.name)
+    return [...new Set(missing)]
+  } finally {
+    db.close()
+  }
+}
+
 /** Writes a backup, then checks it from disk. Resolves only when it is saved and checked; on failure no file is left. */
-export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: string; summary: BackupSummary; manifest: BackupManifest }> {
+export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: string; summary: BackupSummary; manifest: BackupManifest; missingFiles: string[] }> {
   const { store, target } = opts
   mkdirSync(opts.tempDir, { recursive: true })
   const work = mkdtempSync(join(opts.tempDir, 'hl-backup-'))
@@ -234,7 +257,9 @@ export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: str
     store.db.exec(`VACUUM INTO '${dbCopy.replace(/'/g, "''")}'`)
     const facts = databaseFacts(dbCopy)
     const plan: { name: string; path: string }[] = [{ name: DB_FILE, path: dbCopy }]
-    for (const rel of listFiles(store.filesDir)) plan.push({ name: `files/${rel}`, path: join(store.filesDir, ...rel.split('/')) })
+    const onDisk = listFiles(store.filesDir)
+    for (const rel of onDisk) plan.push({ name: `files/${rel}`, path: join(store.filesDir, ...rel.split('/')) })
+    const missingFiles = missingStoredFiles(dbCopy, new Set(onDisk))
     const entries: BackupEntry[] = []
     for (const p of plan) entries.push({ name: p.name, ...(await hashFile(p.path)) })
     const manifest: BackupManifest = {
@@ -272,7 +297,7 @@ export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: str
     }
     if (JSON.stringify(checked.manifest) !== JSON.stringify(manifest)) throw failedCheck
     renameSync(part, target)
-    return { path: target, manifest, summary: summarize(manifest, statSync(target).size) }
+    return { path: target, manifest, summary: summarize(manifest, statSync(target).size), missingFiles }
   } catch (err) {
     rmSync(part, { force: true })
     throw err instanceof BackupError ? err : new BackupError(plainFsError(err))
@@ -694,8 +719,8 @@ export async function runAutomaticBackup(opts: AutoOptions): Promise<{ ran: bool
     return { ran: true, ok: false, path: null }
   }
   try {
-    const { path } = await writeBackup({ store, appVersion: opts.appVersion, target: freePath(folder, backupFileName('auto', now)), tempDir: opts.tempDir, now })
-    record({ at: now.toISOString(), ok: true, fileName: basename(path), message: null })
+    const { path, missingFiles } = await writeBackup({ store, appVersion: opts.appVersion, target: freePath(folder, backupFileName('auto', now)), tempDir: opts.tempDir, now })
+    record({ at: now.toISOString(), ok: true, fileName: basename(path), message: missingFiles.length ? missingFilesSentence(missingFiles) : null })
     store.setSetting(KEY_LAST_SAVED, now.toISOString())
     pruneBackups(folder, 'auto')
     return { ran: true, ok: true, path }

@@ -173,16 +173,3 @@ export function answerDuplicate(store: Store, reportId: unknown, resultId: unkno
   refreshNote(store, report)
   return getReview(store, report.id)
 }
-
-/** For manual entry: a confirmed result with the same test, day and value, if any (never blocks on its own). */
-export function confirmedMatch(
-  store: Store,
-  profileId: string,
-  m: { testId: string; collectedAt: string; value: number | null; comparator: StoredResult['comparator']; unit: string | null; qualitative: string | null }
-): DuplicateQuestion['existing'] | null {
-  const day = m.collectedAt.slice(0, 10)
-  const c = store
-    .confirmedResults(profileId, m.testId)
-    .find((c) => c.collectedAt.slice(0, 10) === day && sameMeasure(m.testId, m, c))
-  return c ? existingOf(c) : null
-}

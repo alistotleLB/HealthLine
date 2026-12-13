@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, shell } from 'electron'
+import { markRestarting } from './restart-guard'
 import { holdUpdateInstall } from './updater'
 import type { BackupFrequency, BackupSaveResult, BackupSchedule, RestorePickResult, RestoreResult } from '../shared/types'
 import type { Store } from './db/store'
@@ -69,9 +70,9 @@ export async function saveBackupNow(store: Store, parent: BrowserWindow | null):
   if (res.canceled || !res.filePath) return { kind: 'cancelled' }
   const target = res.filePath.toLowerCase().endsWith(BACKUP_EXT) ? res.filePath : `${res.filePath}${BACKUP_EXT}`
   try {
-    const { path, summary } = await exclusive(() => writeBackup({ store, appVersion: app.getVersion(), target, tempDir: tempDir(), now }))
+    const { path, summary, missingFiles } = await exclusive(() => writeBackup({ store, appVersion: app.getVersion(), target, tempDir: tempDir(), now }))
     lastSaved = path
-    return { kind: 'saved', fileName: basename(path), path, summary }
+    return { kind: 'saved', fileName: basename(path), path, summary, missingFiles }
   } catch (err) {
     throw plain(err)
   }
@@ -138,6 +139,7 @@ export async function restoreBackup(store: Store, token: string, closeStore: () 
   }
   // From here the app restarts whatever happens: the database is closed.
   restarting = true
+  markRestarting() // screen calls get a plain "restarting" message from here (restart-guard.ts)
   pending = null
   let result: RestoreResult = { kind: 'restarting', restored: true, message: null }
   try {

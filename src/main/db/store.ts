@@ -495,14 +495,37 @@ export class Store {
   transaction<T>(fn: () => T): T {
     if (this.db.isTransaction) return fn()
     this.db.exec('BEGIN')
+    this.rollbackSteps = []
+    this.commitSteps = []
     try {
       const out = fn()
       this.db.exec('COMMIT')
+      const steps = this.commitSteps
+      this.rollbackSteps = this.commitSteps = []
+      for (const step of steps) step()
       return out
     } catch (err) {
       this.db.exec('ROLLBACK')
+      const steps = this.rollbackSteps
+      this.rollbackSteps = this.commitSteps = []
+      for (const step of steps.reverse()) step()
       throw err
     }
+  }
+
+  private rollbackSteps: (() => void)[] = []
+  private commitSteps: (() => void)[] = []
+
+  /** File work that must follow the database: `undo` runs if the open transaction rolls back (e.g. removing a page
+   *  picture written in it); `done` runs once it commits (e.g. removing a picture it replaced). Outside a
+   *  transaction `done` runs at once. Neither may throw. */
+  onTransactionEnd(steps: { undo?: () => void; done?: () => void }): void {
+    if (!this.db.isTransaction) {
+      steps.done?.()
+      return
+    }
+    if (steps.undo) this.rollbackSteps.push(steps.undo)
+    if (steps.done) this.commitSteps.push(steps.done)
   }
 
   // ---------- settings ----------
@@ -1286,14 +1309,6 @@ export class Store {
   answerDateQuestion(reportId: string, field: DateQuestion['field'], iso: string): void {
     const res = this.db.prepare('UPDATE date_questions SET answer = ? WHERE report_id = ? AND field = ?').run(iso, reportId, field)
     if (Number(res.changes) !== 1) throw new Error('There is no date question for that field.')
-  }
-
-  /** A confirmed report in the same profile with the same accession number, newest first (amended-report check). */
-  findReportByAccession(profileId: string, accession: string, excludeReportId: string): StoredReport | null {
-    const r = this.db
-      .prepare("SELECT * FROM reports WHERE profile_id = ? AND accession = ? AND id <> ? AND status = 'confirmed' ORDER BY created_at DESC LIMIT 1")
-      .get(profileId, accession, excludeReportId) as Row | undefined
-    return r ? toReport(r) : null
   }
 
   /**
