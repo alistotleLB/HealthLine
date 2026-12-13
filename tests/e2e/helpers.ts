@@ -15,7 +15,13 @@ export async function launch(name: string, extraEnv: Record<string, string> = {}
   const dataDir = join(ROOT, '.test-data', `${name.replace(/[^a-z0-9-]+/gi, '-')}-${process.pid}-${Date.now()}`)
   rmSync(dataDir, { recursive: true, force: true })
   mkdirSync(dataDir, { recursive: true })
-  const env = { ...process.env, ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
+  return launchAt(dataDir, extraEnv)
+}
+
+/** Launches the built app on an existing data folder (a second start of the same install). */
+export async function launchAt(dataDir: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
+  // Tests that are not about the first-run tour or What's new start without them (pass HEALTHLINE_SKIP_INTRO: '0').
+  const env = { ...process.env, HEALTHLINE_SKIP_INTRO: '1', ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
   delete env.ELECTRON_RENDERER_URL
   delete env.ELECTRON_RUN_AS_NODE
   // HEALTHLINE_APP_OUT lets parallel work build to its own folder (npx electron-vite build --outDir out-x).

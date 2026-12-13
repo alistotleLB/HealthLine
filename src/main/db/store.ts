@@ -512,6 +512,11 @@ export class Store {
     return r ? String(r.value) : null
   }
 
+  /** True when any setting exists whose key does not start with `exceptPrefix` (a sign this data was used before). */
+  hasSettingsOutside(exceptPrefix: string): boolean {
+    return this.db.prepare('SELECT 1 FROM settings WHERE substr(key, 1, ?) <> ? LIMIT 1').get(exceptPrefix.length, exceptPrefix) !== undefined
+  }
+
   setSetting(key: string, value: string): void {
     this.db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value)
   }

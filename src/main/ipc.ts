@@ -2,9 +2,10 @@
 // or in the service it goes to; the renderer is never trusted with ids, sizes or shapes.
 import { readFile, stat } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { IPC } from '../shared/api'
 import type { AiProvider, AppInfo, ImportFile, NewProfile } from '../shared/types'
+
 import { createAiService } from './ai'
 import { CATALOGUE } from './db/catalogue'
 import { ensureDemoProfile } from './db/demo'
@@ -62,6 +63,8 @@ import {
 import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
 import { recoverInterruptedRestore } from './services/backup'
+import { appRoot, appVersion, decideIntro, markTourDone, readChangelog } from './intro'
+import { checkForUpdates, restartToUpdate, updateState } from './updater'
 import {
   backupSchedule,
   cancelRestore,
@@ -74,6 +77,9 @@ import {
   showSavedBackup,
   startBackupSchedule
 } from './backup-main'
+
+/** The app's GitHub page; the update feed (electron-builder.yml `publish`) is the same repository. */
+export const HOMEPAGE = 'https://github.com/alistotleLB/HealthLine'
 
 let store: Store | null = null
 
@@ -151,7 +157,15 @@ export function registerIpc(): void {
 
   const ai = createAiService(s, {})
 
-  ipcMain.handle(IPC.appInfo, (): AppInfo => ({ name: 'HealthLine', version: app.getVersion(), dataDir: s.dataDir }))
+  ipcMain.handle(IPC.appInfo, (): AppInfo => ({ name: 'HealthLine', version: appVersion(), dataDir: s.dataDir, homepage: HOMEPAGE }))
+  const changelog = readChangelog(appRoot())
+  ipcMain.handle(IPC.appChangelog, () => changelog)
+  ipcMain.handle(IPC.appIntro, () => decideIntro(s, appVersion(), changelog, process.env.HEALTHLINE_SKIP_INTRO === '1'))
+  ipcMain.handle(IPC.appTourDone, () => markTourDone(s))
+  ipcMain.handle(IPC.appOpenHomepage, () => shell.openExternal(HOMEPAGE))
+  ipcMain.handle(IPC.updatesState, () => updateState())
+  ipcMain.handle(IPC.updatesCheck, () => checkForUpdates())
+  ipcMain.handle(IPC.updatesRestart, () => restartToUpdate())
   ipcMain.handle(IPC.profilesList, () => s.listProfiles())
   ipcMain.handle(IPC.profilesCreate, (_e, input: NewProfile) => s.createProfile(input))
   ipcMain.handle(IPC.profilesGetActive, () => s.getActiveProfile())

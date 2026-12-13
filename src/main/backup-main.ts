@@ -4,6 +4,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { app, BrowserWindow, dialog, shell } from 'electron'
+import { holdUpdateInstall } from './updater'
 import type { BackupFrequency, BackupSaveResult, BackupSchedule, RestorePickResult, RestoreResult } from '../shared/types'
 import type { Store } from './db/store'
 import {
@@ -145,6 +146,8 @@ export async function restoreBackup(store: Store, token: string, closeStore: () 
   } catch (err) {
     result = { kind: 'restarting', restored: false, message: plainFsError(err) }
   }
+  // A downloaded update waits for the next quit; this restart must not install it (it would close the reopened app).
+  holdUpdateInstall()
   setTimeout(() => {
     // The portable build runs from an unpacked copy; restart the portable exe itself so its data folder stays the same.
     const portable = process.env.PORTABLE_EXECUTABLE_FILE

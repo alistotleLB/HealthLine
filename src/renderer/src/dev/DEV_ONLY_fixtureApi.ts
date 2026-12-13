@@ -225,7 +225,7 @@ export function createDevFixtureApi(): HealthlineApi {
   const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
   const delay = (): Promise<void> => wait(mode === 'slow' ? 1500 : 60)
 
-  const info: AppInfo = { name: 'HealthLine', version: '0.1.0 (preview)', dataDir: '(browser preview, no data folder)' }
+  const info: AppInfo = { name: 'HealthLine', version: '0.1.0 (preview)', dataDir: '(browser preview, no data folder)', homepage: 'https://github.com/alistotleLB/HealthLine' }
   const catalogue: TestDef[] = SEEDS.map((s) => ({
     id: s.id,
     name: s.name,
@@ -645,7 +645,19 @@ export function createDevFixtureApi(): HealthlineApi {
   }
 
   return {
-    app: { info: async () => info },
+    app: {
+      info: async () => info,
+      changelog: async () => [{ version: '0.1.0', items: ['Preview: invented sample data.'] }],
+      intro: async () => ({ show: 'none', whatsNew: [] }),
+      tourDone: async () => undefined,
+      openHomepage: async () => undefined
+    },
+    updates: {
+      state: async () => ({ state: 'unsupported', reason: 'dev' }),
+      check: async () => ({ state: 'unsupported', reason: 'dev' }),
+      restart: async () => undefined,
+      onState: () => () => undefined
+    },
     profiles: {
       list: async () => (mode === 'noprofile' ? [] : [PROFILE]),
       create: async (input) => {

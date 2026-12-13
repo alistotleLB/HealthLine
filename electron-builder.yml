@@ -1,7 +1,11 @@
-# Packaging (electron-builder). Build both Windows files with `npm run dist` (dist/). Updates (electron-updater,
-# GitHub Releases) come with the first public release: there is no publish config yet.
+# Packaging (electron-builder). Build both Windows files with `npm run dist` (dist/). Updates: electron-updater reads
+# GitHub Releases of alistotleLB/HealthLine (src/main/updater.ts); the installed app finds them through `publish`.
 appId: app.healthline.desktop
 productName: HealthLine
+publish:
+  provider: github
+  owner: alistotleLB
+  repo: HealthLine
 directories:
   output: dist
   buildResources: build
@@ -58,6 +62,8 @@ extraResources:
 files:
   - 'out/**'
   - 'package.json'
+  # What's new is built from the changelog inside the app (src/main/intro.ts).
+  - 'CHANGELOG.md'
   - '!node_modules/onnxruntime-web/dist/*.map'
   - '!node_modules/onnxruntime-web/dist/ort.{all,webgl,webgpu,jspi,wasm,bundle,min}*'
   - '!node_modules/onnxruntime-web/dist/ort.{js,mjs}'

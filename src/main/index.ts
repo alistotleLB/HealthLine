@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { registerIpc } from './ipc'
 import { RestoreRecoveryError } from './services/backup'
 import { showStartupProblem } from './startup-problem'
+import { startUpdater } from './updater'
 
 // Where the data lives, set before anything reads userData:
 // - HEALTHLINE_DATA_DIR lets tests run against a throwaway data folder;
@@ -114,6 +115,7 @@ if (!firstInstance) {
       return
     }
     createWindow()
+    startUpdater()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()
     })

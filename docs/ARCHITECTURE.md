@@ -447,6 +447,40 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - **Safety rules (review fixes):** the staged database is opened and migrated (`migrateStaged`, journal mode DELETE, integrity check) before the swap, so a backup that can't be brought up to date is refused with nothing changed. The `.part` file, the staged database and files and the `swap-done` marker are fsynced before they are read back or renamed. Unpacking is refused when the manifest's total is over 100x the file size (floor 64 MB; originals barely compress, the database about 3-10x) or over the data drive's free space less 200 MB. Rollback moves the backup's items to `restore-discard` before moving the kept ones back and deletes them last. If `restore-previous` (without `swap-done`) is still there after recovery, `recoverInterruptedRestore` throws `RestoreRecoveryError`: index.ts shows the app's own message window (`startup-problem.ts`) and opens no database and no automatic backups. The same window reports a portable data folder that can't be written. The restart after a restore uses `PORTABLE_EXECUTABLE_FILE` as execPath in the portable build.
 - **Automatic backups:** settings keys `backup.frequency` (off/daily/weekly), `backup.folder` (null = `Documents\HealthLine backups`, created when first used), `backup.lastAuto` (JSON: at, ok, fileName, message) and `backup.lastAutoSavedAt`. Due after 23 hours (daily) or 7 days less an hour (weekly) since the last saved one; checked 15 s after start, every hour, and straight away when turned on or the folder changes. A chosen folder that is missing (an unplugged drive) is never created: Settings shows "Last automatic backup: couldn't save, the folder isn't there". After each saved one the oldest files named `HealthLine automatic backup YYYY-MM-DD HHMM[ (n)].hlbackup` beyond 5 are deleted; nothing else in the folder is touched. One backup or restore runs at a time.
 
+## Updates, About, What's new and the tour (0.15.0; Ali 2026-12-13: About direction C "Header status", tour direction A "Spotlight")
+
+- **Updates** (`src/main/updater.ts`): electron-updater against GitHub Releases of alistotleLB/HealthLine
+  (`electron-builder.yml` `publish`; the installed app reads `app-update.yml`). Checks 4 s after start, downloads in
+  the background (`autoDownload`), installs on "Restart to update" (`quitAndInstall(true, true)`: silent, then opens
+  again) or when HealthLine is closed with an update downloaded. Every state change is sent on `updates:changed`;
+  states are in `UpdateState` (shared/types.ts). Any failure reads "Couldn't check for updates..." with Try again; a
+  failure after the download keeps the ready update. The portable exe (`PORTABLE_EXECUTABLE_DIR`) and an unpackaged
+  copy report 'unsupported' and never contact GitHub. Release notes arrive as HTML or markdown and become plain items
+  (`core/release.ts` `releaseNoteItems`). `HEALTHLINE_UPDATE_STANDIN=up-to-date|ready|downloading|error|portable`
+  plays a fixed sequence for tests (ignored when packaged); its Restart sets `globalThis.healthlineRestartRequested`
+  instead of quitting. `HEALTHLINE_UPDATE_DEV_CONFIG=<app-update.yml>` runs the real electron-updater unpackaged
+  against that feed (e2e serves one on localhost). electron-updater must be imported statically: its `autoUpdater` is
+  a lazy getter that a dynamic `import()` returns as undefined. A restore holds a downloaded update
+  (`holdUpdateInstall`) so it doesn't install on the restore's exit. Restart is one press at a time (a second
+  `quitAndInstall` would start a second installer); an error re-allows it. "Restart to update" asks first while Add
+  by hand holds unsaved typing (`registerUnsavedWork` in lib/updates.ts).
+- **Version and changelog** (`src/main/intro.ts`): the version comes from package.json; when not packaged it is read
+  from the project folder, because `electron out/main/index.js` (the e2e tests) makes Electron report its own
+  version. `CHANGELOG.md` ships inside the app (`files`) and is parsed by `core/release.ts` `parseChangelog`.
+- **What opens on start** (`core/release.ts` `introToShow`, `intro.ts` `decideIntro`, settings `app.lastSeenVersion`
+  and `app.tourDone`): no version recorded and no profile = fresh install = the tour; no version but a profile = data
+  from before 0.15.0 = What's new for this version only; an older recorded version = What's new for every version
+  since (up to 3). The version is recorded when the renderer asks, so each shows once; closing early never brings it
+  back. `HEALTHLINE_SKIP_INTRO=1` (set by tests/e2e/helpers.ts unless a test passes '0') shows and records nothing.
+- **Screens** (`components/Release.tsx`, `Tour.tsx`, `styles/release.css`): About is a two-column dialog from the
+  profile menu (icon `build/icon.png`, version, credit, GitHub via `shell.openExternal`; status and Check for updates,
+  See what's new, Take the tour again). Settings > Updates shows the same `UpdateStatus`. The header pill shows only
+  while an update is ready: a 32 px round button below 1540 px wide (the header row is full at 1440), words from
+  there; while it shows, nav items lose 4 px a side below 1540 px and the search box gives way to the magnifier up to
+  1720 px, so the header stays one row. Its popover is placed in JS inside the window. The tour rings controls marked
+  `data-tour` (import, latest, all-results + timeline, ask, profile), sets `inert` on `.app` while open, keeps focus
+  in its card, Escape or Skip ends it; a missing target gets a centred card.
+
 ## Database migrations (`src/main/db/database.ts`)
 
 | Version | What it adds |
@@ -475,8 +509,8 @@ threads cannot load scripts from inside it.
 ### Installer and portable (Stage 7 part 2)
 
 `npm run dist` builds the app and runs `electron-builder --win nsis portable`; both files land in `dist/`
-(gitignored): `HealthLine-Setup-<version>.exe` and `HealthLine-Portable-<version>.exe`. No publish config yet:
-updates through GitHub Releases come with the first public release.
+(gitignored): `HealthLine-Setup-<version>.exe` and `HealthLine-Portable-<version>.exe`. `publish` points at GitHub
+Releases of alistotleLB/HealthLine (see Updates below).
 
 - **Installer:** assisted NSIS (not one-click), per-user (`build/installer.nsh` `customInstallMode` skips the
   "for me / all users" page), install folder can be changed, desktop and Start-menu shortcuts, finish page with

@@ -185,6 +185,37 @@ export interface AppInfo {
   name: string
   version: string
   dataDir: string
+  /** The app's GitHub page (About links to it). */
+  homepage: string
+}
+
+// ---------------------------------------------------------------------------
+// Release pieces: updates (electron-updater + GitHub Releases), What's new, the first-run tour.
+// ---------------------------------------------------------------------------
+
+/**
+ * Where updating stands. 'unsupported': the portable exe (it never updates itself) or a copy not installed by the
+ * installer (development). 'ready': downloaded; `notes` are the release's items, empty when the release has none.
+ */
+export type UpdateState =
+  | { state: 'unsupported'; reason: 'portable' | 'dev' }
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'up-to-date'; checkedAt: string }
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'ready'; version: string; notes: string[] }
+  | { state: 'error'; message: string }
+
+export interface ChangelogEntry {
+  version: string
+  items: string[]
+}
+
+/** What the app shows when it opens; decided once per start, and the version is recorded as seen when it is asked. */
+export interface IntroDecision {
+  show: 'tour' | 'whats-new' | 'none'
+  /** For 'whats-new': the entries since the version last seen, newest first. */
+  whatsNew: ChangelogEntry[]
 }
 
 // ---------------------------------------------------------------------------

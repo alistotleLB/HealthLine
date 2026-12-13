@@ -1,6 +1,6 @@
 {
     "name": "healthline",
-    "version": "0.14.0",
+    "version": "0.15.0",
     "description": "Personal medical records, with blood work at the centre.",
     "main": "./out/main/index.js",
     "scripts": {
@@ -23,6 +23,7 @@
         "@tesseract.js-data/ara": "^1.0.0",
         "@tesseract.js-data/eng": "^1.0.0",
         "@tesseract.js-data/fra": "^1.0.0",
+        "electron-updater": "^6.8.11",
         "jpeg-js": "^0.4.4",
         "libheif-js": "^1.23.7",
         "lucide-react": "^1.90.0",

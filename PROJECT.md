@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.14.0 committed. Stage 7: Settings > Backup (one .hlbackup file, checked before "saved"; restore checks, migrates, keeps a safety copy, swaps safely and restarts; automatic daily/weekly, newest 5), branded per-user installer and portable exe (`npm run dist` -> dist/), app icon, one HealthLine per data folder. Documents: Blood tests shelf, date suggested from the document. Fixed: profile checks in main, Ask "outdated" beyond the newest 20, flaky Stage 2 test. 0.13.1 committed (93cec0c).
-Broken:  nothing failing: typecheck 0, unit 840 (37 opt-in skipped), e2e 34/34 on the built app.
-Not checked: everything in 0.14.0 by Ali; installer inner pages by eye; restore on a real second computer; portable restart after a restore on the built exe; free-space refusal (not unit tested); installers not code-signed (SmartScreen warns).
-Next:    Ali's 0.14.0 checklist. Before the first public release: GitHub repo name (Ali), then updates (electron-updater), About window, What's new dialog, first-run tour (global rules). Codex review on hold.
-Waiting on Ali: 0.14.0 checklist; 0.13.0, 0.12.0 + 0.12.1 checklists; 0.11.0 - 0.6.0 checklist results; GitHub repo name.
+Works:   0.15.0 committed (Ali: "Commit 0.15.0"). Release pieces: updates through GitHub Releases of alistotleLB/HealthLine (electron-updater; check on start, background download, status in About and Settings, "Restart to update", the portable says it never updates itself); About dialog (direction C, from the profile menu; header "Update ready" pill only while an update waits); What's new once after an update, from CHANGELOG.md shipped in the app; first-run spotlight tour (direction A, 5 steps, once on a fresh install, replay from About). 0.14.0 committed (e92f346).
+Broken:  nothing failing: typecheck 0, unit 867 (37 opt-in skipped), e2e 41/41 on the built app.
+Not checked: everything in 0.15.0 and 0.14.0 by Ali; a real update end to end (needs the GitHub repo and two published releases); update with the real NSIS installer (silent install, reopen); restore on a real second computer; installers not code-signed (SmartScreen warns).
+Next:    Ali's 0.15.0 checklist. Then the first public release: create the GitHub repo, README and screenshots (github-readme / desktop-release skills), publish 1.0.0 or a 0.x release, then check the update feed with a second release.
+Waiting on Ali: 0.15.0 checklist; 0.14.0 checklist; 0.13.0, 0.12.0 + 0.12.1 checklists; 0.11.0 - 0.6.0 checklist results.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -124,6 +124,13 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
   - A key change belongs to a range by its newest result, and prints its whole sentence (it can name earlier values), exactly as the checklist shows it. Why: the chosen mockup does the same ("126 to 38 over 29 months" in a 12-month report). Codex flagged it; kept.
   - At most 4 report dates per table; more go into "Earlier results" tables, newest first. Why: values with units must fit A4 portrait.
   - AI wording appears only when current and when all its numbers belong to that finding; AI lines and untouched AI-drafted questions carry a * with a note. Why: BUILD.md "Label every AI output as AI-generated".
+
+- Release pieces (Claude, 2026-12-13, 0.15.0; Ali N-030; details in docs/ARCHITECTURE.md "Updates, About, What's new and the tour"):
+  - Updates install only on "Restart to update" (silent NSIS install, then HealthLine opens again) or when HealthLine is closed with one downloaded (electron-updater default). Why: Ali's rule "Restart to update" in the app's own UI; closing anyway should not lose a downloaded update.
+  - The header pill shows only when an update is ready (not while checking or downloading); below 1540 px wide it is a round yellow button, and nav items lose 4 px a side while it shows. Why: the header row has ~31 px spare at 1440 px with a scrollbar; the approved header must stay one row.
+  - Data from before 0.15.0 (a profile, no recorded version) gets What's new for 0.15.0 only, never the tour. A tour closed early never comes back by itself. Why: Ali's rules (tour once on a fresh install, never after an update; never blocks).
+  - Anything that opens its own dialog during the tour (a dropped file, an import, a message) ends the tour. Why: review found a modal inside the inert app would be stuck.
+  - Codex mockups for this ran on gpt-6.2-sol at medium (Ali: "Use Sol 6.2 at medium."), through a scratchpad copy of ask-codex.ps1; the global script still uses Astra.
 
 ## How to build and run
 Build: `npm run build`
@@ -310,6 +317,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-027 | 2026-12-13 | Where search lives: "Both (Recommended)" (a box in the header on every screen, opening a Search page that fills in as you type, with Ctrl+F) | done 0.10.0, committed (not yet checked by Ali; below 1600 px wide the header shows a magnifier button instead of the box) |
 | N-028 | 2026-12-13 | Visit report mockups: "A · Checklist beside page"; reminders mockups: "A · Strip on Latest"; "Commit 0.11.0" | committed 0.11.0; visit report A built 0.12.0 (not yet checked by Ali); reminders A built 0.13.0, "Overdue" kept out of the lab-flag column (not yet checked by Ali) |
 | N-029 | 2026-12-13 | "ignore codex for now"; Documents questions: date "Suggest a date", kinds "add blood tests"; "Fix the problems, and start stage 7" | 0.14.0: date suggested from the document, Blood tests shelf, 4 known problems fixed, Stage 7 built (backup and restore, installer, portable); not yet checked by Ali |
+| N-030 | 2026-12-13 | GitHub repo "alistotleLB/HealthLine"; mockups "Use Sol 6.2 at medium."; About "C · Header status"; tour "A · Spotlight (Recommended)" | built 0.15.0 (not yet checked by Ali) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -321,13 +329,13 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.14.0 committed (Ali: "Commit it now"); his checklist not yet done. 0.13.1 committed as 93cec0c.
-CHANGED   Backup: src/main/services/backup.ts, backup-main.ts, startup-problem.ts, screens/BackupSettings.tsx, Settings screen, getStore recovery in ipc.ts. Installer: build/ (icon, NSIS art, installer.nsh), tools/installer-art.mjs, electron-builder.yml, src/main/index.ts (portable data folder, single-instance lock, icon), `dist` and `icons` scripts. Documents: src/core/docdate.ts, documents.suggestDate, blood_test kind. Fixes: src/main/profile-check.ts (requireProfile, requireReportOf) in every profile handler; askHistory(profileId, alsoIds); tests/e2e/stage2.spec.ts waits on real conditions.
-REVIEW    Opus fresh-eyes review of backup: 6 should-fix (no migrate before swap, rollback could lose the kept db, no fsync, portable relaunch path, no size cap, portable mkdir crash), all fixed with tests.
-TESTS     full npm test: typecheck 0, unit 840 (37 skipped), e2e 34/34. dist: Setup 206 MB, Portable 180 MB.
-CODEX     on hold (Ali). Brief for 0.13.0/0.13.1 in the scratchpad was not run; when back, also review 0.14.0 backup.ts.
-OPEN      GitHub repo name for updates/About; restore while an import or document reading runs is refused (data left as it was) rather than waited for; "From (optional)" label wraps onto two lines in the Add document dialog (old).
-NEXT      Ali's 0.14.0 checklist; then the release pieces (updates, About, What's new, tour) in a new session.
+STATE     0.15.0 committed (Ali: "Commit 0.15.0"); his checklist not yet done. 0.14.0 committed as e92f346.
+CHANGED   electron-updater dependency; electron-builder.yml publish (github alistotleLB/HealthLine) + CHANGELOG.md in files; src/core/release.ts; src/main/updater.ts, intro.ts, ipc.ts (app:changelog/intro/tourDone/openHomepage, updates:*), index.ts (startUpdater); shared types/api, preload, dev fixture; renderer components/Release.tsx, Tour.tsx, lib/updates.ts, styles/release.css, Header (data-tour, pill, About item), App, Settings (Updates). Tests: unit release, intro, updates-words; e2e release.spec.ts; helpers launchAt + HEALTHLINE_SKIP_INTRO=1 by default. Mockups docs/mockups/release-*.png + release-brief.txt; screenshots docs/screenshots/release-*.png.
+REVIEW    Opus review: 3 should-fix, all fixed. Then Ali: "please have fabel and sol review all the new code", "have Sol work on High": Sol (gpt-6.2-sol, high) 10 findings, Fable 9; all checked against the code. Fixed: real updater never started (dynamic import of electron-updater gave undefined; now static, and a real-feed e2e test runs electron-updater on localhost), unhandled download rejection, restart latch, restore with an update waiting (install held), stand-in honoured in a release, bad entity in notes, Restart asks while Add by hand is unsaved, check button keeps focus, About returns focus, Settings has See what's new by Restart, cards and popover stay inside the window (200% tested), Escape after a click on the dim, ring follows scroll, arrow clipped, download % not read aloud every second, long profile names at 1440, missing tests (zoom, Tab trap, real portable branch). Not fixed: unsigned update feed (needs a code-signing certificate; Ali's call); About's What's new shows this version only (by design).
+TESTS     full npm test: typecheck 0, unit 867 (37 skipped), e2e 41/41 (7 new release tests, incl. real electron-updater on a localhost feed and 200% zoom).
+CODEX     on hold for reviews (Ali). Used only for mockups (Sol 6.2).
+OPEN      "Couldn't check" also shows when GitHub has no release yet (worded "or try again later"); backup files record app.getVersion() (fine when installed, Electron's version in e2e); restore while an import runs is refused rather than waited for; "From (optional)" label wraps in the Add document dialog (old).
+NEXT      Ali's 0.15.0 checklist; then the first public release (repo, README, release) in a new session.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -371,3 +379,5 @@ NEXT      Ali's 0.14.0 checklist; then the release pieces (updates, About, What'
 - 2026-12-13 Ali: "ignore codex for now". Queued Codex review of 0.13.0 + 0.13.1 cancelled before it ran.
 - 2026-12-13 Ali: Documents "Suggest a date", "add blood tests"; "Fix the problems, and start stage 7". 0.14.0 built by Claude + 3 Opus helpers (backup, installer, fixes); Opus review of backup: 6 should-fix, all fixed. Tests: typecheck 0, unit 840 (37 skipped), e2e 34/34. dist built (Setup 206 MB, Portable 180 MB). Not committed.
 - 2026-12-13 Ali: "Commit it now" (before his 0.14.0 checklist). 0.14.0 committed.
+- 2026-12-13 Release pieces (side session). Ali: repo "alistotleLB/HealthLine", mockups on Sol 6.2 medium, About C, tour A (N-030). Built 0.15.0: electron-updater + GitHub publish, About, What's new, tour, Settings Updates. Reviews: Opus (3), Sol 6.2 high (10), Fable (9); confirmed ones fixed (incl. the updater never starting in the installed app). Tests: typecheck 0, unit 867 (37 skipped), e2e 41/41.
+- 2026-12-13 Ali: "Commit 0.15.0". 0.15.0 committed.

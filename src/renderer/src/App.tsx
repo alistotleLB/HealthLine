@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import type { DocumentKind, ImportFile, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
+import type { ChangelogEntry, DocumentKind, ImportFile, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
 import { getApi } from './api'
 import { Dialog } from './components/Dialog'
 import { Header, type NavKey } from './components/Header'
 import { DropOverlay, ImportDialog, NewProfileDialog, useImports } from './components/ImportFlow'
+import { AboutDialog, WhatsNewDialog } from './components/Release'
+import { Tour } from './components/Tour'
 import { errorText } from './lib/errors'
 import { fmtDate, plural } from './lib/format'
 import { HistoryScreen } from './screens/HistoryScreen'
@@ -112,6 +114,12 @@ export function App() {
   const [importOpen, setImportOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [needProfile, setNeedProfile] = useState<{ files: ImportFile[] | null; then?: 'manual' } | null>(null)
+  // Release pieces: About, What's new (changelog entries, or a downloaded update's notes) and the first-run tour.
+  const [aboutOpen, setAboutOpen] = useState(false)
+  const [whatsNew, setWhatsNew] = useState<{ entries: ChangelogEntry[]; update: { version: string; notes: string[] } | null } | null>(null)
+  const [tourOpen, setTourOpen] = useState(false)
+  const [homepage, setHomepage] = useState<string | null>(null)
+  const introAsked = useRef(false)
   const profileRef = useRef<Profile | null>(null)
   profileRef.current = profile
   // While Documents is open, dropped files are added as documents (with the shelf they were dropped on).
@@ -145,6 +153,45 @@ export function App() {
   useEffect(() => {
     void reload()
   }, [reload])
+
+  // Once the first screen is up: the tour on a fresh install, or What's new once after an update (never both).
+  useEffect(() => {
+    if (load.state !== 'ready' || introAsked.current) return
+    introAsked.current = true
+    void getApi()
+      .then(async (api) => {
+        setHomepage((await api.app.info()).homepage)
+        const intro = await api.app.intro()
+        if (intro.show === 'tour') setTourOpen(true)
+        else if (intro.show === 'whats-new') setWhatsNew({ entries: intro.whatsNew, update: null })
+      })
+      .catch(() => undefined)
+  }, [load.state])
+
+  const endTour = useCallback(() => {
+    setTourOpen(false)
+    void getApi().then((api) => api.app.tourDone()).catch(() => undefined)
+  }, [])
+
+  // Anything that opens a dialog of its own (a dropped file, an import finishing, a message) ends the tour first:
+  // a modal opened inside the inert app behind the tour could not be used.
+  const otherDialog = needProfile !== null || importOpen || message !== null
+  useEffect(() => {
+    if (tourOpen && otherDialog) endTour()
+  }, [tourOpen, otherDialog, endTour])
+
+  /** About's "See what's new": the downloaded update's notes when one waits, otherwise this version's changelog. */
+  const openWhatsNew = useCallback(async (preferUpdate: boolean) => {
+    try {
+      const api = await getApi()
+      const st = await api.updates.state()
+      if (preferUpdate && st.state === 'ready') return setWhatsNew({ entries: [], update: { version: st.version, notes: st.notes } })
+      const [log, info] = await Promise.all([api.app.changelog(), api.app.info()])
+      setWhatsNew({ entries: log.filter((e) => e.version === info.version).slice(0, 1), update: null })
+    } catch (e) {
+      setMessage({ title: "Couldn't show what's new", body: errorText(e) })
+    }
+  }, [])
 
   useEffect(() => setFlash(null), [route.name])
 
@@ -452,6 +499,8 @@ export function App() {
         onSwitchProfile={(id) => void switchProfile(id)}
         onOpenDemo={() => void openDemo()}
         onOpenSettings={() => go('#/settings')}
+        onOpenAbout={() => setAboutOpen(true)}
+        onWhatsNew={() => void openWhatsNew(true)}
       />
       <main className="app-main">
         {flash && (
@@ -488,6 +537,22 @@ export function App() {
         />
       )}
       {needProfile && <NewProfileDialog onCreate={createProfile} onClose={() => setNeedProfile(null)} />}
+      {aboutOpen && (
+        <AboutDialog
+          onClose={() => setAboutOpen(false)}
+          onWhatsNew={() => {
+            setAboutOpen(false)
+            void openWhatsNew(true)
+          }}
+          onTour={() => {
+            // About is a modal dialog on top of everything: it closes first so the tour can point at the header.
+            setAboutOpen(false)
+            setTourOpen(true)
+          }}
+        />
+      )}
+      {whatsNew && <WhatsNewDialog entries={whatsNew.entries} update={whatsNew.update} homepage={homepage} onClose={() => setWhatsNew(null)} />}
+      {tourOpen && <Tour onEnd={endTour} />}
       {message && (
         <Dialog title={message.title} onClose={() => setMessage(null)}>
           <p>{message.body}</p>

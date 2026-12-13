@@ -1,4 +1,4 @@
-// Settings: AI provider, model and the API key; then Backup (BackupSettings.tsx). The key is pasted once into a password field, saved to
+// Settings: AI provider, model and the API key; then Backup (BackupSettings.tsx); then Updates (the same status as About). The key is pasted once into a password field, saved to
 // Windows Credential Manager by the main process, and never shown again (only "A key is saved").
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowLeft, KeyRound } from 'lucide-react'
@@ -6,6 +6,8 @@ import type { AiProvider, AiSettings, AiStatus } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
 import { BackupSettings } from './BackupSettings'
+import { UpdateStatus } from '../components/Release'
+import { useUpdateState } from '../lib/updates'
 
 export const DEFAULT_MODEL = 'claude-opus-5-5'
 
@@ -182,7 +184,31 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
         </section>
 
         <BackupSettings />
+        <UpdatesSettings />
       </div>
     </div>
+  )
+}
+
+function UpdatesSettings() {
+  const state = useUpdateState()
+  const [version, setVersion] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    void getApi()
+      .then((api) => api.app.info())
+      .then((i) => alive && setVersion(i.version))
+    return () => {
+      alive = false
+    }
+  }, [])
+  return (
+    <section className="settings-section" aria-labelledby="updates-title">
+      <h2 id="updates-title" className="section-title">
+        Updates
+      </h2>
+      <p>HealthLine {version ?? '\u2026'}</p>
+      <UpdateStatus state={state} />
+    </section>
   )
 }

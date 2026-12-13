@@ -9,6 +9,7 @@ import { parseNumber } from '../../../core/parse'
 import { unitChoices } from '../../../core/units'
 import type { ManualLineCheck, ManualReportOutcome, Measure, Profile, TestDef } from '../../../shared/types'
 import { getApi } from '../api'
+import { registerUnsavedWork } from '../lib/updates'
 import { Dialog } from '../components/Dialog'
 import { Ruler } from '../components/Ruler'
 import { TestIcon } from '../components/TestIcon'
@@ -289,6 +290,11 @@ export function ManualEntryScreen({ profile, onBack, onSaved }: { profile: Profi
       setSave({ kind: 'failed', message: `${errorText(e)} What you typed is kept; try again.` })
     }
   }
+
+  // "Restart to update" asks first while anything typed here is unsaved.
+  const unsaved = useRef(false)
+  unsaved.current = typedCount > 0 || !!lab.trim() || !!date
+  useEffect(() => registerUnsavedWork(() => unsaved.current), [])
 
   const back = (): void => {
     if (typedCount > 0 || lab.trim() || date) setLeaving(true)

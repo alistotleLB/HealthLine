@@ -18,6 +18,9 @@ import type {
   HistoryReviewResult,
   QuestionsResult,
   AppInfo,
+  ChangelogEntry,
+  IntroDecision,
+  UpdateState,
   BatchProgress,
   ManualReportInput,
   ManualReportOutcome,
@@ -55,7 +58,25 @@ import type {
 } from './types'
 
 export interface HealthlineApi {
-  app: { info(): Promise<AppInfo> }
+  app: {
+    info(): Promise<AppInfo>
+    /** Every CHANGELOG.md entry shipped with the app, newest first (About's "See what's new"). */
+    changelog(): Promise<ChangelogEntry[]>
+    /** What to show on opening: the first-run tour, What's new or nothing. Records this version as seen. */
+    intro(): Promise<IntroDecision>
+    /** The tour was finished or skipped (it never shows by itself again). */
+    tourDone(): Promise<void>
+    /** Opens the app's GitHub page in the browser. */
+    openHomepage(): Promise<void>
+  }
+  /** Updates through GitHub Releases. Checked on start; downloads in the background; installs only on "Restart to update". */
+  updates: {
+    state(): Promise<UpdateState>
+    check(): Promise<UpdateState>
+    /** Closes HealthLine, installs the downloaded update and opens it again. Only in the 'ready' state. */
+    restart(): Promise<void>
+    onState(listener: (state: UpdateState) => void): () => void
+  }
   profiles: {
     list(): Promise<Profile[]>
     create(input: NewProfile): Promise<Profile>
@@ -255,6 +276,15 @@ export interface HealthlineApi {
 
 export const IPC = {
   appInfo: 'app:info',
+  appChangelog: 'app:changelog',
+  appIntro: 'app:intro',
+  appTourDone: 'app:tourDone',
+  appOpenHomepage: 'app:openHomepage',
+  updatesState: 'updates:state',
+  updatesCheck: 'updates:check',
+  updatesRestart: 'updates:restart',
+  /** main -> renderer: the update state changed. */
+  updatesChanged: 'updates:changed',
   profilesList: 'profiles:list',
   profilesCreate: 'profiles:create',
   profilesGetActive: 'profiles:getActive',

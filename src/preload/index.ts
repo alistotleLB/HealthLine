@@ -4,7 +4,25 @@ import { IPC, type HealthlineApi } from '../shared/api'
 const call = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
 const api: HealthlineApi = {
-  app: { info: () => call(IPC.appInfo) },
+  app: {
+    info: () => call(IPC.appInfo),
+    changelog: () => call(IPC.appChangelog),
+    intro: () => call(IPC.appIntro),
+    tourDone: () => call(IPC.appTourDone),
+    openHomepage: () => call(IPC.appOpenHomepage)
+  },
+  updates: {
+    state: () => call(IPC.updatesState),
+    check: () => call(IPC.updatesCheck),
+    restart: () => call(IPC.updatesRestart),
+    onState: (listener) => {
+      const handler = (_e: unknown, st: Parameters<typeof listener>[0]) => listener(st)
+      ipcRenderer.on(IPC.updatesChanged, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.updatesChanged, handler)
+      }
+    }
+  },
   profiles: {
     list: () => call(IPC.profilesList),
     create: (input) => call(IPC.profilesCreate, input),

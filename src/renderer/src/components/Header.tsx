@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, Folder, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
+import { Check, ChevronDown, Folder, Info, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
 import type { Profile } from '../../../shared/types'
 import { getApi } from '../api'
+import { UpdatePill } from './Release'
 
 export type NavKey = 'latest' | 'all-results' | 'timeline' | 'documents' | 'ask'
 
@@ -26,12 +27,14 @@ function ProfileMenu({
   profile,
   onSwitch,
   onOpenDemo,
-  onOpenSettings
+  onOpenSettings,
+  onOpenAbout
 }: {
   profile: Profile | null
   onSwitch: (id: string) => void
   onOpenDemo: () => void
   onOpenSettings: () => void
+  onOpenAbout: () => void
 }) {
   const [open, setOpen] = useState(false)
   const [profiles, setProfiles] = useState<Profile[] | null>(null)
@@ -91,6 +94,8 @@ function ProfileMenu({
         className="btn btn-outline-light profile-button"
         aria-haspopup="menu"
         aria-expanded={open}
+        data-tour="profile"
+        title={profile ? profile.name : undefined}
         onClick={() => setOpen((o) => !o)}
       >
         <User aria-hidden="true" size={18} />
@@ -148,6 +153,22 @@ function ProfileMenu({
                   <Settings aria-hidden="true" size={16} />
                 </span>
                 Settings
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  setOpen(false)
+                  // The menu item is about to go: focus the profile button first, so it gets focus back when About closes.
+                  button.current?.focus()
+                  onOpenAbout()
+                }}
+              >
+                <span className="menu-check">
+                  <Info aria-hidden="true" size={16} />
+                </span>
+                About HealthLine
               </button>
             </>
           )}
@@ -219,7 +240,9 @@ export function Header({
   onAddByHand,
   onSwitchProfile,
   onOpenDemo,
-  onOpenSettings
+  onOpenSettings,
+  onOpenAbout,
+  onWhatsNew
 }: {
   current: NavKey | null
   profile: Profile | null
@@ -231,6 +254,9 @@ export function Header({
   onSwitchProfile: (id: string) => void
   onOpenDemo: () => void
   onOpenSettings: () => void
+  onOpenAbout: () => void
+  /** The ready update's notes (the header pill's "See what's new"). */
+  onWhatsNew: () => void
 }) {
   return (
     <header className="app-header">
@@ -243,7 +269,12 @@ export function Header({
         <ul>
           {NAV.map(({ key, label, href, Icon }) => (
             <li key={key}>
-              <a href={href} className={key === current ? 'nav-item is-current' : 'nav-item'} aria-current={key === current ? 'page' : undefined}>
+              <a
+                href={href}
+                className={key === current ? 'nav-item is-current' : 'nav-item'}
+                aria-current={key === current ? 'page' : undefined}
+                data-tour={key}
+              >
                 <Icon aria-hidden="true" size={18} />
                 {label}
               </a>
@@ -253,12 +284,13 @@ export function Header({
       </nav>
       {showSearch && <HeaderSearch onSearch={onSearch} />}
       <div className="header-actions">
-        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onOpenDemo={onOpenDemo} onOpenSettings={onOpenSettings} />
+        <UpdatePill onWhatsNew={onWhatsNew} />
+        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onOpenDemo={onOpenDemo} onOpenSettings={onOpenSettings} onOpenAbout={onOpenAbout} />
         <button type="button" className="btn btn-outline-light" onClick={onAddByHand}>
           <PenLine aria-hidden="true" size={18} />
           Add by hand
         </button>
-        <button type="button" className="btn btn-primary" onClick={onImport}>
+        <button type="button" className="btn btn-primary" onClick={onImport} data-tour="import">
           <Upload aria-hidden="true" size={18} />
           Import reports
         </button>

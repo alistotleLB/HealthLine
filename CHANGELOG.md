@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.15.0 (unreleased)
+
+- Updates: HealthLine finds new versions by itself and downloads them in the background; Restart to update installs one.
+- About: your version, update status, what's new and HealthLine's GitHub page, from the profile menu.
+- What's new: after an update, a short list of what changed shows once.
+- Tour: a short tour of the main buttons on first start; replay it any time from About.
+
 ## 0.14.0 (unreleased)
 
 - Backup and restore: Settings > Backup saves everything in one file, checks it, and can bring it all back on this or a new computer.
