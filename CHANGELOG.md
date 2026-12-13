@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.0 (unreleased)
+
+- Search everything: one search finds your lab results, lab reports, medicines, measurements, symptoms, illnesses, doctor's notes and the words inside your documents.
+- Each result opens where it lives: a test's history, the lab report, the row on your timeline, a chart or the document.
+- Search from any screen: use the search box (or magnifier button, in a smaller window) in the header, or press Ctrl+F.
+- Search by value or date too, such as 142 or May 2025. The words you typed are marked in yellow.
+
 ## 0.9.0 (unreleased)
 
 - Documents: keep prescriptions, imaging reports, visit notes and other papers as PDFs or photos, on shelves by kind, each with its date and who it is from. The file is kept exactly as you added it.

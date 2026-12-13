@@ -302,7 +302,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - Removing a document deletes its row (cascading its text and links) and then its stored file.
 - Search (`src/core/search.ts`, pure): case and accents ignored, every word typed must appear across the title,
   kind, from, note, file name and text; a text match returns the page and a short excerpt in the original text.
-  The same functions are meant for the search across everything.
+  The same functions serve the search across everything (below).
 - HEIC photos are converted to PNG on the fly for viewing (`documentOriginal` `view`); the stored file stays HEIC.
 - Screen: `DocumentsScreen.tsx` (`#/documents`, `#/documents/<id>` selects one): shelves of cards with real
   first-page thumbnails (`lib/docs.ts`, pdf.js in the renderer), a drawer with the page, details, text state,
@@ -310,6 +310,47 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   added as documents, with the kind of the shelf they were dropped on (App's drop handler reads `data-doc-kind`).
 - Demo profile: `db/demo-documents.ts` writes four invented text PDFs (its own small PDF writer `textPdf`) once per
   demo profile (setting `demo_documents_v1:<id>`), with their text stored as read and links to the demo timeline.
+
+## Search across everything (Stage 6 part 3; Ali 2026-12-13 "Both")
+
+- `services/search.ts` `searchEverything(profileId, query)` builds a `SearchView` of three groups (results, timeline,
+  documents), each at most `SEARCH_GROUP_LIMIT` (50) hits with its true `total`. Nothing is indexed: every search
+  reads the store (confirmed results, confirmed reports, `buildTimeline`, document text) and runs the pure functions
+  in `src/core/search.ts`. No new table, so removing an item removes it from search at once (BUILD.md s6).
+- Matching rules (`core/search.ts`): case and accents ignored; every word must appear in one item; figures stay
+  whole at a word's edges ("160" and "160mg" never find 1160mg, "20/80" never finds 120/80, "16" never finds 16.0;
+  "4,1" is one number and finds 4.1). `foldText` folds the whole string at once (fast; ~8 ms for 3 MB of document
+  text); the per-character map (`fold`) is built only for excerpts and marks. `markWords` marks a word where it
+  starts a word, and inside other words only when it never starts one. `dayWords` lives here too.
+- Results: only `store.confirmedResults` (confirmed results on confirmed reports). One hit per test (or per
+  unmatched printed name), listing up to 3 matching results newest first, in their own stored unit (corrections
+  included) with their range status. A result matches when every word is in it or its report AND at least one word
+  is its own (test name, aliases, category, printed name, value as stored and, only while it still says the same
+  number, as printed, unit, note, specimen, method, "high"/"low"/"in range"); so a lab name or a date alone lists lab
+  reports, never every test on them, and a corrected 400 -> 140 is found by 140 only.
+  Lab reports match on lab name, place, "lab report", "added by hand" and their dates. Calculated series
+  (`calc:`) are not searched.
+- Dates are searchable as typed in several ways (`dayWords`: 2025-05-12, 12 May 2025, 12 December 2025,
+  12/05/2025, 12.05.2025).
+- Timeline: one hit per medicine, only when one of its rows (start, dose change or stop) with the medicine's note
+  holds every word, so a dose and a year never match from two rows; it opens the oldest such row; a measurement kind whose every measurement matches ("weight") is one hit that opens its chart, otherwise
+  one hit per measurement; one hit per symptom, illness and doctor's note, with an excerpt of the details.
+- Documents: `searchDocuments` (its details now include the document's date in the `dayWords` forms), with page
+  and excerpt; `documentsReading` counts documents whose
+  text is still being read.
+- Where a hit opens (`SearchOpen`): `#/history/<testId>`, `#/review/<reportId>` (also for a test outside the
+  catalogue), `#/timeline/<entry key>` (TimelineScreen `focusKey` selects, scrolls to and focuses that row),
+  `#/measurement/<kind>`, `#/documents/<id>`. A timeline entry that has gone since says so ("That entry is no
+  longer on your timeline.") instead of passing the first row off as it.
+- Screen: `SearchScreen.tsx` (`#/search`, `#/search/<words>`), styles in `search.css`. The list fills in 120 ms
+  after typing stops; an older answer never replaces a newer one. The address is kept with `replaceState` (no
+  history entry per letter), so Back from an opened item returns to the same list. Arrow keys move between the box
+  and the rows, Enter opens the first row only of a list made for the words now typed, Escape clears. It re-runs when a document finishes reading.
+- Header (`Header.tsx` `HeaderSearch`): a 200 px box at 1600 px and wider, a magnifier button below that (the
+  header must stay one row at 1440; nav items went from 14 to 12 px padding for it). The first letter typed in the
+  box opens the Search page; later letters typed before it has opened replace the address (`location.replace`)
+  and the page adopts them, so no keystroke is lost. Hidden on the Search page. Ctrl+F (App) opens Search from any
+  screen, or returns to its box; it does nothing while a dialog is open or on Add by hand (unsaved rows).
 
 ## Database migrations (`src/main/db/database.ts`)
 

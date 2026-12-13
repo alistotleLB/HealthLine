@@ -938,6 +938,20 @@ export function createDevFixtureApi(): HealthlineApi {
         onChanged: () => () => {}
       }
     })(),
+    // Preview only: search is checked against the built app, not the fixture.
+    search: {
+      everything: async (profileId, query) => ({
+        profileId,
+        query,
+        words: [],
+        groups: [
+          { key: 'results', hits: [], total: 0 },
+          { key: 'timeline', hits: [], total: 0 },
+          { key: 'documents', hits: [], total: 0 }
+        ],
+        documentsReading: 0
+      })
+    },
     // Preview only: the Stage 4 screens are checked against the built app, not the fixture.
     allResults: { get: async () => null },
     compare: { get: async () => null },

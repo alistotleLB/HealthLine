@@ -7,11 +7,11 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.9.0 Stage 6 part 2, the Documents library (direction B "Shelves", Ali: "lets  go with design B"), committed 2026-12-13 (Ali: "Commit 0.9.0"): shelves by kind with first-page pictures, add by picker or by dropping on a shelf, originals kept byte-for-byte, text read for search (pdf.js / OCR), drawer with page, details, links; edit, link to timeline, remove (own dialog); documents on the Timeline (own row kind and lane; paperclip links on linked entries). 0.8.0 Timeline committed 2026-12-12.
-Broken:  nothing failing: typecheck 0, unit 756 (37 opt-in skipped), e2e 29/29 on the built app.
-Not checked: 200% zoom of #/documents; screen reader on the shelves; a real HEIC photo; a 100-document library (thumbnails are made two at a time, at most 4 originals open); Stage 4 items listed under OPEN.
-Next:    search across everything (results, notes, timeline entries, documents; `src/core/search.ts` is ready for it), then visit PDF, in-app reminders, timeline events in the AI input.
-Waiting on Ali: three open questions (search across everything now or next; date suggested from the document or typed; more kinds); 0.9.0, 0.8.0, 0.7.0 and 0.6.0 checklist results.
+Works:   0.10.0 Stage 6 part 3, search across everything (not committed): one search over confirmed results, lab reports, medicines, measurements, symptoms, illnesses, doctor's notes and document text; each hit opens where it lives. Ali chose "Both" (header box + Search page). 0.9.0 Documents committed 2026-12-13; 0.8.0 Timeline 2026-12-12.
+Broken:  nothing failing: typecheck 0, unit 767 (37 opt-in skipped), e2e 30/30 on the built app.
+Not checked: screen reader on the Search page; a 100-document library in the real app (matching alone timed at ~8 ms for 3 MB of text); 200% zoom of #/documents; a real HEIC photo; Stage 4 items listed under OPEN.
+Next:    visit PDF, in-app reminders, timeline events in the AI input.
+Waiting on Ali: 0.10.0 checklist and "commit?"; two open Documents questions (date suggested from the document or typed; more kinds); 0.9.0, 0.8.0, 0.7.0 and 0.6.0 checklist results.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -95,6 +95,13 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
   - A document is kept apart from lab reports (its own table), so the same file can be both.
   - Links go from a document to any timeline item (lab report, medicine, measurement, symptom, illness, doctor's note); the Link dialog lists items closest to the document's date first.
 
+- Search across everything (Ali 2026-12-13, N-027 "Both"; details in docs/ARCHITECTURE.md):
+  - Header: a box at 1600 px and wider, a magnifier button below that, because the header must stay one row at 1440 (it had ~45 px free; nav item padding went 14 -> 12 px). Ctrl+F opens Search from any screen except Add by hand. Why: Ali's "Both", without wrapping the approved header.
+  - One page (`#/search/<words>`) with three groups (Lab results, Timeline, Documents), each row a timetable row: day first in bold capitals, kind in words with its icon, typed words marked in signal yellow. Fills in as you type. Why: recorded direction (railway timetable), same marks as Documents.
+  - Only confirmed results; a lab name or a date alone lists lab reports, not every test on them; numbers match whole numbers only; a corrected value is found by its working value. Why: "Accuracy of every number shown".
+  - No search index: every search reads the store, so deleting an item removes it from search at once (BUILD.md s6). Revisit if a large library gets slow.
+  - Calculated series are not searched (guess: they are HealthLine's numbers, not records; cheap to add).
+
 ## How to build and run
 Build: `npm run build`
 Run:   `npm.cmd start` (builds, then opens the app); `npm run dev` for development
@@ -114,10 +121,11 @@ Storage: app data in Electron userData; tests use HEALTHLINE_DATA_DIR pointing a
 ## Tests and targets         (targets set before the work; change only under Target changes)
 | Test | How to run | Target | Set by | Status |
 |------|------------|--------|--------|--------|
-| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-13 |
-| Unit tests | `npm run test:unit` | all pass | Claude | PASS 756 (37 opt-in skipped) 2026-12-13 |
-| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 29/29 2026-12-13 |
+| Typecheck | `npm run typecheck` | 0 errors | Claude | PASS 2026-12-13 (0.10.0) |
+| Unit tests | `npm run test:unit` | all pass | Claude | PASS 767 (37 opt-in skipped) 2026-12-13 |
+| E2E (built app) | `npm run test:e2e` (single: `npx playwright test -g <name>`) | all pass, Inter loaded, screenshots at 1440x1000, narrow, 200% | Claude | PASS 30/30 2026-12-13 |
 | Documents library (store, read, search, links, remove) | `npx vitest run tests/unit/documents.test.ts`; screen: `npx playwright test tests/e2e/stage6-documents.spec.ts` (after `npm run build`) | all pass; original byte-for-byte; photo read by OCR in the built app | Claude | PASS 14/14 and 2/2 2026-12-13 |
+| Search across everything | `npx vitest run tests/unit/search.test.ts`; screen: `npx playwright test tests/e2e/stage6-search.spec.ts` (after `npm run build`) | all pass; only confirmed results; whole numbers; header one row at 1440 | Claude | PASS 11/11 and 1/1 2026-12-13 |
 | Conversion pairs (BUILD.md s3) | `npx vitest run tests/unit/units.test.ts` | all pass | Ali | PASS 2026-12-11 (conventional to SI exact; SI creatinine back shows 1.00) |
 | Extraction accuracy, text PDFs (BUILD.md s8) | `npx vitest run tests/unit/extract-accuracy.test.ts` | 0 missed, 0 unflagged wrong | Ali | PASS 2026-12-11: tune 9 reports/110 rows 0/0/2 sent to review needlessly/100%; holdout h01+h06 first blind run 0 missed, 12 unflagged wrong (merged header columns), after a general fix 0/0/2/100% (holdout no longer fully unseen) |
 | E2E Stage 1 slice (built app) | `npx playwright test tests/e2e/stage1.spec.ts` | pass | Claude | PASS 2026-12-11 |
@@ -155,6 +163,15 @@ Engine test (N-016/N-017, 21 non-Arabic samples): tesseract tune 83.8% / holdout
 - 2026-12-12 AI-first real-API target: added "no wrong collection date" (Claude, 0.4.1, the AI now reads dates). Old: "0 missed, 0 wrong added".
 
 ### Ali's checklists
+0.10.0 Search across everything (open with `npm.cmd start`, demo profile):
+1. Look at the header: at full screen on a wide monitor there is a "Search everything" box left of your name; in a smaller window a magnifier button. The header should still be one row.
+2. Type "vitamin d" in the box (or press the magnifier, or Ctrl+F, then type) -> the Search page fills in: Vitamin D, 25-OH with its three low results, the vitamin D3 supplement, two doctor's notes and two documents, with your words marked in yellow.
+3. Click the Vitamin D result -> its history opens. Press Back (Alt+Left) -> the same list is still there.
+4. Type "2000 IU" -> click "Dose changed" -> the Timeline opens with that row selected.
+5. Type "2025" -> only that year's two lab reports in Lab results (not every test on them), plus that year's timeline entries and the flu vaccination record.
+6. Type "gallbladder" -> the ultrasound, with "Page 1:" and the word marked; click it -> the document opens.
+7. Tell me if you're happy for me to commit 0.10.0.
+
 0.9.0 Documents (open with `npm.cmd start`, demo profile):
 1. Press "Documents" in the header -> four shelves (Prescriptions, Imaging reports, Visit notes, Other), each card with a small picture of its first page and the date in bold.
 2. Click "Abdominal ultrasound" -> the page, its details and "Linked to: Heartburn (symptom)" open on the right.
@@ -240,6 +257,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 | N-024 | 2026-12-12 | Stage 6 answers: reminders "Inside the app only"; medicines "Structured (Recommended)"; typed measurements "Yes, own charts (Recommended)"; real-API run of Stage 5 prompts "Yes, run it" | medicines and measurements done 0.8.0 (not checked by Ali); reminders open |
 | N-025 | 2026-12-12 | Timeline mockups (A departures board / B lanes / C chart with events): "Lets build B" | done 0.8.0 (not yet checked by Ali) |
 | N-026 | 2026-12-13 | Documents mockups (A list with reader / B shelves / C search first): "lets  go with design B" (other questions on search, adding and kinds not answered; safe defaults used, see Decisions) | built 0.9.0 (not yet checked by Ali) |
+| N-027 | 2026-12-13 | Where search lives: "Both (Recommended)" (a box in the header on every screen, opening a Search page that fills in as you type, with Ctrl+F) | built 0.10.0 (not yet checked by Ali; below 1600 px wide the header shows a magnifier button instead of the box) |
 | N-020 | 2026-12-12 | Stage 3 answers: unknown test "Add it automatically (Recommended)"; unsure match "AI suggests, I confirm (Recommended)"; lab names "Edit in place + auto-merge (Recommended)"; LOINC "Checked codes only (Recommended)" | done 2026-12-12 (0.5.0; Ali: "Checklist passed, commit") |
 
 ### Approved and locked     (changing these needs Ali's yes)
@@ -251,12 +269,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.9.0 Documents library committed (Ali: "Commit 0.9.0"). Ali chose design B "Shelves"; his other three questions went unanswered, so the defaults under Decisions ("Documents") were used.
-CHANGED   Migration 13 (documents, document_pages, document_links); services/documents.ts; core/search.ts; db/demo-documents.ts (four invented PDFs); documents API + IPC + `documents:changed`; DocumentsScreen.tsx (#/documents, #/documents/<id>), components/DocumentDialogs.tsx, lib/docs.ts, lib/documentKinds.ts, styles/documents.css; Timeline: document kind, Documents lane, paperclip links; store deletes of medicines, measurements and events remove their links; docs/ARCHITECTURE.md "Documents library".
-TESTS     typecheck 0; unit 756 (37 skipped); e2e 29/29; screenshots docs/screenshots/stage6-documents-*.png and stage6-timeline-documents-1440.png looked at (1440 and 900 wide); fixed after looking: narrow card text wrapping, oversized drawer page, long search excerpt, empty-state toolbar shown twice.
-OPEN      No single-instance lock (app-wide, older than this): two copies of the app open at once would each read the same document. Profiles are not checked against the active one in main (by design so far, same as every other service). Weight "83 kg" for 83.0 and Stage 4 OPEN items unchanged.
-FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.9.0: 10 findings; 8 confirmed and fixed with tests where testable (remove deleted the record even when Windows kept the file; non-text details erased fields; thumbnails and originals kept open without limit; drawer kept a document hidden by the search; renamed document stayed in search results; overlapping page drawings; excerpt showed a word the title already explained; 9th search word ignored). 2 left as OPEN above (profile check; second app instance).
-NEXT      Search across everything, in a new session.
+STATE     0.10.0 search across everything built and tested, not committed (wait for Ali's "commit"). Ali chose "Both" (N-027).
+CHANGED   core/search.ts (whole figures inside words, fast foldText, markWords, dayWords); services/search.ts (new, searchEverything); services/documents.ts (document date searchable); shared types/api, preload, ipc (`search:everything`); SearchScreen.tsx + styles/search.css (#/search/<words>); Header.tsx (HeaderSearch: box >= 1600 px, magnifier below); App.tsx (routes, Ctrl+F, #/timeline/<entry key>); TimelineScreen.tsx (focusKey, "no longer on your timeline"); app.css (nav padding 14 -> 12 px); docs/ARCHITECTURE.md "Search across everything"; CHANGELOG 0.10.0; package.json 0.10.0.
+TESTS     typecheck 0; unit 767 (37 skipped); e2e 30/30 on the built app; screenshots docs/screenshots/stage6-search-*.png looked at (1440, 900, 1700, empty, 200%); fixed after looking: one-letter words marked inside other words; the header wrapping to two rows at 1440; lost keystrokes typing in the header box; dates now marked when they matched.
+OPEN      Older, unchanged: no profile check in main (Back after switching profile can show another profile's report: Codex flagged it again via Search); header links leave Add by hand without asking (only its own Back asks; Ctrl+F now does nothing there); no single-instance lock; weight "83 kg" for 83.0.
+FINDINGS  Codex (gpt-6.3-astra, medium) reviewed 0.10.0: 10 findings; 8 confirmed and fixed with tests where testable (Enter opened a stale list; dose and year matched from two medicine rows; corrected value found by its old printed number; "160mg" found 1160mg and "20/80" found 120/80; a result equal to the report's day hidden; document dates not searchable; a gone timeline entry passed off as the first row; slow folding, now ~8 ms for 3 MB). 2 older ones left in OPEN (profile check; Add by hand leave guard on header links).
+NEXT      Visit PDF, in-app reminders, timeline events in the AI input; in a new session.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -286,3 +304,4 @@ NEXT      Search across everything, in a new session.
 - 2026-12-12 Ali: "I'll check all those later. commit 0.8, and start the next tasts in a new session". 0.8.0 committed; Stage 6 part 2 handed to a new session.
 - 2026-12-13 Stage 6 part 2 (side session). Three Astra mockups (A list with reader, B shelves, C search first); Ali: "lets  go with design B" (N-026); other questions unanswered, defaults recorded under Decisions. Built the Documents library as 0.9.0. Codex review: 10 findings, 8 fixed, 2 left OPEN. Tests: typecheck 0, unit 756 (37 skipped), e2e 29/29. Nothing committed.
 - 2026-12-13 Ali: "Commit 0.9.0". Committed as 450351d.
+- 2026-12-13 Search across everything (side session). Ali: "Both (Recommended)" (N-027). Built as 0.10.0: back end, Search page, header box/button, Ctrl+F, timeline deep links. Codex review: 10 findings, 8 fixed, 2 older ones left OPEN. Tests: typecheck 0, unit 767 (37 skipped), e2e 30/30. Nothing committed.

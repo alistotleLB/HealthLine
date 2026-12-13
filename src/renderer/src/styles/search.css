@@ -1,0 +1,278 @@
+/* Stage 6 part 3: Search across everything. Timetable rows: day first in bold capitals (as on the Documents
+   cards), the kind in words with its icon (same colours as the Timeline), matched words in signal yellow.
+   Tokens only (tokens.css). */
+
+.sr-page {
+  display: grid;
+  gap: var(--s4);
+  max-width: 1180px;
+  margin: 0 auto;
+}
+
+.sr-head {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s5) var(--s6);
+}
+
+.sr-field {
+  position: relative;
+  max-width: 720px;
+}
+
+.sr-field .input {
+  min-height: 44px;
+  padding: 0 48px 0 42px;
+  font-size: var(--fs-value);
+}
+
+/* The browser's own clear cross would duplicate ours. */
+.sr-field .input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.sr-field-icon {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.sr-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-color: transparent;
+}
+
+.sr-summary {
+  min-height: 1.35em;
+}
+
+.sr-groups {
+  display: grid;
+  gap: var(--s4);
+}
+
+.sr-message {
+  display: grid;
+  gap: var(--s3);
+  justify-items: start;
+  padding: var(--s5) var(--s6);
+}
+
+.sr-group {
+  padding: var(--s4) var(--s5) var(--s3);
+}
+
+.sr-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+  font-size: var(--fs-value);
+  font-weight: 700;
+}
+
+.sr-count {
+  color: var(--muted);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+
+.sr-list > li + li {
+  border-top: 1px solid var(--rule);
+}
+
+/* One hit: day | kind | what it is | where it opens */
+.sr-row {
+  display: grid;
+  grid-template-columns: 132px 150px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--s4);
+  padding: var(--s3) var(--s2);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.sr-row:hover {
+  background: var(--hover);
+}
+
+.sr-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  background: var(--signal-pale);
+}
+
+.sr-date {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.sr-kind {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--s2);
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.sr-icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.sr-icon-test,
+.sr-icon-report {
+  color: var(--ink);
+}
+.sr-icon-medicine {
+  color: var(--icon-teal);
+}
+.sr-icon-supplement,
+.sr-icon-measurement,
+.sr-icon-measurements {
+  color: var(--icon-blue);
+}
+.sr-icon-symptom,
+.sr-icon-illness {
+  color: var(--icon-purple);
+}
+.sr-icon-note {
+  color: var(--muted);
+}
+.sr-icon-prescription {
+  color: var(--icon-purple);
+}
+.sr-icon-imaging {
+  color: var(--icon-blue);
+}
+.sr-icon-visit_note {
+  color: var(--icon-teal);
+}
+.sr-icon-other {
+  color: var(--icon-gold);
+}
+
+.sr-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.sr-title {
+  font-weight: 600;
+}
+
+.sr-detail,
+.sr-excerpt {
+  color: var(--muted);
+}
+
+.sr-page {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.sr-body mark,
+.sr-date mark {
+  background: var(--signal);
+  color: var(--ink);
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.sr-results {
+  display: grid;
+  gap: 2px;
+  margin-top: var(--s1);
+}
+
+.sr-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s3);
+}
+
+.sr-value {
+  min-width: 7.5em;
+  font-weight: 600;
+}
+
+.sr-unit {
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  font-weight: 400;
+}
+
+.sr-flag {
+  color: var(--alarm);
+  font-weight: 600;
+}
+
+.sr-ok {
+  color: var(--ok);
+}
+
+.sr-result-when,
+.sr-more {
+  color: var(--muted);
+}
+
+.sr-go {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
+.sr-go-words {
+  opacity: 0;
+}
+
+.sr-row:hover .sr-go-words,
+.sr-row:focus-visible .sr-go-words {
+  opacity: 1;
+}
+
+.sr-cut {
+  padding: var(--s2) var(--s2) 0;
+}
+
+/* ---------- narrow windows and 200% text ---------- */
+
+@media (max-width: 900px) {
+  .sr-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--s1) var(--s3);
+  }
+  .sr-date,
+  .sr-kind {
+    grid-column: 1;
+  }
+  .sr-kind {
+    order: -1;
+  }
+  .sr-body {
+    grid-column: 1;
+  }
+  .sr-go {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: center;
+  }
+  .sr-go-words {
+    display: none;
+  }
+}

@@ -20,6 +20,7 @@ import { AskScreen } from './screens/AskScreen'
 import { VisitScreen } from './screens/VisitScreen'
 import { MeasurementPage, TimelineScreen } from './screens/TimelineScreen'
 import { DocumentsScreen } from './screens/DocumentsScreen'
+import { SearchScreen } from './screens/SearchScreen'
 import { isMeasurementKind } from '../../core/measurements'
 
 type Route =
@@ -34,15 +35,29 @@ type Route =
   | { name: 'compare'; a: string | null; b: string | null }
   | { name: 'ask' }
   | { name: 'visit' }
-  | { name: 'timeline' }
+  | { name: 'timeline'; focusKey: string | null }
   | { name: 'measurement'; kind: MeasurementKind }
   | { name: 'documents'; focusId: string | null }
+  | { name: 'search'; query: string }
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
+}
 
 function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '')
   if (path === '/ask' || path === '/later/ask') return { name: 'ask' }
   if (path === '/visit') return { name: 'visit' }
-  if (path === '/timeline' || path === '/later/timeline') return { name: 'timeline' }
+  if (path === '/timeline' || path === '/later/timeline') return { name: 'timeline', focusKey: null }
+  const entry = /^\/timeline\/([^/]+)$/.exec(path)
+  if (entry) return { name: 'timeline', focusKey: safeDecode(entry[1]) }
+  if (path === '/search') return { name: 'search', query: '' }
+  const search = /^\/search\/(.*)$/.exec(path)
+  if (search) return { name: 'search', query: safeDecode(search[1]) }
   if (path === '/documents' || path === '/later/documents') return { name: 'documents', focusId: null }
   const doc = /^\/documents\/([^/]+)$/.exec(path)
   if (doc) return { name: 'documents', focusId: decodeURIComponent(doc[1]) }
@@ -129,6 +144,24 @@ export function App() {
   }, [reload])
 
   useEffect(() => setFlash(null), [route.name])
+
+  // Ctrl+F: search everything from any screen (on the Search page it returns to the box).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      // Not from Add by hand: it would leave typed results unsaved without asking.
+      if (window.location.hash === '#/manual') return
+      e.preventDefault()
+      const box = document.getElementById('search-page-input') as HTMLInputElement | null
+      if (box) {
+        box.focus()
+        box.select()
+      } else go('#/search')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [go])
 
   // ----- import -----
   const imports = useImports({ profileId: profile?.id ?? null, onChanged: () => reload(true), onOpen: () => setImportOpen(true) })
@@ -304,14 +337,16 @@ export function App() {
   else if (route.name === 'timeline')
     body = (
       <TimelineScreen
-        key={profile?.id ?? 'none'}
+        key={`${profile?.id ?? 'none'}-${route.focusKey ?? ''}`}
         profile={profile}
+        focusKey={route.focusKey}
         onOpenReport={(id) => go(`#/review/${encodeURIComponent(id)}`)}
         onOpenMeasurement={(k) => go(`#/measurement/${k}`)}
         onOpenDocument={(id) => go(`#/documents/${encodeURIComponent(id)}`)}
         onImport={() => void pickAndImport()}
       />
     )
+  else if (route.name === 'search') body = <SearchScreen key={profile?.id ?? 'none'} profile={profile} initialQuery={route.query} />
   else if (route.name === 'documents')
     body = (
       <DocumentsScreen
@@ -401,6 +436,12 @@ export function App() {
       <Header
         current={nav}
         profile={profile}
+        showSearch={route.name !== 'search'}
+        onSearch={(q, replace) => {
+          const hash = q ? `#/search/${encodeURIComponent(q)}` : '#/search'
+          if (replace) window.location.replace(hash)
+          else go(hash)
+        }}
         onImport={() => (importRunning ? setImportOpen(true) : void pickAndImport())}
         onAddByHand={openManual}
         onSwitchProfile={(id) => void switchProfile(id)}

@@ -176,7 +176,7 @@ h1[tabindex='-1']:focus {
   align-items: center;
   gap: var(--s2);
   min-height: 40px;
-  padding: 0 14px;
+  padding: 0 12px; /* 14 px before search joined the header (Stage 6 part 3), so it still fits one row at 1440 */
   border-radius: var(--radius-sm);
   color: var(--on-header);
   text-decoration: none;
@@ -200,6 +200,65 @@ h1[tabindex='-1']:focus {
   align-items: center;
   gap: var(--s3);
   margin-left: auto;
+}
+
+/* Search everything (Stage 6 part 3): a box where the header has room (1600 px and wider), otherwise a magnifier
+   button that opens the Search page. Both keep the header to one row at 1440. */
+.header-search {
+  display: flex;
+  margin-left: auto;
+}
+
+.header-search .header-search-button {
+  width: 36px;
+  padding: 0;
+}
+
+.header-search + .header-actions {
+  margin-left: 0;
+}
+
+.header-search-box {
+  position: relative;
+  display: none;
+  width: 200px;
+}
+
+.header-search-box input {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px 0 36px;
+  border: 1px solid rgba(243, 244, 240, 0.55);
+  border-radius: var(--radius-sm);
+  background: rgba(243, 244, 240, 0.08);
+  color: var(--on-header);
+}
+
+.header-search-box input::placeholder {
+  color: var(--on-header-muted);
+  opacity: 1;
+}
+
+.header-search-box input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.header-search-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--on-header-muted);
+  pointer-events: none;
+}
+
+@media (min-width: 1600px) {
+  .header-search-box {
+    display: block;
+  }
+  .header-search .header-search-button {
+    display: none;
+  }
 }
 
 /* ---------- Buttons ---------- */

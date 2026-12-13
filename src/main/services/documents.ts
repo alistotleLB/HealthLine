@@ -15,7 +15,7 @@ import type {
 } from '../../shared/types'
 import { dayOf, fmtDay, isDay } from '../../core/days'
 import { MEASUREMENTS, measurementText } from '../../core/measurements'
-import { findExcerpt, matchesAll, queryWords } from '../../core/search'
+import { findExcerpt, matchesAll, queryWords, dayWords } from '../../core/search'
 import type { Store, StoredDocument } from '../db/store'
 import { readOriginalBytes, removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
 import { today } from './timeline'
@@ -319,7 +319,7 @@ export async function documentOriginal(store: Store, id: unknown): Promise<{ mim
   return { mime: d.mime, name: d.originalName, bytes, view: { mime: 'image/png', bytes: png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer } }
 }
 
-/** Documents matching every word typed (title, kind, from, note, file name and the text read), newest first.
+/** Documents matching every word typed (title, kind, from, note, file name, date and the text read), newest first.
  *  A match inside the text comes with a short excerpt and its page. */
 export function searchDocuments(store: Store, profileId: unknown, query: unknown): DocumentSearchHit[] {
   if (typeof profileId !== 'string' || !store.getProfile(profileId)) throw new Error('That profile does not exist.')
@@ -327,11 +327,15 @@ export function searchDocuments(store: Store, profileId: unknown, query: unknown
   const words = queryWords(query)
   if (!words.length) return []
   const pages = new Map<string, { page: number; text: string }[]>()
-  for (const p of store.profileDocumentText(profileId)) pages.set(p.documentId, [...(pages.get(p.documentId) ?? []), { page: p.page, text: p.text }])
+  for (const p of store.profileDocumentText(profileId)) {
+    const list = pages.get(p.documentId)
+    if (list) list.push({ page: p.page, text: p.text })
+    else pages.set(p.documentId, [{ page: p.page, text: p.text }])
+  }
   const hits: DocumentSearchHit[] = []
   for (const d of store.listDocuments(profileId)) {
     const label = DOCUMENT_KINDS.find((k) => k.kind === d.kind)?.label ?? 'Other'
-    const own = [d.title, label, d.author, d.note, d.originalName]
+    const own = [d.title, label, d.author, d.note, d.originalName, ...dayWords(d.datedOn)]
     const text = pages.get(d.id) ?? []
     if (!matchesAll([...own, ...text.map((p) => p.text)], words)) continue
     let inText: DocumentSearchHit['inText'] = null

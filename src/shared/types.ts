@@ -897,3 +897,64 @@ export interface DocumentSearchHit {
   documentId: string
   inText: { page: number; excerpt: { before: string; match: string; after: string } } | null
 }
+
+// ---------- Stage 6 part 3: search across everything ----------
+// One search over confirmed results, lab reports, timeline entries (medicines, measurements, symptoms, illnesses,
+// doctor's notes) and documents. Built by the main process; every hit says where it opens.
+
+export type SearchOpen =
+  | { to: 'history'; testId: string }
+  | { to: 'report'; reportId: string }
+  | { to: 'timeline'; entryKey: string }
+  | { to: 'measurement'; kind: MeasurementKind }
+  | { to: 'document'; documentId: string }
+
+export type SearchHitKind = 'test' | 'report' | MedicineKind | 'measurement' | 'measurements' | TimelineEventKind | DocumentKind
+
+/** One confirmed result under a test hit, exactly as on the report (its own unit, corrections included). */
+export interface SearchResultLine {
+  resultId: string
+  reportId: string
+  date: string // yyyy-mm-dd, collection day
+  labName: string
+  measure: Measure | null
+  /** Text result ("Negative") or, for a non-number, the reported text. */
+  text: string | null
+  status: RangeStatus
+}
+
+export interface SearchHit {
+  key: string // unique within the search
+  kind: SearchHitKind
+  title: string
+  /** yyyy-mm-dd: the item's day (a test: its newest matching result; a medicine: its first start). Null when none. */
+  date: string | null
+  /** One plain line made by HealthLine (dose, lab, count...). */
+  detail: string | null
+  /** Where a typed word was found in longer text (a note, a document's text), when not in the title or detail. */
+  excerpt: { before: string; match: string; after: string; page: number | null } | null
+  /** Tests only: matching results, newest first, at most 3; `count` says how many matched in all. */
+  results: SearchResultLine[]
+  count: number
+  open: SearchOpen
+}
+
+export type SearchGroupKey = 'results' | 'timeline' | 'documents'
+
+export interface SearchGroup {
+  key: SearchGroupKey
+  /** At most SEARCH_GROUP_LIMIT; `total` is the true number. */
+  hits: SearchHit[]
+  total: number
+}
+
+export interface SearchView {
+  profileId: string
+  query: string
+  /** The words searched for (folded), for marking them in the text. */
+  words: string[]
+  /** Always the three groups in this order, possibly empty. */
+  groups: SearchGroup[]
+  /** Documents whose text is still being read, so they may match later. */
+  documentsReading: number
+}

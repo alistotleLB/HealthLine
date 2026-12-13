@@ -10,6 +10,7 @@ import { CATALOGUE } from './db/catalogue'
 import { ensureDemoProfile } from './db/demo'
 import { Store } from './db/store'
 import { readOriginal } from './files'
+import { searchEverything } from './services/search'
 import { buildTestHistory, mergeOwnTest, setDisplayUnit, setTarget } from './services/history'
 import { buildAllResults, buildCompare } from './services/sheets'
 import { answerLab, renameLab } from './services/labs'
@@ -256,4 +257,5 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.documentsText, (_e, id: unknown) => documentText(s, id))
   ipcMain.handle(IPC.documentsOriginal, (_e, id: unknown) => documentOriginal(s, id))
   ipcMain.handle(IPC.documentsSearch, (_e, profileId: unknown, query: unknown) => searchDocuments(s, profileId, query))
+  ipcMain.handle(IPC.searchEverything, (_e, profileId: unknown, query: unknown) => searchEverything(s, profileId, query))
 }

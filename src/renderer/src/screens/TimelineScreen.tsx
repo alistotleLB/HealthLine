@@ -511,19 +511,22 @@ function Lanes({
 
 export function TimelineScreen({
   profile,
+  focusKey = null,
   onOpenReport,
   onOpenMeasurement,
   onOpenDocument,
   onImport
 }: {
   profile: Profile | null
+  /** Opened from Search: this entry is selected, scrolled into view and focused. */
+  focusKey?: string | null
   onOpenReport: (reportId: string) => void
   onOpenDocument: (documentId: string) => void
   onOpenMeasurement: (kind: MeasurementKind) => void
   onImport: () => void
 }) {
   const [state, setState] = useState<Load>({ kind: 'loading' })
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [selectedKey, setSelectedKey] = useState<string | null>(focusKey)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<KindFilter>('all')
   const [laneKind, setLaneKind] = useState<MeasurementKind | null>(null)
@@ -533,7 +536,7 @@ export function TimelineScreen({
   const heading = useRef<HTMLHeadingElement>(null)
   const listBox = useRef<HTMLDivElement>(null)
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
-  const focusRow = useRef(false)
+  const focusRow = useRef(focusKey !== null)
 
   const load = useCallback(async () => {
     if (!profile) return
@@ -557,6 +560,17 @@ export function TimelineScreen({
   const view = state.kind === 'ready' ? state.view : null
   const shown = useMemo(() => (view ? view.entries.filter((e) => matchesFilter(e, filter) && matchesSearch(e, query)) : []), [view, filter, query])
   const selected = shown.find((e) => e.key === selectedKey) ?? shown[0] ?? null
+
+  // Opened from Search for an entry that has since gone: say so, and don't pass another entry off as it.
+  const checkedFocus = useRef(false)
+  useEffect(() => {
+    if (!view || !focusKey || checkedFocus.current) return
+    checkedFocus.current = true
+    if (!view.entries.some((e) => e.key === focusKey)) {
+      focusRow.current = false
+      setFlash('That entry is no longer on your timeline.')
+    }
+  }, [view, focusKey])
 
   useEffect(() => {
     if (!view) return

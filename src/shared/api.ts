@@ -39,7 +39,8 @@ import type {
   DocumentInput,
   DocumentLinkRef,
   DocumentsView,
-  DocumentSearchHit
+  DocumentSearchHit,
+  SearchView
 } from './types'
 
 export interface HealthlineApi {
@@ -194,6 +195,11 @@ export interface HealthlineApi {
     /** A document's text finished reading (or failed). Returns an unsubscribe function. */
     onChanged(listener: (e: { profileId: string; documentId: string }) => void): () => void
   }
+  /** Stage 6 part 3: one search across confirmed results, lab reports, timeline entries and documents. */
+  search: {
+    /** Every item matching every word typed (case and accents ignored; numbers as whole numbers). Empty query: no hits. */
+    everything(profileId: string, query: string): Promise<SearchView>
+  }
 }
 
 export const IPC = {
@@ -275,7 +281,8 @@ export const IPC = {
   documentsText: 'documents:text',
   documentsOriginal: 'documents:original',
   documentsSearch: 'documents:search',
-  documentsChanged: 'documents:changed' // main -> renderer event
+  documentsChanged: 'documents:changed', // main -> renderer event
+  searchEverything: 'search:everything'
 } as const
 
 declare global {

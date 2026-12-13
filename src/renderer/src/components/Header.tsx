@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, Folder, LayoutList, MessageSquareText, PenLine, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
+import { Check, ChevronDown, Folder, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
 import type { Profile } from '../../../shared/types'
 import { getApi } from '../api'
 
@@ -157,9 +157,64 @@ function ProfileMenu({
   )
 }
 
+/** Search everything from any screen (Ali 2026-12-13, "Both"). A box on wide windows, a magnifier button where the
+ *  header has no room for one; both lead to the Search page, which has the full box. Hidden on the Search page itself. */
+function HeaderSearch({ onSearch }: { onSearch: (query: string, replace: boolean) => void }) {
+  const [value, setValue] = useState('')
+  // Letters typed before the Search page has opened replace its address rather than adding one per letter.
+  const opened = useRef(false)
+  return (
+    <div className="header-search" role="search">
+      <div className="header-search-box">
+        <Search className="header-search-icon" aria-hidden="true" size={18} />
+        <input
+          id="header-search"
+          type="search"
+          value={value}
+          placeholder="Search everything"
+          aria-label="Search everything"
+          aria-keyshortcuts="Control+F"
+          title="Search everything (Ctrl+F)"
+          maxLength={200}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => {
+            // The first letter typed opens the Search page, which carries on with the same words (also any typed
+            // while it opens).
+            setValue(e.target.value)
+            if (e.target.value.trim()) {
+              onSearch(e.target.value, opened.current)
+              opened.current = true
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              onSearch(value, opened.current)
+              opened.current = true
+            }
+          }}
+        />
+      </div>
+      <button
+        type="button"
+        className="btn btn-outline-light header-search-button"
+        onClick={() => onSearch('', false)}
+        aria-label="Search everything"
+        title="Search everything (Ctrl+F)"
+        aria-keyshortcuts="Control+F"
+      >
+        <Search aria-hidden="true" size={18} />
+      </button>
+    </div>
+  )
+}
+
 export function Header({
   current,
   profile,
+  showSearch,
+  onSearch,
   onImport,
   onAddByHand,
   onSwitchProfile,
@@ -168,6 +223,9 @@ export function Header({
 }: {
   current: NavKey | null
   profile: Profile | null
+  showSearch: boolean
+  /** replace: change the address without a new history entry. */
+  onSearch: (query: string, replace: boolean) => void
   onImport: () => void
   onAddByHand: () => void
   onSwitchProfile: (id: string) => void
@@ -193,6 +251,7 @@ export function Header({
           ))}
         </ul>
       </nav>
+      {showSearch && <HeaderSearch onSearch={onSearch} />}
       <div className="header-actions">
         <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onOpenDemo={onOpenDemo} onOpenSettings={onOpenSettings} />
         <button type="button" className="btn btn-outline-light" onClick={onAddByHand}>

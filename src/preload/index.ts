@@ -116,6 +116,9 @@ const api: HealthlineApi = {
         ipcRenderer.removeListener(IPC.documentsChanged, handler)
       }
     }
+  },
+  search: {
+    everything: (profileId, query) => call(IPC.searchEverything, profileId, query)
   }
 }
 
