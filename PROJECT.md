@@ -7,11 +7,12 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   0.15.0 committed (Ali: "Commit 0.15.0"). Release pieces: updates through GitHub Releases of alistotleLB/HealthLine (electron-updater; check on start, background download, status in About and Settings, "Restart to update", the portable says it never updates itself); About dialog (direction C, from the profile menu; header "Update ready" pill only while an update waits); What's new once after an update, from CHANGELOG.md shipped in the app; first-run spotlight tour (direction A, 5 steps, once on a fresh install, replay from About). 0.14.0 committed (e92f346).
+Works:   1.0.1 RELEASED 2026-12-13 (https://github.com/alistotleLB/HealthLine/releases/tag/v1.0.1); 1.0.0 RELEASED the same day, the first public release. Repo public (Ali: 1.0.0, public, MIT). README with download button, 8 screenshots (`npm run readme-shots`, docs/img), LICENSE, docs/DEVELOPING.md. Download files have no version in the name (HealthLine-Setup.exe, HealthLine-Portable.exe).
+Update feed checked: 1.0.0 installed on Ali's PC (silent install) showed What's new 1.0.0; after 1.0.1 was published it found and downloaded it ("Update ready" in the header). latest.yml sha512 matches the installer for both releases.
 Broken:  nothing failing: typecheck 0, unit 867 (37 opt-in skipped), e2e 41/41 on the built app.
-Not checked: everything in 0.15.0 and 0.14.0 by Ali; a real update end to end (needs the GitHub repo and two published releases); update with the real NSIS installer (silent install, reopen); restore on a real second computer; installers not code-signed (SmartScreen warns).
-Next:    Ali's 0.15.0 checklist. Then the first public release: create the GitHub repo, README and screenshots (github-readme / desktop-release skills), publish 1.0.0 or a 0.x release, then check the update feed with a second release.
-Waiting on Ali: 0.15.0 checklist; 0.14.0 checklist; 0.13.0, 0.12.0 + 0.12.1 checklists; 0.11.0 - 0.6.0 checklist results.
+Not checked: Restart to update on the installed app (left for Ali); everything in 0.15.0 and 0.14.0 by Ali; restore on a real second computer; installers not code-signed (SmartScreen warns).
+Next:    Ali's 1.0.1 checklist (Handoff). Then follow-ups: profile button doesn't shorten a long name, so the header wraps at 1440 (e.g. "Rami Haddad").
+Waiting on Ali: 1.0.1 checklist; 0.15.0 and 0.14.0 checklists; 0.13.0, 0.12.0 + 0.12.1 checklists; 0.11.0 - 0.6.0 checklist results.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -142,6 +143,7 @@ Test:  `npm test` (typecheck, unit tests, then end-to-end tests against the buil
 - npm here blocks install scripts until approved (`npm install-scripts approve <pkg>`).
 - PowerShell execution policy blocks npx.ps1/npm.ps1 for Ali -> give him `npm.cmd start`, never `npx`.
 - Windows PowerShell 5.1: `Set-Content -Encoding utf8NoBOM` does not exist -> use `[IO.File]::WriteAllText`.
+- `gh release create --target` needs the full commit SHA (a short one gives HTTP 422 "target_commitish is invalid") -> `--target $(git rev-parse HEAD)`.
 - Codex (Astra) usage limit hit twice on 2026-12-12 (mockups): the error says when it resets -> queue the mockup brief and run it after that time; the Stage 6 brief is kept in docs/mockups/stage6-brief.txt.
 
 ## Ground rules
@@ -329,13 +331,11 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     0.15.0 committed (Ali: "Commit 0.15.0"); his checklist not yet done. 0.14.0 committed as e92f346.
-CHANGED   electron-updater dependency; electron-builder.yml publish (github alistotleLB/HealthLine) + CHANGELOG.md in files; src/core/release.ts; src/main/updater.ts, intro.ts, ipc.ts (app:changelog/intro/tourDone/openHomepage, updates:*), index.ts (startUpdater); shared types/api, preload, dev fixture; renderer components/Release.tsx, Tour.tsx, lib/updates.ts, styles/release.css, Header (data-tour, pill, About item), App, Settings (Updates). Tests: unit release, intro, updates-words; e2e release.spec.ts; helpers launchAt + HEALTHLINE_SKIP_INTRO=1 by default. Mockups docs/mockups/release-*.png + release-brief.txt; screenshots docs/screenshots/release-*.png.
-REVIEW    Opus review: 3 should-fix, all fixed. Then Ali: "please have fabel and sol review all the new code", "have Sol work on High": Sol (gpt-6.2-sol, high) 10 findings, Fable 9; all checked against the code. Fixed: real updater never started (dynamic import of electron-updater gave undefined; now static, and a real-feed e2e test runs electron-updater on localhost), unhandled download rejection, restart latch, restore with an update waiting (install held), stand-in honoured in a release, bad entity in notes, Restart asks while Add by hand is unsaved, check button keeps focus, About returns focus, Settings has See what's new by Restart, cards and popover stay inside the window (200% tested), Escape after a click on the dim, ring follows scroll, arrow clipped, download % not read aloud every second, long profile names at 1440, missing tests (zoom, Tab trap, real portable branch). Not fixed: unsigned update feed (needs a code-signing certificate; Ali's call); About's What's new shows this version only (by design).
-TESTS     full npm test: typecheck 0, unit 867 (37 skipped), e2e 41/41 (7 new release tests, incl. real electron-updater on a localhost feed and 200% zoom).
-CODEX     on hold for reviews (Ali). Used only for mockups (Sol 6.2).
-OPEN      "Couldn't check" also shows when GitHub has no release yet (worded "or try again later"); backup files record app.getVersion() (fine when installed, Electron's version in e2e); restore while an import runs is refused rather than waited for; "From (optional)" label wraps in the Add document dialog (old).
-NEXT      Ali's 0.15.0 checklist; then the first public release (repo, README, release) in a new session.
+STATE     1.0.0 and 1.0.1 published on GitHub (public repo alistotleLB/HealthLine, master pushed, commits 14b761b and 026d04e). Installed 1.0.0 on this PC is open with "Update ready" for 1.0.1.
+CHANGED   README.md, LICENSE (MIT), docs/DEVELOPING.md, docs/RELEASE-NOTES-1.0.0.md and -1.0.1.md, docs/img (8 shots), tests/e2e/readme-shots.spec.ts (runs only with README_SHOTS=1) + tools/readme-shots.mjs; package.json (version, MIT, author, repo, readme-shots); electron-builder.yml artifact names without version; CHANGELOG 1.0.0 + 1.0.1; ARCHITECTURE packaging note.
+CHECKLIST for Ali: 1. In the open HealthLine, click the yellow round button top right -> Restart to update -> it closes, updates and reopens -> What's new in 1.0.1 shows once. 2. About HealthLine (profile menu) says 1.0.1 and up to date. 3. Open https://github.com/alistotleLB/HealthLine -> the yellow Download button downloads HealthLine-Setup.exe. Reply with the numbers that didn't work.
+OPEN      header wraps at 1440 with a long profile name (profile button doesn't shorten it); README Ask screenshot is cropped above the answer's model line because the stand-in model name shows there.
+NEXT      Ali's checklist; then a new session for the next piece of work.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -381,3 +381,4 @@ NEXT      Ali's 0.15.0 checklist; then the first public release (repo, README, r
 - 2026-12-13 Ali: "Commit it now" (before his 0.14.0 checklist). 0.14.0 committed.
 - 2026-12-13 Release pieces (side session). Ali: repo "alistotleLB/HealthLine", mockups on Sol 6.2 medium, About C, tour A (N-030). Built 0.15.0: electron-updater + GitHub publish, About, What's new, tour, Settings Updates. Reviews: Opus (3), Sol 6.2 high (10), Fable (9); confirmed ones fixed (incl. the updater never starting in the installed app). Tests: typecheck 0, unit 867 (37 skipped), e2e 41/41.
 - 2026-12-13 Ali: "Commit 0.15.0". 0.15.0 committed.
+- 2026-12-13 First public release (side session). Ali: 1.0.0, public repo, MIT. README + 8 screenshots, LICENSE, DEVELOPING; fixed download names. Tests: typecheck 0, unit 867 (37 skipped), e2e 41/41 (twice). Published v1.0.0 (Setup 206.8 MB, Portable 180.5 MB) and, with Ali's yes, v1.0.1 (version only) to test updates: installed 1.0.0 found and downloaded 1.0.1. Restart to update not checked. No emails in repo or commits (no-reply only).
