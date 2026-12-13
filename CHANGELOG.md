@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (13 Dec 2026)
+
+- General performance and stability improvements.
+
 ## 1.0.0 (13 Dec 2026)
 
 - First public release: HealthLine is free to download from its GitHub page and keeps itself up to date.
