@@ -1,0 +1,293 @@
+// Stage 6 part 2: the Documents library: adding (checks, duplicates, kinds), text reading for search (pdf.js and
+// OCR), links to timeline entries, removal of file + text + links, documents on the timeline, demo documents.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { renameSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { DocumentInput } from '../../src/shared/types'
+import { CATALOGUE } from '../../src/main/db/catalogue'
+import { ensureDemoProfile } from '../../src/main/db/demo'
+import { textPdf } from '../../src/main/db/demo-documents'
+import { Store } from '../../src/main/db/store'
+import { findExcerpt, matchesAll, queryWords } from '../../src/core/search'
+import {
+  addDocuments,
+  buildDocuments,
+  documentsIdle,
+  documentText,
+  linkDocument,
+  readDocumentText,
+  readTextAgain,
+  removeDocument,
+  searchDocuments,
+  unlinkDocument,
+  updateDocument,
+  type DocumentDeps
+} from '../../src/main/services/documents'
+import { addEvent, addMedicine, buildTimeline, changeDose, removeMedicine } from '../../src/main/services/timeline'
+
+const root = join(process.cwd(), '.test-data')
+let store: Store
+let dir: string
+let pid: string
+
+beforeEach(() => {
+  process.env.HEALTHLINE_TODAY = '2026-12-12'
+  mkdirSync(root, { recursive: true })
+  dir = mkdtempSync(join(root, 'documents-'))
+  store = Store.open(dir)
+  store.seedCatalogue(CATALOGUE)
+  pid = store.createProfile({ name: 'Rami Haddad', dateOfBirth: '1984-03-12', sex: 'male' }).id
+})
+
+afterEach(async () => {
+  await documentsIdle()
+  store.close()
+  rmSync(dir, { recursive: true, force: true })
+  delete process.env.HEALTHLINE_TODAY
+})
+
+const details: DocumentInput = { kind: 'prescription', title: 'Atorvastatin 20 mg', datedOn: '2026-12-03', author: 'Dr Nadim Saliba', note: null }
+const pdf = (lines: string[]): ArrayBuffer => {
+  const b = textPdf([lines])
+  return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+}
+const stub = (text: string): DocumentDeps => ({ readText: async () => ({ pageCount: 1, pages: [{ page: 1, source: 'text', text }], failedPages: [] }) })
+const files = (): string[] => readdirSync(join(dir, 'files'))
+
+describe('adding documents', () => {
+  it('keeps the original byte for byte and reads its text with pdf.js', async () => {
+    const bytes = pdf(['Prescription (invented)', 'Atorvastatin 20 mg, one tablet daily'])
+    const { outcomes, view } = addDocuments(store, pid, [{ ...details, file: { name: 'rx.pdf', bytes } }])
+    expect(outcomes).toEqual([{ kind: 'added', fileName: 'rx.pdf', documentId: expect.any(String) }])
+    expect(view.documents[0]).toMatchObject({ title: 'Atorvastatin 20 mg', kind: 'prescription', textState: 'reading', mime: 'application/pdf', fileName: 'rx.pdf' })
+    await documentsIdle()
+    const doc = buildDocuments(store, pid).documents[0]
+    expect(doc).toMatchObject({ textState: 'read', pageCount: 1, failedPages: [] })
+    const stored = readFileSync(join(dir, 'files', files()[0]))
+    expect(Buffer.compare(stored, Buffer.from(bytes))).toBe(0)
+    const text = documentText(store, doc.id)
+    expect(text).toHaveLength(1)
+    expect(text[0].source).toBe('text')
+    expect(text[0].text).toContain('Atorvastatin 20 mg, one tablet daily')
+  })
+
+  it('checks every detail and every file on its own; one failure never stops the others', () => {
+    const ok = { ...details, file: { name: 'a.pdf', bytes: pdf(['one']) } }
+    const { outcomes } = addDocuments(
+      store,
+      pid,
+      [
+        ok,
+        { ...details, kind: 'xray', file: { name: 'b.pdf', bytes: pdf(['two']) } },
+        { ...details, datedOn: '2026-12-13', file: { name: 'c.pdf', bytes: pdf(['three']) } },
+        { ...details, datedOn: '2026-02-30', file: { name: 'd.pdf', bytes: pdf(['four']) } },
+        { ...details, title: '   ', file: { name: 'e.pdf', bytes: pdf(['five']) } },
+        { ...details, file: { name: 'f.docx', bytes: new TextEncoder().encode('PK not a pdf').buffer } },
+        { ...details, file: { name: 'g.pdf', bytes: new ArrayBuffer(0) } },
+        { ...details, file: { name: 'h.pdf' } }
+      ],
+      stub('x')
+    )
+    expect(outcomes.map((o) => o.kind)).toEqual(['added', 'failed', 'failed', 'failed', 'failed', 'failed', 'failed', 'failed'])
+    const messages = outcomes.flatMap((o) => (o.kind === 'failed' ? [o.message] : []))
+    expect(messages).toEqual([
+      'Choose what kind of document this is.',
+      'The date on the document can’t be in the future.',
+      'Choose the date on the document.',
+      'Type the title.',
+      'HealthLine keeps PDFs and photos (JPEG, PNG, HEIC). This file is neither.',
+      'This file is empty or too large (100 MB at most).',
+      'This file could not be read.'
+    ])
+    expect(files()).toHaveLength(1)
+  })
+
+  it('refuses the same file twice in a profile, naming the document it already is', () => {
+    const bytes = pdf(['same'])
+    addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes } }], stub('x'))
+    const { outcomes } = addDocuments(store, pid, [{ ...details, title: 'Other title', file: { name: 'copy.pdf', bytes } }], stub('x'))
+    expect(outcomes[0]).toMatchObject({ kind: 'duplicate', message: 'copy.pdf is already in your documents as “Atorvastatin 20 mg” (3 Dec 2026).' })
+    expect(files()).toHaveLength(1)
+  })
+
+  it('marks text it could not read as failed, and reads it again on request', async () => {
+    let fail = true
+    const deps: DocumentDeps = {
+      readText: async () => {
+        if (fail) throw new Error('boom')
+        return { pageCount: 2, pages: [{ page: 1, source: 'ocr', text: 'Chest X-ray' }], failedPages: [2] }
+      }
+    }
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], deps).outcomes[0] as { documentId: string }).documentId
+    await documentsIdle()
+    expect(buildDocuments(store, pid).documents[0].textState).toBe('failed')
+    fail = false
+    expect(readTextAgain(store, id, deps).documents[0].textState).toBe('reading')
+    await documentsIdle()
+    expect(buildDocuments(store, pid).documents[0]).toMatchObject({ textState: 'read', pageCount: 2, failedPages: [2] })
+  })
+
+  it('reads a photo with the local OCR', async () => {
+    const photo = readFileSync(join(process.cwd(), 'samples', 'tune', 't08-zeitoun-fr-photo.png'))
+    const read = await readDocumentText(new Uint8Array(photo), 'image/png')
+    expect(read.pageCount).toBe(1)
+    expect(read.pages[0].source).toBe('ocr')
+    expect(read.pages[0].text.length).toBeGreaterThan(100)
+  }, 120_000)
+})
+
+describe('changing and removing', () => {
+  it('edits details with the same checks', () => {
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
+    const v = updateDocument(store, id, { kind: 'visit_note', title: 'Cardiology follow-up', datedOn: '2026-11-18', author: '  Dr Lina Khoury ', note: 'Bring ECG' })
+    expect(v.documents[0]).toMatchObject({ kind: 'visit_note', title: 'Cardiology follow-up', datedOn: '2026-11-18', author: 'Dr Lina Khoury', note: 'Bring ECG' })
+    expect(() => updateDocument(store, id, { ...details, title: 'x'.repeat(121) })).toThrow('Keep the title under 120 characters.')
+    expect(() => updateDocument(store, 'nope', details)).toThrow('That document is no longer in HealthLine.')
+  })
+
+  it('removes the stored file, the text and the links', async () => {
+    const med = addMedicine(store, pid, { kind: 'medicine', name: 'Atorvastatin', dose: '20 mg', frequency: 'daily', startsOn: '2026-12-03', endsOn: null, note: null }).medicines[0]
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['Atorvastatin']) } }]).outcomes[0] as { documentId: string }).documentId
+    await documentsIdle()
+    linkDocument(store, id, { type: 'medicine', id: med.id })
+    expect(files()).toHaveLength(1)
+    expect(removeDocument(store, id).documents).toEqual([])
+    expect(files()).toHaveLength(0)
+    expect(store.profileDocumentText(pid)).toEqual([])
+    expect(store.listDocumentLinks(pid)).toEqual([])
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM document_links').get()).toEqual({ n: 0 })
+  })
+
+  it('keeps the document whole when its file cannot be deleted', () => {
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
+    // Stand-in for a file Windows refuses to delete: a folder in its place cannot be removed as a file.
+    const name = files()[0]
+    renameSync(join(dir, 'files', name), join(dir, 'files', 'moved'))
+    mkdirSync(join(dir, 'files', name))
+    mkdirSync(join(dir, 'files', name, 'inside'))
+    expect(() => removeDocument(store, id)).toThrow('HealthLine couldn\u2019t delete its copy of \u201cAtorvastatin 20 mg\u201d. Close any program that has it open and try again.')
+    expect(buildDocuments(store, pid).documents.map((d) => d.id)).toEqual([id])
+  })
+
+  it('refuses details that are not text instead of erasing them', () => {
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
+    expect(() => updateDocument(store, id, { ...details, note: 42 as never })).toThrow('The note must be text.')
+    expect(() => updateDocument(store, id, { ...details, author: {} as never })).toThrow('The name of who it is from must be text.')
+    expect(buildDocuments(store, pid).documents[0].author).toBe('Dr Nadim Saliba')
+  })
+
+  it('drops the text of a document removed while it was being read', async () => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const deps: DocumentDeps = {
+      readText: async () => {
+        await gate
+        return { pageCount: 1, pages: [{ page: 1, source: 'text', text: 'late' }], failedPages: [] }
+      }
+    }
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], deps).outcomes[0] as { documentId: string }).documentId
+    removeDocument(store, id)
+    release()
+    await documentsIdle()
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM document_pages').get()).toEqual({ n: 0 })
+  })
+})
+
+describe('links and the timeline', () => {
+  it('links to timeline entries of the same profile only, and loses the link when the entry goes', () => {
+    const v = addMedicine(store, pid, { kind: 'medicine', name: 'Atorvastatin', dose: '10 mg', frequency: 'daily', startsOn: '2026-02-03', endsOn: null, note: null })
+    const med = v.medicines[0]
+    changeDose(store, med.id, { dose: '20 mg', frequency: 'daily', on: '2026-12-01' })
+    const sym = addEvent(store, pid, { kind: 'symptom', title: 'Abdominal pain', startsOn: '2026-08-28', endsOn: null, details: null }).events[0]
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
+
+    let doc = linkDocument(store, id, { type: 'medicine', id: med.id }).documents[0]
+    doc = linkDocument(store, id, { type: 'event', id: sym.id }).documents[0]
+    linkDocument(store, id, { type: 'medicine', id: med.id }) // twice is once
+    expect(buildDocuments(store, pid).documents[0].links).toEqual([
+      { type: 'event', id: sym.id, entryKind: 'symptom', label: 'Abdominal pain (symptom)', date: '2026-08-28' },
+      { type: 'medicine', id: med.id, entryKind: 'medicine', label: 'Atorvastatin (medicine)', date: '2026-02-03' }
+    ])
+    expect(doc.links).toHaveLength(2)
+
+    const other = store.createProfile({ name: 'Someone else', dateOfBirth: '1990-01-01', sex: 'female' }).id
+    const theirs = addMedicine(store, other, { kind: 'medicine', name: 'X', dose: '1', frequency: null, startsOn: '2026-01-01', endsOn: null, note: null }).medicines[0]
+    expect(() => linkDocument(store, id, { type: 'medicine', id: theirs.id })).toThrow('That timeline entry is no longer there.')
+    expect(() => linkDocument(store, id, { type: 'report', id: 'nope' })).toThrow('That timeline entry is no longer there.')
+    expect(() => linkDocument(store, id, { type: 'document', id } as never)).toThrow('Choose a timeline entry to link.')
+
+    // On the timeline: the document is its own row; the medicine link shows on the dose change nearest 3 Dec.
+    const tl = buildTimeline(store, pid)
+    expect(tl.documents).toEqual([{ id, kind: 'prescription', title: 'Atorvastatin 20 mg', datedOn: '2026-12-03' }])
+    const docRow = tl.entries.find((e) => e.kind === 'document')!
+    expect(docRow).toMatchObject({ date: '2026-12-03', title: 'Atorvastatin 20 mg', detail: 'Prescription · Dr Nadim Saliba', docs: [] })
+    const withDoc = tl.entries.filter((e) => e.docs.length)
+    expect(withDoc.map((e) => [e.key.split(':').pop(), e.date])).toEqual([
+      ['dose', '2026-12-01'],
+      [sym.id, '2026-08-28']
+    ])
+
+    unlinkDocument(store, id, { type: 'event', id: sym.id })
+    removeMedicine(store, med.id)
+    expect(buildDocuments(store, pid).documents[0].links).toEqual([])
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM document_links').get()).toEqual({ n: 0 })
+  })
+})
+
+describe('demo documents', () => {
+  it('gives the demo profile four invented documents with text and links, once', () => {
+    const demo = ensureDemoProfile(store)
+    ensureDemoProfile(store)
+    const docs = buildDocuments(store, demo.id).documents
+    expect(docs.map((d) => [d.datedOn, d.kind, d.title])).toEqual([
+      ['2026-05-18', 'visit_note', 'Check-up: vitamin D and lipids'],
+      ['2026-05-18', 'prescription', 'Vitamin D3 2000 IU'],
+      ['2025-10-15', 'other', 'Flu vaccination record'],
+      ['2024-10-02', 'imaging', 'Abdominal ultrasound']
+    ])
+    expect(docs.every((d) => d.textState === 'read')).toBe(true)
+    expect(docs.find((d) => d.kind === 'prescription')!.links.map((l) => l.label)).toEqual(['Vitamin D3 (supplement)'])
+    expect(docs.find((d) => d.kind === 'imaging')!.links.map((l) => l.label)).toEqual(['Heartburn (symptom)'])
+    expect(docs.find((d) => d.kind === 'visit_note')!.links.map((l) => [l.label, l.date])).toEqual([['Dr Saliba (doctor’s note)', '2026-05-18']])
+    expect(store.profileDocumentText(demo.id).some((p) => p.text.includes('Gallbladder: no stones.'))).toBe(true)
+    expect(existsSync(join(dir, 'files'))).toBe(true)
+    expect(files()).toHaveLength(4)
+  })
+})
+
+describe('search', () => {
+  it('ignores case and accents, needs every word, and keeps the original text in excerpts', () => {
+    expect(queryWords('  Échographie,  ABDOMEN abdomen ')).toEqual(['echographie', 'abdomen'])
+    expect(matchesAll(['Échographie abdominale', 'Dr Khoury'], ['echographie', 'khoury'])).toBe(true)
+    expect(matchesAll(['Échographie abdominale'], ['echographie', 'khoury'])).toBe(false)
+    expect(matchesAll(['anything'], [])).toBe(false)
+    const text = 'Indication: douleurs.\nFoie: taille normale. Vésicule biliaire sans calcul. Conclusion: échographie normale.'
+    expect(findExcerpt(text, ['vesicule'], 20)).toEqual({ before: '…taille normale. ', match: 'Vésicule', after: ' biliaire sans…' })
+    expect(findExcerpt(text, ['indication'], 11)).toEqual({ before: '', match: 'Indication', after: ': douleurs.…' })
+    expect(findExcerpt(text, ['scanner'])).toBeNull()
+  })
+
+  it('finds documents by their details or their text, with the page and an excerpt for text matches', () => {
+    const demo = ensureDemoProfile(store)
+    const docs = buildDocuments(store, demo.id).documents
+    const id = (t: string) => docs.find((d) => d.title === t)!.id
+    expect(searchDocuments(store, demo.id, 'gallbladder')).toEqual([
+      { documentId: id('Abdominal ultrasound'), inText: { page: 1, excerpt: { before: '…normal size and echotexture. ', match: 'Gallbladder', after: ': no stones. Pancreas and…' } } }
+    ])
+    expect(searchDocuments(store, demo.id, 'SALIBA').map((h) => [h.documentId, h.inText])).toEqual([
+      [id('Check-up: vitamin D and lipids'), null],
+      [id('Vitamin D3 2000 IU'), null]
+    ])
+    expect(searchDocuments(store, demo.id, 'imaging').map((h) => h.documentId)).toEqual([id('Abdominal ultrasound')])
+    expect(searchDocuments(store, demo.id, 'weight 82.9')[0].inText?.page).toBe(2)
+    expect(searchDocuments(store, demo.id, 'saliba gallbladder')).toEqual([])
+    // The excerpt shows the word the title doesn't already explain.
+    expect(searchDocuments(store, demo.id, 'ultrasound gallbladder')[0].inText?.excerpt.match).toBe('Gallbladder')
+    // Every word counts, however many are typed.
+    expect(queryWords('a b c d e f g h i')).toHaveLength(9)
+    expect(searchDocuments(store, demo.id, 'normal liver gallbladder stones pancreas kidneys conclusion ultrasound xyzzy')).toEqual([])
+    expect(searchDocuments(store, demo.id, '   ')).toEqual([])
+    expect(() => searchDocuments(store, demo.id, 'x'.repeat(201))).toThrow('Type at most 200 characters to search.')
+  })
+})

@@ -4,7 +4,7 @@
 // box so the lanes stay in view. Selecting anywhere (a lane mark, the lane background, a list row, or Left/Right on the
 // lanes and Up/Down on the list) moves the cursor and the list selection together, at once.
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
-import { Activity, FileText, FlaskConical, Pill, Plus, RefreshCw, Search, Stethoscope, Thermometer, X, type LucideIcon } from 'lucide-react'
+import { Activity, FileText, FlaskConical, Paperclip, Pill, Plus, RefreshCw, Search, Stethoscope, Thermometer, X, type LucideIcon } from 'lucide-react'
 import type { MeasurementKind, Profile, TimelineEntry, TimelineEntryKind, TimelineView } from '../../../shared/types'
 import { daysBetween, fmtDay } from '../../../core/days'
 import { MEASUREMENTS } from '../../../core/measurements'
@@ -17,7 +17,7 @@ import '../styles/timeline.css'
 
 type Load = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ready'; view: TimelineView }
 
-export type KindFilter = 'all' | 'lab_report' | 'medicines' | 'measurement' | 'illnesses' | 'note'
+export type KindFilter = 'all' | 'lab_report' | 'medicines' | 'measurement' | 'illnesses' | 'note' | 'document'
 
 export const FILTERS: { key: KindFilter; label: string }[] = [
   { key: 'all', label: 'All kinds' },
@@ -25,7 +25,8 @@ export const FILTERS: { key: KindFilter; label: string }[] = [
   { key: 'medicines', label: 'Medicines and supplements' },
   { key: 'measurement', label: 'Measurements' },
   { key: 'illnesses', label: 'Symptoms and illnesses' },
-  { key: 'note', label: "Doctor's notes" }
+  { key: 'note', label: "Doctor's notes" },
+  { key: 'document', label: 'Documents' }
 ]
 
 export const KIND_LABEL: Record<TimelineEntryKind, string> = {
@@ -35,7 +36,8 @@ export const KIND_LABEL: Record<TimelineEntryKind, string> = {
   measurement: 'Measurement',
   symptom: 'Symptom',
   illness: 'Illness',
-  note: "Doctor's note"
+  note: "Doctor's note",
+  document: 'Document'
 }
 
 const KIND_ICON: Record<TimelineEntryKind, LucideIcon> = {
@@ -45,7 +47,8 @@ const KIND_ICON: Record<TimelineEntryKind, LucideIcon> = {
   measurement: Activity,
   symptom: Stethoscope,
   illness: Thermometer,
-  note: FileText
+  note: FileText,
+  document: Paperclip
 }
 
 export function matchesFilter(e: TimelineEntry, f: KindFilter): boolean {
@@ -87,12 +90,14 @@ export function stillThere(ref: TimelineEntry['ref'], v: TimelineView): boolean 
   if (ref.type === 'report') return v.reports.some((r) => r.reportId === ref.reportId)
   if (ref.type === 'medicine') return v.medicines.some((m) => m.id === ref.medicineId)
   if (ref.type === 'measurement') return v.measurements.some((m) => m.id === ref.measurementId)
+  if (ref.type === 'document') return v.documents.some((d) => d.id === ref.documentId)
   return v.events.some((e) => e.id === ref.eventId)
 }
 
 function actionWords(e: TimelineEntry): string {
   if (e.ref.type === 'report') return 'Open report'
   if (e.ref.type === 'measurement') return 'See chart'
+  if (e.ref.type === 'document') return 'Open document'
   return 'View details'
 }
 
@@ -104,7 +109,7 @@ const BAR_H = 20
 const BAR_GAP = 6
 
 interface LaneGeom {
-  key: 'medicines' | 'reports' | 'measurement' | 'illnesses'
+  key: 'medicines' | 'reports' | 'measurement' | 'illnesses' | 'documents'
   label: string
   Icon: LucideIcon
   top: number
@@ -188,11 +193,12 @@ function Lanes({
   add('reports', 'Lab reports', FlaskConical, 64)
   add('measurement', 'Measurements', Activity, 76)
   add('illnesses', 'Symptoms and illnesses', Stethoscope, Math.max(1, rowEnds.length) * (BAR_H + BAR_GAP) + 22)
+  if (view.documents.length) add('documents', 'Documents', Paperclip, 44)
   const height = top + 4
   const laneOf = (k: LaneGeom['key']): LaneGeom => lanes.find((l) => l.key === k)!
   const dim = (k: LaneGeom['key']): boolean =>
     filter !== 'all' &&
-    !((k === 'medicines' && filter === 'medicines') || (k === 'reports' && filter === 'lab_report') || (k === 'measurement' && filter === 'measurement') || (k === 'illnesses' && filter === 'illnesses'))
+    !((k === 'medicines' && filter === 'medicines') || (k === 'reports' && filter === 'lab_report') || (k === 'measurement' && filter === 'measurement') || (k === 'illnesses' && filter === 'illnesses') || (k === 'documents' && filter === 'document'))
 
   // Axis ticks: years always; months every 1, 3 or 6 depending on room.
   const months: { day: string; label: string; year: boolean }[] = []
@@ -391,6 +397,24 @@ function Lanes({
             })}
           </g>
 
+          {/* documents */}
+          {view.documents.length > 0 && (
+            <g className={dim('documents') ? 'is-dim' : undefined}>
+              {view.documents.map((d) => {
+                const l = laneOf('documents')
+                const cx = x(d.datedOn) + (xEnd(d.datedOn) - x(d.datedOn)) / 2
+                const key = `doc:${d.id}`
+                return (
+                  <g key={d.id} className={`tl-doc${isSel(key) ? ' is-selected' : ''}`} onClick={() => onSelect(key)}>
+                    <title>{`Document, ${fmtDay(d.datedOn)}: ${d.title}`}</title>
+                    <rect x={cx - 8} y={l.top + 6} width={16} height={32} className="tl-target" />
+                    <path d={`M${cx - 5} ${l.top + 14}h7l3 3v12h-10z`} className="tl-docmark" />
+                  </g>
+                )
+              })}
+            </g>
+          )}
+
           {/* measurement line */}
           <g className={dim('measurement') ? 'is-dim' : undefined}>
             {series.length === 0 && (
@@ -489,10 +513,12 @@ export function TimelineScreen({
   profile,
   onOpenReport,
   onOpenMeasurement,
+  onOpenDocument,
   onImport
 }: {
   profile: Profile | null
   onOpenReport: (reportId: string) => void
+  onOpenDocument: (documentId: string) => void
   onOpenMeasurement: (kind: MeasurementKind) => void
   onImport: () => void
 }) {
@@ -570,6 +596,7 @@ export function TimelineScreen({
   const openEntry = (e: TimelineEntry): void => {
     if (e.ref.type === 'report') onOpenReport(e.ref.reportId)
     else if (e.ref.type === 'measurement') onOpenMeasurement(e.ref.measurementKind)
+    else if (e.ref.type === 'document') onOpenDocument(e.ref.documentId)
     else setOpen(e.ref)
   }
 
@@ -825,6 +852,26 @@ export function TimelineScreen({
                               </span>
                             ))}
                           </>
+                        )}
+                        {e.docs.length > 0 && (
+                          <span className="tl-docs">
+                            {e.docs.map((d) => (
+                              <button
+                                key={d.id}
+                                type="button"
+                                className="link-button tl-doc-link"
+                                tabIndex={-1}
+                                onClick={(ev) => {
+                                  ev.stopPropagation()
+                                  onOpenDocument(d.id)
+                                }}
+                              >
+                                <Paperclip aria-hidden="true" size={14} />
+                                {d.title}
+                                <span className="sr-only"> (linked document)</span>
+                              </button>
+                            ))}
+                          </span>
                         )}
                       </td>
                       <td className="tl-open">

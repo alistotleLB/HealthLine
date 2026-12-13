@@ -52,9 +52,9 @@ export async function settleForScreenshot(app: ElectronApplication, page: Page):
 }
 
 /** Drops real files onto the window the way the OS would (a synthetic drop event with File objects); no system dialog. */
-export async function dropFiles(page: Page, paths: string[]): Promise<void> {
+export async function dropFiles(page: Page, paths: string[], onSelector?: string): Promise<void> {
   const files = paths.map((p) => ({ name: basename(p), b64: readFileSync(p).toString('base64') }))
-  await page.evaluate((list) => {
+  await page.evaluate(([list, sel]) => {
     const dt = new DataTransfer()
     for (const f of list) {
       const bin = atob(f.b64)
@@ -64,6 +64,8 @@ export async function dropFiles(page: Page, paths: string[]): Promise<void> {
     }
     window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }))
     window.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }))
-    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
-  }, files)
+    // Dropped on an element (e.g. a Documents shelf) the event bubbles up to the window's handler from there.
+    const target: EventTarget = (sel && document.querySelector(sel)) || window
+    target.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }))
+  }, [files, onSelector ?? null] as const)
 }

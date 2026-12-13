@@ -96,6 +96,26 @@ const api: HealthlineApi = {
     addMeasurement: (profileId, input) => call(IPC.timelineAddMeasurement, profileId, input),
     updateMeasurement: (id, input) => call(IPC.timelineUpdateMeasurement, id, input),
     removeMeasurement: (id) => call(IPC.timelineRemoveMeasurement, id)
+  },
+  documents: {
+    list: (profileId) => call(IPC.documentsList, profileId),
+    pickFiles: () => call(IPC.documentsPickFiles),
+    add: (profileId, items) => call(IPC.documentsAdd, profileId, items),
+    update: (id, input) => call(IPC.documentsUpdate, id, input),
+    remove: (id) => call(IPC.documentsRemove, id),
+    readAgain: (id) => call(IPC.documentsReadAgain, id),
+    link: (id, target) => call(IPC.documentsLink, id, target),
+    unlink: (id, target) => call(IPC.documentsUnlink, id, target),
+    text: (id) => call(IPC.documentsText, id),
+    original: (id) => call(IPC.documentsOriginal, id),
+    search: (profileId, query) => call(IPC.documentsSearch, profileId, query),
+    onChanged: (listener) => {
+      const handler = (_e: unknown, ev: Parameters<typeof listener>[0]) => listener(ev)
+      ipcRenderer.on(IPC.documentsChanged, handler)
+      return () => {
+        ipcRenderer.removeListener(IPC.documentsChanged, handler)
+      }
+    }
   }
 }
 

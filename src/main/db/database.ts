@@ -438,6 +438,53 @@ CREATE INDEX idx_measurements_profile ON measurements(profile_id, kind, measured
 
 CREATE INDEX idx_timeline_events_profile ON timeline_events(profile_id, starts_at);
 `
+  },
+  {
+    version: 13,
+    name: 'stage 6: documents library',
+    // Documents are kept apart from source_files (lab reports): the same file may be both a lab report and a
+    // document. Kind is checked in services/documents.ts, not here, so the list of kinds can grow without a
+    // migration. document_pages holds the text read for search (one row per page); deleting a document removes
+    // its pages and links. document_links points at any timeline item; links to an item are removed with it.
+    sql: `
+CREATE TABLE documents (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  dated_on TEXT NOT NULL,
+  author TEXT,
+  note TEXT,
+  sha256 TEXT NOT NULL,
+  stored_path TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  original_name TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  page_count INTEGER,
+  text_state TEXT NOT NULL CHECK (text_state IN ('reading','read','no_text','failed')),
+  failed_pages TEXT,
+  added_at TEXT NOT NULL,
+  UNIQUE (profile_id, sha256)
+);
+CREATE INDEX idx_documents_profile ON documents(profile_id, dated_on);
+
+CREATE TABLE document_pages (
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  page INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('text','ocr')),
+  text TEXT NOT NULL,
+  PRIMARY KEY (document_id, page)
+);
+
+CREATE TABLE document_links (
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  target_type TEXT NOT NULL CHECK (target_type IN ('report','medicine','measurement','event')),
+  target_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (document_id, target_type, target_id)
+);
+CREATE INDEX idx_document_links_target ON document_links(target_type, target_id);
+`
   }
 ]
 

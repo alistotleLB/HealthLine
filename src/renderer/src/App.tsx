@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import type { ImportFile, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
+import type { DocumentKind, ImportFile, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
 import { getApi } from './api'
 import { Dialog } from './components/Dialog'
 import { Header, type NavKey } from './components/Header'
@@ -19,6 +19,7 @@ import { ManualEntryScreen } from './screens/ManualEntryScreen'
 import { AskScreen } from './screens/AskScreen'
 import { VisitScreen } from './screens/VisitScreen'
 import { MeasurementPage, TimelineScreen } from './screens/TimelineScreen'
+import { DocumentsScreen } from './screens/DocumentsScreen'
 import { isMeasurementKind } from '../../core/measurements'
 
 type Route =
@@ -35,12 +36,16 @@ type Route =
   | { name: 'visit' }
   | { name: 'timeline' }
   | { name: 'measurement'; kind: MeasurementKind }
+  | { name: 'documents'; focusId: string | null }
 
 function parseHash(hash: string): Route {
   const path = hash.replace(/^#/, '')
   if (path === '/ask' || path === '/later/ask') return { name: 'ask' }
   if (path === '/visit') return { name: 'visit' }
   if (path === '/timeline' || path === '/later/timeline') return { name: 'timeline' }
+  if (path === '/documents' || path === '/later/documents') return { name: 'documents', focusId: null }
+  const doc = /^\/documents\/([^/]+)$/.exec(path)
+  if (doc) return { name: 'documents', focusId: decodeURIComponent(doc[1]) }
   const measurement = /^\/measurement\/([a-z_]+)$/.exec(path)
   if (measurement && isMeasurementKind(measurement[1])) return { name: 'measurement', kind: measurement[1] }
   if (path === '/style-tile') return { name: 'style-tile' }
@@ -91,6 +96,13 @@ export function App() {
   const [needProfile, setNeedProfile] = useState<{ files: ImportFile[] | null; then?: 'manual' } | null>(null)
   const profileRef = useRef<Profile | null>(null)
   profileRef.current = profile
+  // While Documents is open, dropped files are added as documents (with the shelf they were dropped on).
+  const docDrop = useRef<((files: ImportFile[], kind: DocumentKind | null) => void) | null>(null)
+  const [docDropOn, setDocDropOn] = useState(false)
+  const registerDocDrop = useCallback((fn: ((files: ImportFile[], kind: DocumentKind | null) => void) | null) => {
+    docDrop.current = fn
+    setDocDropOn(fn !== null)
+  }, [])
 
   /** quiet = keep the current screen while fresh data loads (after a unit switch, import or confirm). */
   const reload = useCallback(async (quiet = false) => {
@@ -174,7 +186,9 @@ export function App() {
       depth = 0
       setDragging(false)
       const list = Array.from(e.dataTransfer?.files ?? [])
-      void Promise.all(list.map(async (f) => ({ name: f.name, bytes: await f.arrayBuffer() }))).then(startImport, (err) =>
+      const toDocs = docDrop.current
+      const shelf = e.target instanceof Element ? (e.target.closest('[data-doc-kind]')?.getAttribute('data-doc-kind') as DocumentKind | null) : null
+      void Promise.all(list.map(async (f) => ({ name: f.name, bytes: await f.arrayBuffer() }))).then((files) => (toDocs ? toDocs(files, shelf ?? null) : startImport(files)), (err) =>
         setMessage({ title: "Couldn't read the dropped files", body: errorText(err) })
       )
     }
@@ -266,6 +280,8 @@ export function App() {
         ? 'ask'
       : route.name === 'timeline' || route.name === 'measurement'
         ? 'timeline'
+      : route.name === 'documents'
+        ? 'documents'
       : route.name === 'later'
         ? ((['all-results', 'timeline', 'documents', 'ask'] as NavKey[]).find((k) => k === route.section) ?? null)
         : null
@@ -292,7 +308,18 @@ export function App() {
         profile={profile}
         onOpenReport={(id) => go(`#/review/${encodeURIComponent(id)}`)}
         onOpenMeasurement={(k) => go(`#/measurement/${k}`)}
+        onOpenDocument={(id) => go(`#/documents/${encodeURIComponent(id)}`)}
         onImport={() => void pickAndImport()}
+      />
+    )
+  else if (route.name === 'documents')
+    body = (
+      <DocumentsScreen
+        key={`${profile?.id ?? 'none'}-${route.focusId ?? ''}`}
+        profile={profile}
+        focusId={route.focusId}
+        registerDrop={registerDocDrop}
+        onOpenTimeline={() => go('#/timeline')}
       />
     )
   else if (route.name === 'measurement')
@@ -404,7 +431,7 @@ export function App() {
           <a href="#/style-tile">Style tile (development only)</a>
         </footer>
       )}
-      {dragging && <DropOverlay />}
+      {dragging && <DropOverlay documents={docDropOn} />}
       {importOpen && imports.runs.length > 0 && (
         <ImportDialog
           runs={imports.runs}

@@ -391,13 +391,15 @@ export function ImportDialog({
   )
 }
 
-export function DropOverlay() {
+export function DropOverlay({ documents = false }: { documents?: boolean }) {
   return (
-    <div className="drop-overlay" aria-hidden="true">
+    <div className={documents ? 'drop-overlay drop-overlay-docs' : 'drop-overlay'} aria-hidden="true">
       <div className="drop-card">
         <Upload size={28} />
-        <p className="drop-title">Drop to import</p>
-        <p className="caption">Lab reports as PDF files, scans or phone photos (JPG, PNG or HEIC).</p>
+        <p className="drop-title">{documents ? 'Drop to add documents' : 'Drop to import'}</p>
+        <p className="caption">
+          {documents ? 'Drop on a shelf to file them there. PDFs or photos (JPG, PNG or HEIC).' : 'Lab reports as PDF files, scans or phone photos (JPG, PNG or HEIC).'}
+        </p>
       </div>
     </div>
   )

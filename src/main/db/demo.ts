@@ -3,6 +3,7 @@
 import { parseRefRange } from '../../core/calc'
 import type { Comparator, Profile } from '../../shared/types'
 import { CATALOGUE } from './catalogue'
+import { addDemoDocuments } from './demo-documents'
 import type { Store } from './store'
 
 export const DEMO_LAB = 'Laboratoire Al-Manara' // invented
@@ -183,7 +184,10 @@ const DEMO_TIMELINE_KEY = 'demo_timeline_v1:'
 /** Stage 6: invented medicines, measurements, symptoms, an illness and doctor's notes for the demo profile.
  *  Added once per demo profile (demo profiles made before Stage 6 get them on their next open). */
 export function addDemoTimeline(store: Store, profileId: string): void {
-  if (store.getSetting(DEMO_TIMELINE_KEY + profileId)) return
+  if (store.getSetting(DEMO_TIMELINE_KEY + profileId)) {
+    addDemoDocuments(store, profileId)
+    return
+  }
   store.transaction(() => {
     const vitD = store.addMedicine(profileId, { kind: 'supplement', name: 'Vitamin D3', note: 'Invented demo entry.' }, { dose: '1000 IU', frequency: 'daily', startsOn: '2025-11-27', endsOn: '2026-05-19' })
     store.addSpan(vitD, { dose: '2000 IU', frequency: 'daily', startsOn: '2026-05-20', endsOn: null })
@@ -206,6 +210,7 @@ export function addDemoTimeline(store: Store, profileId: string): void {
     ev('note', 'Dr Saliba', '2026-12-03', null, 'Ferritin lower at each test. Recheck iron studies with the next blood test (invented).')
     store.setSetting(DEMO_TIMELINE_KEY + profileId, new Date().toISOString())
   })
+  addDemoDocuments(store, profileId)
 }
 
 /** Returns the demo profile, creating it if missing. */

@@ -33,7 +33,13 @@ import type {
   TimelineView,
   TimelineEventInput,
   MedicineInput,
-  MeasurementInput
+  MeasurementInput,
+  DocumentAddInput,
+  DocumentAddOutcome,
+  DocumentInput,
+  DocumentLinkRef,
+  DocumentsView,
+  DocumentSearchHit
 } from './types'
 
 export interface HealthlineApi {
@@ -165,6 +171,29 @@ export interface HealthlineApi {
     updateMeasurement(id: string, input: MeasurementInput): Promise<TimelineView>
     removeMeasurement(id: string): Promise<TimelineView>
   }
+  /** Stage 6 part 2: the Documents library. Every change returns the whole library again (newest first). */
+  documents: {
+    list(profileId: string): Promise<DocumentsView>
+    /** Native open-file picker for documents (PDFs and photos). Empty list when cancelled. */
+    pickFiles(): Promise<ImportFile[]>
+    /** One outcome per file, in order. Text is read afterwards in the background (see onChanged). */
+    add(profileId: string, items: DocumentAddInput[]): Promise<{ outcomes: DocumentAddOutcome[]; view: DocumentsView }>
+    update(id: string, input: DocumentInput): Promise<DocumentsView>
+    /** Removes the document, its stored file, its text and its links. */
+    remove(id: string): Promise<DocumentsView>
+    /** Reads the text again (after a failure). */
+    readAgain(id: string): Promise<DocumentsView>
+    link(id: string, target: DocumentLinkRef): Promise<DocumentsView>
+    unlink(id: string, target: DocumentLinkRef): Promise<DocumentsView>
+    /** The text read from the document, page by page (for search; never results). */
+    text(id: string): Promise<{ page: number; source: 'text' | 'ocr'; text: string }[]>
+    /** The stored original, unchanged; `view` is a PNG for HEIC photos, which a page cannot show. */
+    original(id: string): Promise<{ mime: string; name: string; bytes: ArrayBuffer; view?: { mime: string; bytes: ArrayBuffer } }>
+    /** Documents matching every word typed (case and accents ignored), newest first. Empty query: none. */
+    search(profileId: string, query: string): Promise<DocumentSearchHit[]>
+    /** A document's text finished reading (or failed). Returns an unsubscribe function. */
+    onChanged(listener: (e: { profileId: string; documentId: string }) => void): () => void
+  }
 }
 
 export const IPC = {
@@ -234,7 +263,19 @@ export const IPC = {
   timelineRemoveMedicine: 'timeline:removeMedicine',
   timelineAddMeasurement: 'timeline:addMeasurement',
   timelineUpdateMeasurement: 'timeline:updateMeasurement',
-  timelineRemoveMeasurement: 'timeline:removeMeasurement'
+  timelineRemoveMeasurement: 'timeline:removeMeasurement',
+  documentsList: 'documents:list',
+  documentsPickFiles: 'documents:pickFiles',
+  documentsAdd: 'documents:add',
+  documentsUpdate: 'documents:update',
+  documentsRemove: 'documents:remove',
+  documentsReadAgain: 'documents:readAgain',
+  documentsLink: 'documents:link',
+  documentsUnlink: 'documents:unlink',
+  documentsText: 'documents:text',
+  documentsOriginal: 'documents:original',
+  documentsSearch: 'documents:search',
+  documentsChanged: 'documents:changed' // main -> renderer event
 } as const
 
 declare global {

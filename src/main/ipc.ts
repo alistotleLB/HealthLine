@@ -38,6 +38,20 @@ import {
   updateSpan
 } from './services/timeline'
 import { readPageImage } from './services/pages'
+import {
+  addDocuments,
+  buildDocuments,
+  documentOriginal,
+  documentText,
+  linkDocument,
+  readTextAgain,
+  recoverDocuments,
+  removeDocument,
+  searchDocuments,
+  unlinkDocument,
+  updateDocument,
+  type DocumentDeps
+} from './services/documents'
 import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
 
@@ -67,12 +81,12 @@ function importFileList(v: unknown): ImportFile[] {
   return v as ImportFile[]
 }
 
-async function pickFiles(win: BrowserWindow | null): Promise<ImportFile[]> {
+async function pickFiles(win: BrowserWindow | null, what: 'reports' | 'documents' = 'reports'): Promise<ImportFile[]> {
   const options: Electron.OpenDialogOptions = {
-    title: 'Import lab reports',
+    title: what === 'reports' ? 'Import lab reports' : 'Add documents',
     properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: 'Lab reports', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'heic'] },
+      { name: what === 'reports' ? 'Lab reports' : 'Documents (PDF and photos)', extensions: ['pdf', 'jpg', 'jpeg', 'png', 'heic'] },
       { name: 'All files', extensions: ['*'] }
     ]
   }
@@ -223,4 +237,23 @@ export function registerIpc(): void {
   ipcMain.handle(IPC.timelineAddMeasurement, (_e, profileId: unknown, input: unknown) => addMeasurement(s, text(profileId, 'Profile id'), input))
   ipcMain.handle(IPC.timelineUpdateMeasurement, (_e, id: unknown, input: unknown) => updateMeasurement(s, id, input))
   ipcMain.handle(IPC.timelineRemoveMeasurement, (_e, id: unknown) => removeMeasurement(s, id))
+
+  // Documents (Stage 6 part 2). Text is read in the background; every open window hears when one is done.
+  const docDeps: DocumentDeps = {
+    changed: (profileId, documentId) => {
+      for (const w of BrowserWindow.getAllWindows()) if (!w.webContents.isDestroyed()) w.webContents.send(IPC.documentsChanged, { profileId, documentId })
+    }
+  }
+  recoverDocuments(s, docDeps)
+  ipcMain.handle(IPC.documentsList, (_e, profileId: unknown) => buildDocuments(s, text(profileId, 'Profile id')))
+  ipcMain.handle(IPC.documentsPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender), 'documents'))
+  ipcMain.handle(IPC.documentsAdd, (_e, profileId: unknown, items: unknown) => addDocuments(s, text(profileId, 'Profile id'), items, docDeps))
+  ipcMain.handle(IPC.documentsUpdate, (_e, id: unknown, input: unknown) => updateDocument(s, id, input))
+  ipcMain.handle(IPC.documentsRemove, (_e, id: unknown) => removeDocument(s, id))
+  ipcMain.handle(IPC.documentsReadAgain, (_e, id: unknown) => readTextAgain(s, id, docDeps))
+  ipcMain.handle(IPC.documentsLink, (_e, id: unknown, target: unknown) => linkDocument(s, id, target))
+  ipcMain.handle(IPC.documentsUnlink, (_e, id: unknown, target: unknown) => unlinkDocument(s, id, target))
+  ipcMain.handle(IPC.documentsText, (_e, id: unknown) => documentText(s, id))
+  ipcMain.handle(IPC.documentsOriginal, (_e, id: unknown) => documentOriginal(s, id))
+  ipcMain.handle(IPC.documentsSearch, (_e, profileId: unknown, query: unknown) => searchDocuments(s, profileId, query))
 }

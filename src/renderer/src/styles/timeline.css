@@ -227,6 +227,22 @@
   fill: var(--signal);
 }
 
+/* documents: a small page mark */
+.tl-docmark {
+  fill: var(--panel);
+  stroke: var(--icon-gold);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.tl-doc.is-selected .tl-target {
+  fill: var(--signal);
+}
+
+.tl-doc {
+  cursor: pointer;
+}
+
 /* measurement line */
 .tl-mline {
   fill: none;
@@ -421,6 +437,22 @@
 }
 .tl-icon-note {
   color: var(--muted);
+}
+.tl-icon-document {
+  color: var(--icon-gold);
+}
+
+.tl-docs {
+  display: block;
+  margin-top: 2px;
+}
+
+.tl-doc-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  margin-right: var(--s3);
+  font-size: var(--fs-caption);
 }
 
 .tl-entry {

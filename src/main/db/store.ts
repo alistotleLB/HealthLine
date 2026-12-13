@@ -25,7 +25,9 @@ import type {
   MedicineKind,
   MedicineSpan,
   TimelineEvent,
-  TimelineEventKind
+  TimelineEventKind,
+  DocumentLinkRef,
+  DocumentTextState
 } from '../../shared/types'
 import { labKey } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
@@ -358,6 +360,49 @@ function toReport(r: Row): StoredReport {
     createdAt: String(r.created_at),
     layoutKey: str(r.layout_key),
     extract: r.extract_json ? (JSON.parse(String(r.extract_json)) as ReportExtract) : null
+  }
+}
+
+export interface NewDocument {
+  profileId: string
+  kind: string
+  title: string
+  datedOn: string
+  author: string | null
+  note: string | null
+  sha256: string
+  storedPath: string
+  mime: string
+  originalName: string
+  sizeBytes: number
+}
+
+export interface StoredDocument extends NewDocument {
+  id: string
+  pageCount: number | null
+  textState: DocumentTextState
+  failedPages: number[]
+  addedAt: string
+}
+
+function toDocument(r: Row): StoredDocument {
+  return {
+    id: String(r.id),
+    profileId: String(r.profile_id),
+    kind: String(r.kind),
+    title: String(r.title),
+    datedOn: String(r.dated_on),
+    author: str(r.author),
+    note: str(r.note),
+    sha256: String(r.sha256),
+    storedPath: String(r.stored_path),
+    mime: String(r.mime),
+    originalName: String(r.original_name),
+    sizeBytes: Number(r.size_bytes),
+    pageCount: num(r.page_count),
+    textState: String(r.text_state) as DocumentTextState,
+    failedPages: r.failed_pages ? (JSON.parse(String(r.failed_pages)) as number[]) : [],
+    addedAt: String(r.added_at)
   }
 }
 
@@ -1535,7 +1580,10 @@ export class Store {
   }
 
   deleteMedicine(id: string): void {
-    this.db.prepare('DELETE FROM medicines WHERE id = ?').run(id)
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM medicines WHERE id = ?').run(id)
+      this.deleteLinksTo('medicine', id)
+    })
   }
 
   listMeasurements(profileId: string): Measurement[] {
@@ -1571,7 +1619,10 @@ export class Store {
   }
 
   deleteMeasurement(id: string): void {
-    this.db.prepare('DELETE FROM measurements WHERE id = ?').run(id)
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM measurements WHERE id = ?').run(id)
+      this.deleteLinksTo('measurement', id)
+    })
   }
 
   /** Symptoms, illnesses and doctor's notes, oldest first. */
@@ -1601,7 +1652,123 @@ export class Store {
   }
 
   deleteTimelineEvent(id: string): void {
-    this.db.prepare('DELETE FROM timeline_events WHERE id = ?').run(id)
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM timeline_events WHERE id = ?').run(id)
+      this.deleteLinksTo('event', id)
+    })
+  }
+
+  // ---------- Stage 6 part 2: documents (migration 13) ----------
+  // Plain storage. Checks live in services/documents.ts; the stored file is removed by the caller.
+
+  listDocuments(profileId: string): StoredDocument[] {
+    const rows = this.db.prepare('SELECT * FROM documents WHERE profile_id = ? ORDER BY dated_on DESC, added_at DESC, rowid DESC').all(profileId) as Row[]
+    return rows.map(toDocument)
+  }
+
+  getDocument(id: string): StoredDocument | null {
+    const r = this.db.prepare('SELECT * FROM documents WHERE id = ?').get(id) as Row | undefined
+    return r ? toDocument(r) : null
+  }
+
+  findDocumentBySha(profileId: string, sha256: string): StoredDocument | null {
+    const r = this.db.prepare('SELECT * FROM documents WHERE profile_id = ? AND sha256 = ?').get(profileId, sha256) as Row | undefined
+    return r ? toDocument(r) : null
+  }
+
+  /** Every document still waiting for its text (e.g. the app closed while reading). */
+  documentsReading(): StoredDocument[] {
+    return (this.db.prepare("SELECT * FROM documents WHERE text_state = 'reading' ORDER BY added_at, rowid").all() as Row[]).map(toDocument)
+  }
+
+  addDocument(input: NewDocument): string {
+    const id = randomUUID()
+    this.db
+      .prepare(
+        `INSERT INTO documents (id, profile_id, kind, title, dated_on, author, note, sha256, stored_path, mime, original_name, size_bytes,
+           page_count, text_state, failed_pages, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 'reading', NULL, ?)`
+      )
+      .run(id, input.profileId, input.kind, input.title, input.datedOn, input.author, input.note, input.sha256, input.storedPath, input.mime, input.originalName, input.sizeBytes, now())
+    return id
+  }
+
+  updateDocument(id: string, d: { kind: string; title: string; datedOn: string; author: string | null; note: string | null }): void {
+    this.db.prepare('UPDATE documents SET kind = ?, title = ?, dated_on = ?, author = ?, note = ? WHERE id = ?').run(d.kind, d.title, d.datedOn, d.author, d.note, id)
+  }
+
+  /** Back to 'reading' with its old text gone (read it again). */
+  restartDocumentText(id: string): void {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM document_pages WHERE document_id = ?').run(id)
+      this.db.prepare("UPDATE documents SET text_state = 'reading', failed_pages = NULL WHERE id = ?").run(id)
+    })
+  }
+
+  /** Stores the text read from a document. False (nothing written) when the document was removed meanwhile. */
+  saveDocumentText(id: string, r: { pageCount: number | null; state: Exclude<DocumentTextState, 'reading'>; failedPages: number[]; pages: { page: number; source: 'text' | 'ocr'; text: string }[] }): boolean {
+    return this.transaction(() => {
+      if (!this.getDocument(id)) return false
+      this.db.prepare('DELETE FROM document_pages WHERE document_id = ?').run(id)
+      const ins = this.db.prepare('INSERT INTO document_pages (document_id, page, source, text) VALUES (?, ?, ?, ?)')
+      for (const p of r.pages) ins.run(id, p.page, p.source, p.text)
+      this.db
+        .prepare('UPDATE documents SET page_count = ?, text_state = ?, failed_pages = ? WHERE id = ?')
+        .run(r.pageCount, r.state, r.failedPages.length ? JSON.stringify(r.failedPages) : null, id)
+      return true
+    })
+  }
+
+  documentPages(id: string): { page: number; source: 'text' | 'ocr'; text: string }[] {
+    const rows = this.db.prepare('SELECT page, source, text FROM document_pages WHERE document_id = ? ORDER BY page').all(id) as Row[]
+    return rows.map((r) => ({ page: Number(r.page), source: String(r.source) === 'ocr' ? 'ocr' : 'text', text: String(r.text) }))
+  }
+
+  /** Every page of text in a profile's documents (for search). */
+  profileDocumentText(profileId: string): { documentId: string; page: number; text: string }[] {
+    const rows = this.db
+      .prepare('SELECT p.document_id, p.page, p.text FROM document_pages p JOIN documents d ON d.id = p.document_id WHERE d.profile_id = ? ORDER BY p.document_id, p.page')
+      .all(profileId) as Row[]
+    return rows.map((r) => ({ documentId: String(r.document_id), page: Number(r.page), text: String(r.text) }))
+  }
+
+  /** Removes the document, its text and links (cascade). Returns its stored file name for the caller to remove. */
+  deleteDocument(id: string): string | null {
+    const d = this.getDocument(id)
+    if (!d) return null
+    this.db.prepare('DELETE FROM documents WHERE id = ?').run(id)
+    return d.storedPath
+  }
+
+  listDocumentLinks(profileId: string): { documentId: string; type: DocumentLinkRef['type']; id: string }[] {
+    const rows = this.db
+      .prepare('SELECT l.document_id, l.target_type, l.target_id FROM document_links l JOIN documents d ON d.id = l.document_id WHERE d.profile_id = ? ORDER BY l.created_at, l.rowid')
+      .all(profileId) as Row[]
+    return rows.map((r) => ({ documentId: String(r.document_id), type: String(r.target_type) as DocumentLinkRef['type'], id: String(r.target_id) }))
+  }
+
+  addDocumentLink(documentId: string, ref: DocumentLinkRef): void {
+    this.db.prepare('INSERT OR IGNORE INTO document_links (document_id, target_type, target_id, created_at) VALUES (?, ?, ?, ?)').run(documentId, ref.type, ref.id, now())
+  }
+
+  removeDocumentLink(documentId: string, ref: DocumentLinkRef): void {
+    this.db.prepare('DELETE FROM document_links WHERE document_id = ? AND target_type = ? AND target_id = ?').run(documentId, ref.type, ref.id)
+  }
+
+  /** Links pointing at a timeline item that is being removed. */
+  deleteLinksTo(type: DocumentLinkRef['type'], id: string): void {
+    this.db.prepare('DELETE FROM document_links WHERE target_type = ? AND target_id = ?').run(type, id)
+  }
+
+  /** The profile a timeline item belongs to, or null when it does not exist. Reports must be confirmed. */
+  linkTargetProfile(ref: DocumentLinkRef): string | null {
+    const sql: Record<DocumentLinkRef['type'], string> = {
+      report: "SELECT profile_id FROM reports WHERE id = ? AND status = 'confirmed'",
+      medicine: 'SELECT profile_id FROM medicines WHERE id = ?',
+      measurement: 'SELECT profile_id FROM measurements WHERE id = ?',
+      event: "SELECT profile_id FROM timeline_events WHERE id = ? AND kind IN ('symptom','illness','note')"
+    }
+    const row = this.db.prepare(sql[ref.type]).get(ref.id) as { profile_id: string } | undefined
+    return row ? row.profile_id : null
   }
 
   // ---------- Stage 2: duplicates and amendments (migration 5) ----------

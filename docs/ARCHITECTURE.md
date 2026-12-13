@@ -279,7 +279,37 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   (`HistoryChart` `events`, choice kept in localStorage `healthline.chartEvents`).
 - Demo profile: `db/demo.ts addDemoTimeline` adds invented entries once per demo profile (setting
   `demo_timeline_v1:<id>`), also to demo profiles made before Stage 6.
-- Not yet: documents on the timeline (Documents library), timeline events in the AI input, reminders.
+- Documents join the timeline as their own kind (`doc:<id>` entries and a Documents lane, shown only when there are
+  documents). A linked document shows on the entry it is linked to (`TimelineEntry.docs`); for a medicine, on its
+  row (start, dose change or stop) nearest the document's date.
+- Not yet: timeline events in the AI input, reminders.
+
+## Documents library (Stage 6 part 2, direction B "Shelves")
+
+- `documents` (migration 13) is apart from `source_files`, so one file can be both a lab report and a document. A
+  document is unique per profile by SHA-256; the original is written byte-for-byte to `<dataDir>/files/` (same
+  `writeOriginal` as imports). Kinds (prescription, imaging, visit_note, other) are checked in
+  `services/documents.ts`, not by the schema, so more can be added without a migration.
+- Text for search only (BUILD.md s2: no structured rows): `readDocumentText` runs the import's `readDocument`
+  (pdf.js text for text pages, straightening + PaddleOCR for scans and photos) and joins each page's lines into
+  `document_pages` (one row per page, source 'text' or 'ocr'). Reading runs in the background, one document at a
+  time (a promise queue); `text_state` is reading / read / no_text / failed, with failed pages kept.
+  `saveDocumentText` writes nothing for a document removed meanwhile. Documents still 'reading' when the app
+  closed are read again at start (`recoverDocuments`). The renderer hears `documents:changed` when one finishes.
+- Links (`document_links`) point at a confirmed lab report, a medicine, a measurement or a symptom/illness/note
+  of the same profile (`linkTargetProfile`). Removing that item removes its links (store delete methods);
+  listing skips any link whose item is gone.
+- Removing a document deletes its row (cascading its text and links) and then its stored file.
+- Search (`src/core/search.ts`, pure): case and accents ignored, every word typed must appear across the title,
+  kind, from, note, file name and text; a text match returns the page and a short excerpt in the original text.
+  The same functions are meant for the search across everything.
+- HEIC photos are converted to PNG on the fly for viewing (`documentOriginal` `view`); the stored file stays HEIC.
+- Screen: `DocumentsScreen.tsx` (`#/documents`, `#/documents/<id>` selects one): shelves of cards with real
+  first-page thumbnails (`lib/docs.ts`, pdf.js in the renderer), a drawer with the page, details, text state,
+  links and actions; dialogs in `components/DocumentDialogs.tsx`. While it is open, files dropped on the window are
+  added as documents, with the kind of the shelf they were dropped on (App's drop handler reads `data-doc-kind`).
+- Demo profile: `db/demo-documents.ts` writes four invented text PDFs (its own small PDF writer `textPdf`) once per
+  demo profile (setting `demo_documents_v1:<id>`), with their text stored as read and links to the demo timeline.
 
 ## Database migrations (`src/main/db/database.ts`)
 
@@ -296,6 +326,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 | 10 | `personal_targets`: one target range per profile and test (or `calc:<testId>`), in its own unit, with an optional note; `calc_display_units`: unit choices for calculated series. |
 | 11 | `doctor_questions`: Questions for my doctor, per profile, ordered, with source (ai draft or person), the finding it came from and the AI output that drafted it. |
 | 12 | Timeline: `medicines`, `medicine_spans` (one row per dose, `ends_on` = last day taken), `measurements` (fixed unit per kind); index on `timeline_events`. |
+| 13 | Documents: `documents` (original's SHA-256, stored name, details, text state), `document_pages` (text read, per page), `document_links` (to a timeline item). |
 
 ## Packaging
 

@@ -53,7 +53,7 @@ test('Stage 6: the timeline lanes and list move together, and entries can be add
   await expect(rows.nth(1)).toHaveClass(/is-selected/)
 
   // Clicking a row moves the yellow cursor to its day.
-  await rows.filter({ hasText: 'Flu' }).click()
+  await page.locator('.tl-table tbody tr[data-kind="illness"]').filter({ hasText: 'Flu' }).locator('.tl-date').click()
   await expect(page.getByRole('heading', { name: 'Entries around 4 Jan 2026' })).toBeVisible()
   await expect(page.locator('.tl-cursor text')).toHaveText('4 JAN 2026')
 

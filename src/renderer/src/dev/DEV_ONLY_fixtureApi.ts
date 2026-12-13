@@ -897,7 +897,7 @@ export function createDevFixtureApi(): HealthlineApi {
     },
     // Preview only: the Timeline is checked against the built app, not the fixture.
     timeline: (() => {
-      const empty = async (): Promise<TimelineView> => ({ profileId: PROFILE.id, today: '2026-12-12', range: null, entries: [], medicines: [], reports: [], measurements: [], events: [] })
+      const empty = async (): Promise<TimelineView> => ({ profileId: PROFILE.id, today: '2026-12-12', range: null, entries: [], medicines: [], reports: [], measurements: [], events: [], documents: [] })
       const no = async (): Promise<TimelineView> => {
         throw new Error('Not in the preview.')
       }
@@ -916,6 +916,26 @@ export function createDevFixtureApi(): HealthlineApi {
         addMeasurement: no,
         updateMeasurement: no,
         removeMeasurement: no
+      }
+    })(),
+    // Preview only: Documents are checked against the built app, not the fixture.
+    documents: (() => {
+      const no = async (): Promise<never> => {
+        throw new Error('Not in the preview.')
+      }
+      return {
+        list: async () => ({ profileId: PROFILE.id, documents: [] }),
+        pickFiles: async () => [],
+        add: no,
+        update: no,
+        remove: no,
+        readAgain: no,
+        link: no,
+        unlink: no,
+        text: async () => [],
+        original: no,
+        search: async () => [],
+        onChanged: () => () => {}
       }
     })(),
     // Preview only: the Stage 4 screens are checked against the built app, not the fixture.

@@ -708,7 +708,7 @@ export type TimelineEventKind = 'symptom' | 'illness' | 'note'
 export type MedicineKind = 'medicine' | 'supplement'
 /** Typed measurements (N-024: they get their own charts). One fixed unit each, so nothing is ever converted. */
 export type MeasurementKind = 'weight' | 'blood_pressure' | 'pulse' | 'temperature'
-export type TimelineEntryKind = 'lab_report' | MedicineKind | 'measurement' | TimelineEventKind
+export type TimelineEntryKind = 'lab_report' | MedicineKind | 'measurement' | TimelineEventKind | 'document'
 
 /** One stretch at one dose. endsOn is the last day taken at this dose; null = still taking. */
 export interface MedicineSpan {
@@ -764,6 +764,9 @@ export interface TimelineEntry {
     | { type: 'medicine'; medicineId: string; spanId: string; change: 'start' | 'dose' | 'stop' }
     | { type: 'measurement'; measurementId: string; measurementKind: MeasurementKind }
     | { type: 'event'; eventId: string }
+    | { type: 'document'; documentId: string }
+  /** Documents linked to this entry (Stage 6 part 2). Empty for a document row itself. */
+  docs: { id: string; title: string }[]
 }
 
 export interface TimelineReport {
@@ -790,6 +793,8 @@ export interface TimelineView {
   measurements: Measurement[]
   /** Symptoms, illnesses and notes, oldest first. */
   events: TimelineEvent[]
+  /** Documents (Stage 6 part 2), oldest first. */
+  documents: { id: string; kind: DocumentKind; title: string; datedOn: string }[]
 }
 
 export interface MedicineInput {
@@ -816,4 +821,79 @@ export interface TimelineEventInput {
   startsOn: string
   endsOn: string | null
   details: string | null
+}
+
+// ---------- Stage 6 part 2: Documents library ----------
+// Prescriptions, imaging reports, visit notes and other papers. Kept byte-for-byte; their text is read for search
+// only and never becomes results (BUILD.md section 2).
+
+export type DocumentKind = 'prescription' | 'imaging' | 'visit_note' | 'other'
+
+/** Reading the text for search: 'reading' while it runs, 'read' with text, 'no_text' (nothing legible), 'failed'. */
+export type DocumentTextState = 'reading' | 'read' | 'no_text' | 'failed'
+
+/** What a document can be linked to: any item on the timeline. */
+export type DocumentLinkRef =
+  | { type: 'report'; id: string }
+  | { type: 'medicine'; id: string }
+  | { type: 'measurement'; id: string }
+  | { type: 'event'; id: string }
+
+export type DocumentLink = DocumentLinkRef & {
+  /** Kind of the timeline entry it points at, for its icon and words. */
+  entryKind: TimelineEntryKind
+  /** Plain label made by HealthLine, e.g. "Atorvastatin (medicine)". */
+  label: string
+  /** The entry's day (a medicine's first start). */
+  date: string
+}
+
+export interface HealthDocument {
+  id: string
+  kind: DocumentKind
+  title: string
+  /** The document's own date (yyyy-mm-dd), typed or confirmed by the person. */
+  datedOn: string
+  /** Who it is from (doctor, clinic), as typed. */
+  author: string | null
+  note: string | null
+  fileName: string
+  mime: string
+  sizeBytes: number
+  pageCount: number | null
+  textState: DocumentTextState
+  /** Pages whose text could not be read (scans), from 1. */
+  failedPages: number[]
+  addedAt: string
+  links: DocumentLink[]
+}
+
+export interface DocumentsView {
+  profileId: string
+  /** Newest first (by datedOn, then added). */
+  documents: HealthDocument[]
+}
+
+export interface DocumentInput {
+  kind: DocumentKind
+  title: string
+  datedOn: string
+  author: string | null
+  note: string | null
+}
+
+export interface DocumentAddInput extends DocumentInput {
+  file: ImportFile
+}
+
+export type DocumentAddOutcome =
+  | { kind: 'added'; fileName: string; documentId: string }
+  /** The same file is already in this profile's documents. */
+  | { kind: 'duplicate'; fileName: string; documentId: string; message: string }
+  | { kind: 'failed'; fileName: string; message: string }
+
+/** A document matching a search. inText: the words were found in its text (not its details), with where. */
+export interface DocumentSearchHit {
+  documentId: string
+  inText: { page: number; excerpt: { before: string; match: string; after: string } } | null
 }

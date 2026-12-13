@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 (unreleased)
+
+- Documents: keep prescriptions, imaging reports, visit notes and other papers as PDFs or photos, on shelves by kind, each with its date and who it is from. The file is kept exactly as you added it.
+- Drop files on a shelf to add them there, or press Add documents.
+- Search your documents: HealthLine reads the words in each one, scans and photos too, so you can find them by what they say.
+- Link a document to your timeline, such as a prescription to its medicine. Documents also have their own row on the Timeline.
+- Open, edit or remove any document; removing it also deletes HealthLine's copy and the text it read.
+
 ## 0.8.0 (unreleased)
 
 - Timeline: see your lab reports, medicines, measurements, symptoms and illnesses on one picture of the years, with the dated list underneath. Click anything to jump to that day.

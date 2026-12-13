@@ -41,6 +41,13 @@ export function removeOriginal(store: Store, storedPath: string): void {
   rmSync(resolveStored(store, storedPath), { force: true })
 }
 
+/** A stored file's bytes by its stored name (documents keep their own name, not a source_files row). */
+export function readOriginalBytes(store: Store, storedPath: string): Uint8Array {
+  const path = resolveStored(store, storedPath)
+  if (!existsSync(path)) throw new Error('The original file is missing from the HealthLine data folder.')
+  return readFileSync(path)
+}
+
 /** The stored original for the page viewer. */
 export function readOriginal(store: Store, sourceFileId: string): { mime: string; name: string; bytes: ArrayBuffer } {
   const file = store.getSourceFile(sourceFileId)

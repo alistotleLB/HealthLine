@@ -9,7 +9,7 @@ export const NAV: { key: NavKey; label: string; href: string; Icon: typeof TestT
   { key: 'latest', label: 'Latest', href: '#/', Icon: TestTube },
   { key: 'all-results', label: 'All results', href: '#/all-results', Icon: LayoutList },
   { key: 'timeline', label: 'Timeline', href: '#/timeline', Icon: TrendingUp },
-  { key: 'documents', label: 'Documents', href: '#/later/documents', Icon: Folder },
+  { key: 'documents', label: 'Documents', href: '#/documents', Icon: Folder },
   { key: 'ask', label: 'Ask my records', href: '#/ask', Icon: MessageSquareText }
 ]
 

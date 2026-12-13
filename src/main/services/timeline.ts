@@ -1,6 +1,7 @@
 // Stage 6 Timeline (direction B "Lanes"). Builds the view from confirmed lab reports, medicines, typed measurements,
 // symptoms, illnesses and doctor's notes, and checks every change before it is stored. Dates are whole days.
 import type {
+  DocumentKind,
   Measurement,
   MeasurementInput,
   Medicine,
@@ -58,7 +59,9 @@ function doseText(dose: string, frequency: string | null): string {
 }
 
 // Same-day order in the list (newest first overall): reports, medicines, measurements, illnesses, symptoms, notes.
-const KIND_ORDER: Record<TimelineEntry['kind'], number> = { lab_report: 0, medicine: 1, supplement: 2, measurement: 3, illness: 4, symptom: 5, note: 6 }
+const KIND_ORDER: Record<TimelineEntry['kind'], number> = { lab_report: 0, medicine: 1, supplement: 2, measurement: 3, illness: 4, symptom: 5, note: 6, document: 7 }
+
+const DOC_KIND_WORDS: Record<DocumentKind, string> = { prescription: 'Prescription', imaging: 'Imaging report', visit_note: 'Visit note', other: 'Document' }
 
 export function buildTimeline(store: Store, profileId: string, day: string = today()): TimelineView {
   const profile = store.getProfile(profileId)
@@ -68,7 +71,8 @@ export function buildTimeline(store: Store, profileId: string, day: string = tod
   const medicines = store.listMedicines(profileId)
   const measurements = store.listMeasurements(profileId)
   const events = store.listTimelineEvents(profileId)
-  const entries: TimelineEntry[] = []
+  const docs = store.listDocuments(profileId)
+  const entries: Omit<TimelineEntry, 'docs'>[] = []
 
   for (const r of reports)
     entries.push({
@@ -135,14 +139,56 @@ export function buildTimeline(store: Store, profileId: string, day: string = tod
     entries.push({ key: `event:${e.id}`, kind: e.kind, date: e.startsOn, title: e.title, detail, alarm: null, ref: { type: 'event', eventId: e.id } })
   }
 
+  for (const d of docs) {
+    const kind = (d.kind in DOC_KIND_WORDS ? d.kind : 'other') as DocumentKind
+    entries.push({
+      key: `doc:${d.id}`,
+      kind: 'document',
+      date: d.datedOn,
+      title: d.title,
+      detail: [DOC_KIND_WORDS[kind], d.author].filter(Boolean).join(' · '),
+      alarm: null,
+      ref: { type: 'document', documentId: d.id }
+    })
+  }
+
   entries.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || (a.key < b.key ? -1 : 1)))
 
-  const days: string[] = [...entries.map((e) => e.date), ...events.flatMap((e) => (e.endsOn ? [e.endsOn] : []))]
+  // Linked documents show on the entry they were linked to; for a medicine, on its row nearest the document's date.
+  const docOn = new Map<string, { id: string; title: string }[]>()
+  const docById = new Map(docs.map((d) => [d.id, d]))
+  for (const l of store.listDocumentLinks(profileId)) {
+    const d = docById.get(l.documentId)
+    if (!d) continue
+    let key: string | null = null
+    if (l.type === 'report') key = `report:${l.id}`
+    else if (l.type === 'measurement') key = `measure:${l.id}`
+    else if (l.type === 'event') key = `event:${l.id}`
+    else {
+      let best: { key: string; gap: number } | null = null
+      for (const e of entries) {
+        if (e.ref.type !== 'medicine' || e.ref.medicineId !== l.id) continue
+        const gap = Math.abs(Date.parse(e.date) - Date.parse(d.datedOn))
+        if (!best || gap < best.gap) best = { key: e.key, gap }
+      }
+      key = best?.key ?? null
+    }
+    if (!key) continue
+    const list = docOn.get(key) ?? []
+    list.push({ id: d.id, title: d.title })
+    docOn.set(key, list)
+  }
+  const withDocs: TimelineEntry[] = entries.map((e) => ({ ...e, docs: docOn.get(e.key) ?? [] }))
+
+  const days: string[] = [...withDocs.map((e) => e.date), ...events.flatMap((e) => (e.endsOn ? [e.endsOn] : []))]
   const range = days.length
     ? { from: monthStart(days.reduce((a, b) => (a < b ? a : b))), to: monthEnd([day, ...days].reduce((a, b) => (a > b ? a : b))) }
     : null
 
-  return { profileId, today: day, range, entries, medicines, reports, measurements, events }
+  const documents = docs
+    .map((d) => ({ id: d.id, kind: (d.kind in DOC_KIND_WORDS ? d.kind : 'other') as DocumentKind, title: d.title, datedOn: d.datedOn }))
+    .sort((a, b) => (a.datedOn < b.datedOn ? -1 : a.datedOn > b.datedOn ? 1 : 0))
+  return { profileId, today: day, range, entries: withDocs, medicines, reports, measurements, events, documents }
 }
 
 // ---------- checks ----------
