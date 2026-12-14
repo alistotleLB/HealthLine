@@ -10,12 +10,15 @@ import {
   correctRow,
   discardReport,
   getReview,
-  namesMatch,
-  parseRangeText,
-  parseTypedValue
+  namesMatch
 } from '../../src/main/services/review'
 import type { Profile, ReviewIssue } from '../../src/shared/types'
 import { answerDuplicate } from '../../src/main/services/duplicates'
+import { fmtValue } from '../../src/core/format'
+import { readTypedNumber, readTypedRange } from '../../src/core/parse'
+
+const parseTypedValue = (t: string, dc: boolean | null = null) => readTypedNumber(t, dc)
+const parseRangeText = (t: string, dc: boolean | null = null) => readTypedRange(t, dc)
 
 const root = join(process.cwd(), '.test-data')
 let store: Store
@@ -157,8 +160,11 @@ describe('corrections', () => {
     expect(store.getResult(ids[1])?.reportedText).toBe('08')
     expect(store.listCorrections(ids[1])).toMatchObject([{ field: 'value', oldValue: '8', newValue: '0.8', reason: 'decimal lost' }])
 
+    // The one plausibility table (core): 9800 mg/dL glucose is 980 with a lost decimal point; 98000.5 is just impossible.
     const bad = correctRow(store, { resultId: ids[0], field: 'value', value: '9800' })
-    expect(bad.rows[0].issues.map((i) => i.kind)).toEqual(['implausible'])
+    expect(bad.rows[0].issues.map((i) => i.kind)).toEqual(['missing_decimal'])
+    const worse = correctRow(store, { resultId: ids[0], field: 'value', value: '98000.5' })
+    expect(worse.rows[0].issues.map((i) => i.kind)).toEqual(['implausible'])
     expect(() => correctRow(store, { resultId: ids[0], field: 'value', value: 'lots' })).toThrow(/Type a number/)
   })
 
@@ -198,14 +204,15 @@ describe('corrections', () => {
     expect(v.rows.find((x) => x.resultId === ids[2])).toMatchObject({ testId: 'ferritin', testName: 'Ferritin', corrected: ['test'] })
     expect(store.listLabAliases()).toEqual([]) // nothing learned before confirm
     expect(() => correctRow(store, { resultId: ids[2], field: 'test', value: 'no-such-test' })).toThrow(/Choose a test/)
-    acceptRows(store, reportId, [ids[0], ids[1]])
+    // The unit "blips" is still unknown: correcting the test does not clear that check (audit A18), so it is accepted.
+    acceptRows(store, reportId, [ids[0], ids[1], ids[2]])
     confirmReport(store, reportId, {})
     expect(store.listLabAliases()).toEqual([{ text: 'Odd test', testId: 'ferritin', labName: 'Qadisha Ridge Laboratories' }])
 
     // A later report with the same text replaces the older alias instead of sitting behind it.
     const b = pendingReport()
     correctRow(store, { resultId: b.ids[2], field: 'test', value: 'iron' })
-    acceptRows(store, b.reportId, [b.ids[0], b.ids[1]])
+    acceptRows(store, b.reportId, [b.ids[0], b.ids[1], b.ids[2]])
     // The same rows on the same day and time are possible duplicates (Stage 2): Ali keeps both.
     for (const q of getReview(store, b.reportId).duplicates) answerDuplicate(store, b.reportId, q.resultId, 'keep_both')
     confirmReport(store, b.reportId, {})
@@ -240,7 +247,8 @@ describe('corrections', () => {
     expect(parseTypedValue('6,800', false)).toEqual({ value: 6800, comparator: null, decimals: 0 })
     expect(parseTypedValue('6,8', true)).toEqual({ value: 6.8, comparator: null, decimals: 1 })
     expect(parseRangeText('4,000 - 11,000', false)).toEqual({ text: '4,000 - 11,000', low: 4000, high: 11000 })
-    expect(parseRangeText('150.000 - 400.000', true)).toEqual({ text: '150.000 - 400.000', low: 150000, high: 400000 })
+    // Typed, "150.000" on a decimal-comma report could be 150000 (as printed) or 150 (as HealthLine shows numbers): asked (audit A1).
+    expect(parseRangeText('150.000 - 400.000', true)).toEqual({ error: '"150.000" could mean 150000 or 150. Type it without the point, or with a comma.' })
     expect(parseRangeText('4 000 - 11 000')).toEqual({ text: '4 000 - 11 000', low: 4000, high: 11000 })
 
     const { reportId, ids } = pendingReport() // no decimal style recorded
@@ -343,5 +351,48 @@ describe('discard', () => {
     acceptRows(store, reportId, ids)
     confirmReport(store, reportId, { patientConfirmed: false })
     expect(() => discardReport(store, reportId)).toThrow(/Only a report still waiting/)
+  })
+})
+
+describe('corrections on a decimal-comma report (audit A1)', () => {
+  function commaReport(status: 'pending_review' | 'confirmed' = 'pending_review'): { reportId: string; tsh: string } {
+    const reportId = store.createReport({
+      profileId: profile.id,
+      sourceFileId: null,
+      labName: 'Laboratoire Zeitoun',
+      collectedAt: '2025-03-02T08:00',
+      status,
+      sourceKind: 'pdf',
+      extract: { language: 'fr', printedPatient: { name: null, dateOfBirth: null, dobIso: null, dobCandidates: [], sex: null }, comments: [], amended: false, decimalComma: true, previousRows: [] }
+    })
+    const tsh = row(reportId, 0, 'TSH', '1,250', { testId: 'tsh', unit: 'mUI/L', value: 1.25, valueDecimals: 3, refText: '0,270 - 4,200', refLow: 0.27, refHigh: 4.2 })
+    if (status === 'confirmed') store.db.prepare("UPDATE results SET status = 'confirmed' WHERE id = ?").run(tsh)
+    return { reportId, tsh }
+  }
+
+  it('pressing Enter on the value Review shows changes nothing', () => {
+    const { reportId, tsh } = commaReport()
+    const shown = fmtValue(getReview(store, reportId).rows[0].measure!)
+    expect(shown).toBe('1.250')
+    const v = correctRow(store, { resultId: tsh, field: 'value', value: shown })
+    expect(store.getResult(tsh)?.value).toBe(1.25)
+    expect(v.rows[0].corrected).toEqual([])
+  })
+
+  it('also on a confirmed report, and with a comparator shown as ≤', () => {
+    const { reportId, tsh } = commaReport('confirmed')
+    store.db.prepare("UPDATE results SET comparator = '<=' WHERE id = ?").run(tsh)
+    const shown = fmtValue(getReview(store, reportId).rows[0].measure!).replace('≤', '<=')
+    correctRow(store, { resultId: tsh, field: 'value', value: shown })
+    expect(store.getResult(tsh)).toMatchObject({ value: 1.25, comparator: '<=' })
+  })
+
+  it('reads a typed point as a decimal point and asks about a number that could be thousands', () => {
+    const { tsh } = commaReport()
+    correctRow(store, { resultId: tsh, field: 'value', value: '0.125' })
+    expect(store.getResult(tsh)?.value).toBe(0.125)
+    expect(() => correctRow(store, { resultId: tsh, field: 'value', value: '1.300' })).toThrow(/"1.300" could mean 1300 or 1.3/)
+    correctRow(store, { resultId: tsh, field: 'value', value: '1,3' })
+    expect(store.getResult(tsh)?.value).toBe(1.3)
   })
 })

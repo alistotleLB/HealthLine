@@ -113,7 +113,7 @@ describe('addManual', () => {
       [{ collectedAt: '04/05/2025' }, /such as 2025-05-04/],
       [{ valueText: '' }, /Type the result/],
       [{ valueText: 'high-ish' }, /Type a number/],
-      [{ valueText: '6,800' }, /could mean 6800 or 6.800/],
+      [{ valueText: '6,800' }, /could mean 6800 or 6.8\b/],
       [{ unit: null }, /Choose the unit/],
       [{ refText: 'normal' }, /lab range/],
       [{ profileId: 'nobody' }, /profile/]

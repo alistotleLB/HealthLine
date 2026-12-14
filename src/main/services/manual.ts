@@ -2,7 +2,7 @@
 // parsed with src/core like printed text. Plausibility, unit and duplicate concerns come back as a 'check'
 // outcome first; saving again with confirmed=true stores a confirmed report (sourceKind 'manual').
 // addManualReport copies a whole paper report: one confirmed manual report holding every typed line.
-import { parseNumber, isQualitativeWord } from '../../core/parse'
+import { isQualitativeWord, parseNumber, readTypedNumber, readTypedRange } from '../../core/parse'
 import { checkPlausibility, checkUnit } from '../../core/plausibility'
 import { convertMeasure, normaliseUnit } from '../../core/units'
 import type {
@@ -18,7 +18,6 @@ import type {
   TestDef
 } from '../../shared/types'
 import { isRealPastDate, type Store } from '../db/store'
-import { ambiguousTyped, parseRangeText } from './review'
 
 /** Lab name shown for a hand-entered result when none was typed. */
 export const MANUAL_LAB = 'Entered by hand'
@@ -99,9 +98,9 @@ function checkLine(
   for (const x of [unitIn, refIn]) if (x instanceof Error) return { invalid: x.message }
 
   // The value: a number (with < or > if typed) or a result word. Never guess a "6,800".
-  const ambiguous = ambiguousTyped(valueText, null)
-  if (ambiguous) return { invalid: `"${ambiguous}" could mean ${ambiguous.replace(',', '')} or ${ambiguous.replace(',', '.')}. Type it without the comma, or with a point.` }
-  const num = parseNumber(valueText, { decimalComma: null })
+  const typed = readTypedNumber(valueText, null)
+  if (typed && 'error' in typed) return { invalid: typed.error }
+  const num = typed
   let qualitative: string | null = null
   if (!num) {
     if (test.kind === 'qualitative' || isQualitativeWord(valueText)) qualitative = valueText
@@ -114,9 +113,9 @@ function checkLine(
 
   let ref: RefRange | null = null
   if (refIn) {
-    const bad = ambiguousTyped(refIn as string, null)
-    if (bad) return { invalid: `"${bad}" in the range could mean ${bad.replace(',', '')} or ${bad.replace(',', '.')}. Type it without the comma, or with a point.` }
-    ref = parseRangeText(refIn as string, null)
+    const typedRef = readTypedRange(refIn as string, null)
+    if (typedRef && 'error' in typedRef) return { invalid: `In the range: ${typedRef.error}` }
+    ref = typedRef
     if (!ref) return { invalid: 'Type the lab range such as 3.5 - 5.0, < 200 or > 40, or leave it empty.' }
   }
 

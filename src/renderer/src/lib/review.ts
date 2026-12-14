@@ -1,6 +1,7 @@
 // Review-screen helpers: words for issues and fields, the order uncertain fields are stepped through,
 // and which rows count as clear. Pure functions, no I/O.
 import type { AiCheckState, IssueKind, ReaderName, ReviewField, ReviewRow } from '../../../shared/types'
+import { needsChecking } from '../../../core/review-rules'
 
 /** The short word shown under an uncertain field, beside its alarm-red underline. */
 export const ISSUE_WORD: Record<IssueKind, string> = {
@@ -132,9 +133,7 @@ export function aiCheckSentence(state: AiCheckState, message: string | null): st
  * accepted, or when corrected and no meaning-level issue is left on it.
  */
 export function rowsToAccept(rows: ReviewRow[]): number {
-  return rows.filter(
-    (r) => !r.accepted && (r.corrected.length === 0 || r.issues.some((i) => i.severity === 'meaning') || (!!r.aiSuggested && r.testId === r.aiSuggested && !r.corrected.includes('test')))
-  ).length
+  return rows.filter(needsChecking).length // the same rule main checks on confirm (core/review-rules.ts)
 }
 
 /** The review toolbar's count line, e.g. "13 rows · 13 to accept · none flagged". */

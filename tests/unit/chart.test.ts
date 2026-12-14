@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bracketPath, CHART_MIN_OUT_SHARE, chartScale, lineRuns, niceStep, trendMarkerKind, trendZoneStops } from '../../src/core/chart'
+import { bracketPath, CHART_MIN_OUT_SHARE, chartScale, lineRuns, niceStep, tickText, trendMarkerKind, trendZoneStops } from '../../src/core/chart'
 
 describe('niceStep', () => {
   it('picks a 1-2-2.5-5 step with at most six gridlines', () => {
@@ -100,5 +100,15 @@ describe('chart zones (N-010)', () => {
     expect(trendZoneStops(null, [1, 2], 0, 3)).toBeNull()
     const open = trendZoneStops({ text: '< 130', low: null, high: 130 }, [118, 142], 100, 160)!
     expect(open[0]).toEqual({ at: 0, tone: 'ok' })
+  })
+})
+
+describe('axis labels (audit A10)', () => {
+  it('shows a gridline at its own value, never rounded to another number', () => {
+    expect([0, 2.5, 5, 7.5, 10].map((v) => tickText(v, 2.5))).toEqual(['0.0', '2.5', '5.0', '7.5', '10.0'])
+    expect([0, 0.25, 0.5].map((v) => tickText(v, 0.25))).toEqual(['0.00', '0.25', '0.50'])
+    expect(tickText(20, 10)).toBe('20')
+    expect(tickText(0.4, 0.2)).toBe('0.4')
+    expect(tickText(-5, 5)).toBe('−5')
   })
 })

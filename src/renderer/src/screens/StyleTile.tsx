@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { ArrowLeft, ChevronRight, FileText, RefreshCw, Upload, User } from 'lucide-react'
 import { rulerGeometry } from '../../../core/ruler'
 import type { RangeStatus, RefRange } from '../../../shared/types'
-import { parseRefRange, rangeStatus } from '../../../core'
+import { rangeStatus } from '../../../core'
+import { parseRange } from '../../../core/parse'
 import { Dialog } from '../components/Dialog'
 import { RulerSvg } from '../components/Ruler'
 import { ChangeCell, RateCell, ResultRowView, TableHead, changeWords, type ForcedState } from '../components/ResultsTable'
@@ -68,7 +69,7 @@ const RATE_SAMPLES: { label: string; row: ReturnType<typeof buildSampleRow> }[] 
 ]
 
 function rulerSample(label: string, value: number, comparator: '<' | '>' | null, unit: string, rangeText: string) {
-  const ref: RefRange | null = parseRefRange(rangeText)
+  const ref: RefRange | null = parseRange(rangeText)
   const status: RangeStatus = rangeStatus(value, comparator, ref)
   return { label, geometry: rulerGeometry({ value, comparator, unit, ref, status }) }
 }

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
+import { parseRange } from '../../src/core/parse'
 import {
   ageOn,
   changeBetween,
   egfrCkdEpi2021,
   monthsBetween,
-  parseRefRange,
   rangeStatus,
   robustTrend
 } from '../../src/core/calc'
@@ -260,6 +260,12 @@ describe('strict bounds in the printed range', () => {
     expect(rangeStatus(40, null, r(40, null, '≥ 40'))).toBe('normal')
     expect(rangeStatus(40, null, r(40, null, 'sup. à 40'))).toBe('low')
   })
+  it('words mean the same as signs (audit A20)', () => {
+    for (const t of ['below 5.7', 'Less than 5.7', 'under 5.7', 'lower than 5.7', 'أقل من 5.7']) expect(rangeStatus(5.7, null, r(null, 5.7, t)), t).toBe('high')
+    for (const t of ['up to 5.7', 'max 5.7', 'inférieur ou égal à 5.7']) expect(rangeStatus(5.7, null, r(null, 5.7, t)), t).toBe('normal')
+    for (const t of ['above 40', 'more than 40', 'greater than 40', 'over 40']) expect(rangeStatus(40, null, r(40, null, t)), t).toBe('low')
+    for (const t of ['at least 40', 'min 40']) expect(rangeStatus(40, null, r(40, null, t)), t).toBe('normal')
+  })
   it('bounded values against strict bounds', () => {
     expect(rangeStatus(5.7, '<', r(null, 5.7, '< 5.7'))).toBe('normal')
     expect(rangeStatus(5.7, '<=', r(null, 5.7, '< 5.7'))).toBe('unknown')
@@ -269,68 +275,7 @@ describe('strict bounds in the printed range', () => {
     expect(rangeStatus(40, '>=', r(40, null, '> 40'))).toBe('unknown')
   })
   it('a parsed thousands range classifies platelets correctly', () => {
-    expect(rangeStatus(250000, null, parseRefRange('150,000 - 450,000', { decimalSeparator: '.' }))).toBe('normal')
+    expect(rangeStatus(250000, null, parseRange('150,000 - 450,000', { decimalComma: false }))).toBe('normal')
   })
 })
 
-describe('parseRefRange', () => {
-  const cases: [string, number | null, number | null][] = [
-    ['3.5 - 5.0', 3.5, 5],
-    ['3,5 – 5,0', 3.5, 5],
-    ['3.5-5.0', 3.5, 5],
-    ['30 to 400', 30, 400],
-    ['0.5—1.2', 0.5, 1.2],
-    ['< 200', null, 200],
-    ['<200', null, 200],
-    ['> 40', 40, null],
-    ['≤ 5.7', null, 5.7],
-    ['≥ 60', 60, null],
-    ['>= 60', 60, null],
-    ['<= 1.0', null, 1],
-    ['Up to 41', null, 41],
-    ['up to 41', null, 41],
-    ['inf. à 1,0', null, 1],
-    ['inférieur à 5', null, 5],
-    ['sup. à 40', 40, null],
-    ['supérieure à 40', 40, null],
-    ['  3.5 - 5.0  ', 3.5, 5],
-    ['1,234.5 - 2,000.5', 1234.5, 2000.5],
-    ['150000 - 450000', 150000, 450000],
-    ['1,000,000 - 2,000,000', 1000000, 2000000],
-    ['0,125 - 0,500', 0.125, 0.5]
-  ]
-  it.each(cases)('%s', (text, low, high) => {
-    expect(parseRefRange(text)).toEqual({ text, low, high })
-  })
-  it('keeps the text exactly as given', () => {
-    expect(parseRefRange(' 3,5 – 5,0 ')?.text).toBe(' 3,5 – 5,0 ')
-  })
-  it('a comma before exactly three digits is ambiguous without a hint, so the range goes to review', () => {
-    for (const t of ['1,200 - 2,400', '150,000 - 450,000', '1,000 - 4,500', '< 1,000', '> 1,500', '3,5 - 1,200'])
-      expect(parseRefRange(t)).toBeNull()
-  })
-  it("decimalSeparator ',' reads every comma as a decimal comma", () => {
-    const o = { decimalSeparator: ',' } as const
-    expect(parseRefRange('1,200 - 2,400', o)).toEqual({ text: '1,200 - 2,400', low: 1.2, high: 2.4 })
-    expect(parseRefRange('3,5 - 5,0', o)).toEqual({ text: '3,5 - 5,0', low: 3.5, high: 5 })
-    expect(parseRefRange('< 0,125', o)).toEqual({ text: '< 0,125', low: null, high: 0.125 })
-    expect(parseRefRange('3.5 - 5.0', o)).toEqual({ text: '3.5 - 5.0', low: 3.5, high: 5 })
-    expect(parseRefRange('1,234.5 - 2,000.5', o)).toBeNull()
-    expect(parseRefRange('1,000,000 - 2,000,000', o)).toBeNull()
-  })
-  it("decimalSeparator '.' reads a comma as a thousands separator", () => {
-    const o = { decimalSeparator: '.' } as const
-    expect(parseRefRange('1,200 - 2,400', o)).toEqual({ text: '1,200 - 2,400', low: 1200, high: 2400 })
-    expect(parseRefRange('150,000 - 450,000', o)).toEqual({ text: '150,000 - 450,000', low: 150000, high: 450000 })
-    expect(parseRefRange('1,000 - 4,500', o)).toEqual({ text: '1,000 - 4,500', low: 1000, high: 4500 })
-    expect(parseRefRange('< 1,000', o)).toEqual({ text: '< 1,000', low: null, high: 1000 })
-    expect(parseRefRange('1,234.5 - 2,000.5', o)).toEqual({ text: '1,234.5 - 2,000.5', low: 1234.5, high: 2000.5 })
-    expect(parseRefRange('3.5 - 5.0', o)).toEqual({ text: '3.5 - 5.0', low: 3.5, high: 5 })
-    expect(parseRefRange('3,5 - 5,0', o)).toBeNull()
-  })
-  it('returns null for anything else', () => {
-    for (const t of ['', '   ', 'Negative', 'see comment', '5.0 - 3.5', '3.5 - ', '< ', 'abc 3.5 - 5.0', '3.5 - 5.0 - 7']) {
-      expect(parseRefRange(t)).toBeNull()
-    }
-  })
-})

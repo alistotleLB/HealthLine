@@ -5,7 +5,7 @@
 // points, each named in words at its end, so colour is never the only difference.
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowLeft, Plus, RefreshCw } from 'lucide-react'
-import { chartScale } from '../../../core/chart'
+import { chartScale, tickText } from '../../../core/chart'
 import { MEASUREMENTS, measurementText } from '../../../core/measurements'
 import type { Measurement, MeasurementKind, Profile } from '../../../shared/types'
 import { getApi } from '../api'
@@ -17,11 +17,6 @@ const H = 280
 const M = { top: 30, right: 28, bottom: 46, left: 48 }
 const M_PAIR_RIGHT = 132 // room for "Top (systolic)" / "Bottom (diastolic)" after the last point
 
-function tickText(v: number, step: number): string {
-  let dec = 0
-  while (dec < 4 && Math.abs(step * 10 ** dec - Math.round(step * 10 ** dec)) > 1e-9) dec++
-  return v.toFixed(dec).replace('-', '−')
-}
 
 /** A value as stored, with no more decimals than the kind allows. */
 function valueText(kind: MeasurementKind, v: number): string {

@@ -1,7 +1,7 @@
 // Pure parsers for printed lab text: numbers, reference ranges and dates. No I/O.
 // Everything here reads text exactly as printed and never guesses silently: when a reading is
 // ambiguous (a date like 04/05/2025) the caller gets both candidates.
-import type { Comparator } from '../shared/types'
+import type { Comparator, RefRange } from '../shared/types'
 
 export interface ParsedNumber {
   value: number
@@ -13,15 +13,21 @@ export interface ParsedNumber {
 export interface NumberOptions {
   /** true when the report writes decimals with a comma (French style). null = decide from the text alone. */
   decimalComma?: boolean | null
+  /**
+   * Text a person typed (Review corrections, hand entry, personal targets), not printed text. HealthLine shows every
+   * number with a decimal point, so a typed point is always a decimal point, even on a decimal-comma report.
+   * Numbers that could still be read two ways are caught first by ambiguousTypedNumber (readTypedNumber does both).
+   */
+  typed?: boolean
 }
 
 const SPACES = /[\s    ]+/g
 
 /** Normalise the comparator spellings labs print. */
 function readComparator(s: string): { comparator: Comparator | null; rest: string } {
-  const m = /^(<=|>=|≤|≥|<|>|=<|=>)\s*/.exec(s)
+  const m = /^(<=|>=|≤|≥|⩽|⩾|<|>|=<|=>)\s*/.exec(s)
   if (!m) return { comparator: null, rest: s }
-  const map: Record<string, Comparator> = { '<': '<', '>': '>', '<=': '<=', '=<': '<=', '≤': '<=', '>=': '>=', '=>': '>=', '≥': '>=' }
+  const map: Record<string, Comparator> = { '<': '<', '>': '>', '<=': '<=', '=<': '<=', '≤': '<=', '⩽': '<=', '>=': '>=', '=>': '>=', '≥': '>=', '⩾': '>=' }
   return { comparator: map[m[1]], rest: s.slice(m[0].length) }
 }
 
@@ -78,7 +84,7 @@ export function parseNumber(text: string, opts: NumberOptions = {}): ParsedNumbe
   }
   if (hasDot) {
     // On a decimal-comma report a dot only groups thousands: "248.000" = 248000, "150.000 - 400.000".
-    if (opts.decimalComma === true && /^\d{1,3}(?:\.\d{3})+$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
+    if (opts.decimalComma === true && !opts.typed && /^\d{1,3}(?:\.\d{3})+$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
     const m = /^(\d+)\.(\d+)$/.exec(s)
     if (m) return { value: sign * Number(s), comparator, decimals: m[2].length }
     // "1.234.567" dot thousands.
@@ -136,19 +142,19 @@ export function parseRange(text: string, opts: NumberOptions = {}): ParsedRange 
   const one = (t: string) => parseNumber(t, opts)
 
   // Open ranges.
-  const open = /^(<=|>=|≤|≥|<|>)\s*(.+)$/.exec(s)
+  const open = /^(<=|>=|=<|=>|≤|≥|⩽|⩾|<|>)\s*(.+)$/.exec(s)
   if (open) {
     const n = one(open[2])
     if (!n) return null
-    const upper = open[1] === '<' || open[1] === '<=' || open[1] === '≤'
+    const upper = ['<', '<=', '=<', '≤', '⩽'].includes(open[1])
     return { low: upper ? null : n.value, high: upper ? n.value : null, text: s }
   }
-  const upTo = /^(?:up\s*to|jusqu['’]?\s*à|jusqu['’]?\s*a|until|max\.?|maximum|inférieur à|inferieur a|less than|lower than|below|under|حتى|أقل من|اقل من)\s*:?\s+(.+)$/i.exec(s)
+  const upTo = /^(?:up\s*to|jusqu['’]?\s*à|jusqu['’]?\s*a|until|max\.?|maximum|inf(?:\.|érieure?|erieure?)?\s*(?:ou\s+[ée]gale?\s+)?(?:à|a)|less than|lower than|below|under|حتى|أقل من|اقل من)\s*:?\s+(.+)$/i.exec(s)
   if (upTo) {
     const n = one(upTo[1])
     return n ? { low: null, high: n.value, text: s } : null
   }
-  const above = /^(?:above|over|more than|greater than|at least|supérieur à|superieur a|min\.?|minimum|أكثر من|اكثر من|أعلى من|اعلى من)\s*:?\s+(.+)$/i.exec(s)
+  const above = /^(?:above|over|more than|greater than|at least|sup(?:\.|érieure?|erieure?)?\s*(?:ou\s+[ée]gale?\s+)?(?:à|a)|min\.?|minimum|أكثر من|اكثر من|أعلى من|اعلى من)\s*:?\s+(.+)$/i.exec(s)
   if (above) {
     const n = one(above[1])
     return n ? { low: n.value, high: null, text: s } : null
@@ -164,6 +170,67 @@ export function parseRange(text: string, opts: NumberOptions = {}): ParsedRange 
     if (a && b && !a.comparator && !b.comparator && a.value <= b.value) return { low: a.value, high: b.value, text: s }
   }
   return null
+}
+
+// ---------------------------------------------------------------------------
+// Typed text (Review corrections, hand entry, personal targets)
+
+export interface TypedAmbiguity {
+  /** The number as typed, e.g. "1,200" or "1.250". */
+  token: string
+  /** What it means as thousands (1200) and as a decimal (1.2). */
+  thousands: number
+  decimal: number
+}
+
+/**
+ * A typed number that could be read two ways, or null. With the report's style unknown, "1,200" could be 1200 or
+ * 1.2. On a decimal-comma report, "1.250" could be 1250 (as printed on such reports) or 1.25 (as HealthLine shows
+ * numbers). "0.125", "1.25" and "1,25" are never ambiguous.
+ */
+export function ambiguousTypedNumber(text: string, decimalComma: boolean | null): TypedAmbiguity | null {
+  const re =
+    decimalComma === null ? /(?<![\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/ : decimalComma === true ? /(?<![\d.,])([1-9]\d{0,2})\.(\d{3})(?![\d.,])/ : null
+  const m = re?.exec(text)
+  if (!m) return null
+  return { token: m[0], thousands: Number(m[1] + m[2]), decimal: Number(`${m[1]}.${m[2]}`) }
+}
+
+/** The plain question for an ambiguous typed number, e.g. '"1,200" could mean 1200 or 1.2. Type it without the comma, or with a point.' */
+export function ambiguityMessage(a: TypedAmbiguity): string {
+  const [sep, other] = a.token.includes(',') ? ['comma', 'point'] : ['point', 'comma']
+  return `"${a.token}" could mean ${a.thousands} or ${a.decimal}. Type it without the ${sep}, or with a ${other}.`
+}
+
+/** A number a person typed: the number, { error } with the plain question when it could be read two ways, or null. */
+export function readTypedNumber(text: string, decimalComma: boolean | null): ParsedNumber | { error: string } | null {
+  const t = text.trim()
+  if (!t) return null
+  const a = ambiguousTypedNumber(t, decimalComma)
+  if (a) return { error: ambiguityMessage(a) }
+  const n = parseNumber(t, { decimalComma, typed: true })
+  return n && Number.isFinite(n.value) ? n : null
+}
+
+/**
+ * A typed limit (a personal target's low or high): null when empty, the number, { error } with the plain question
+ * when it could be read two ways, or { error: null } when it is not a plain number (the caller says what to type).
+ */
+export function readTypedLimit(text: string): number | null | { error: string | null } {
+  if (!text.trim()) return null
+  const r = readTypedNumber(text, null)
+  if (r && 'error' in r) return r
+  return r && r.comparator === null ? r.value : { error: null }
+}
+
+/** A range a person typed, its text kept as typed: the range, { error } when a number is ambiguous, or null. */
+export function readTypedRange(text: string, decimalComma: boolean | null): RefRange | { error: string } | null {
+  const t = text.trim()
+  if (!t) return null
+  const a = ambiguousTypedNumber(t, decimalComma)
+  if (a) return { error: ambiguityMessage(a) }
+  const r = parseRange(t, { decimalComma, typed: true })
+  return r ? { text: t, low: r.low, high: r.high } : null
 }
 
 // ---------------------------------------------------------------------------

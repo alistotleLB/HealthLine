@@ -2,10 +2,15 @@
 // Bounds are deliberately wide: they catch reading errors (a lost decimal point, a value from the
 // wrong row, a dropped < sign), never clinical abnormality. A value outside them goes to review.
 import type { Comparator, ReviewIssue } from '../shared/types'
+import { convertMeasure } from './units'
 
 /** Local unit-spelling normaliser (the conversion table lives in units.ts; this only recognises spellings). */
+const SUPERSCRIPT_DIGITS: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' }
+
 export function normalizeUnitSpelling(unit: string): string {
   return unit
+    // A power of ten printed with superscripts ("10³/µL", "×10⁹/L") is 10^3 / 10^9, not "103" (audit A15).
+    .replace(/10([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g, (_, d: string) => `10^${[...d].map((c) => SUPERSCRIPT_DIGITS[c]).join('')}`)
     .normalize('NFKC')
     .replace(/[µμ]/g, 'u')
     .replace(/³/g, '3')
@@ -105,7 +110,16 @@ const OFTEN_BOUNDED = new Set(['crp', 'hs-crp', 'psa-total', 'psa-free', 'd-dime
 export function plausibleBounds(testId: string, unit: string | null): Bounds | null {
   const table = B[testId]
   if (!table) return null
-  return table[normalizeUnitSpelling(unit ?? '')] ?? null
+  const own = table[normalizeUnitSpelling(unit ?? '')]
+  if (own || !unit) return own ?? null
+  // A unit the table does not list (e.g. mmol/L glucose printed as "mmol/l " or mg% for mg/dL): the bounds of a listed
+  // unit, converted by the cited rules in units.ts. One table for every check (audit A32).
+  for (const [from, [lo, hi]] of Object.entries(table)) {
+    const a = convertMeasure(testId, { value: lo, comparator: null, unit: from, decimals: null }, unit, { exact: true })
+    const b = convertMeasure(testId, { value: hi, comparator: null, unit: from, decimals: null }, unit, { exact: true })
+    if (!('error' in a) && !('error' in b)) return [a.measure.value, b.measure.value]
+  }
+  return null
 }
 
 export interface PlausibilityInput {

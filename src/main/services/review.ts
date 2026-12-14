@@ -2,8 +2,11 @@
 // Printed text is never altered. Corrections go through store.correctResult (append-only history) and are never
 // reused for another result; only layout facts (date format) and confirmed test aliases are learned.
 import { rangeStatus } from '../../core/calc'
-import { parseNumber } from '../../core/parse'
+import { fmtValue } from '../../core/format'
+import { readTypedNumber, readTypedRange } from '../../core/parse'
 import { canLearnLabAlias } from '../../core/match'
+import { checkPlausibility } from '../../core/plausibility'
+import { aiTestOpen, needsChecking } from '../../core/review-rules'
 import { convertMeasure, normaliseUnit } from '../../core/units'
 import type {
   AiCheckState,
@@ -51,85 +54,22 @@ const FIELD_OF: Record<string, ReviewField> = {
 }
 
 // ---------------------------------------------------------------------------
-// Parsing what Ali types
+// Parsing what Ali types: core/parse.ts readTypedNumber / readTypedRange (one reader for all typed text, audit A32)
 // ---------------------------------------------------------------------------
 
 /**
- * The first "6,800"-style number in typed text when the report's decimal style is unknown: thousands or
- * decimals? Never guessed for a typed correction. null when nothing is ambiguous.
+ * True when a typed value is the value Review shows for the row (core fmtValue, as the edit box is filled), so
+ * pressing Enter on the filled box keeps the value as it is. Comparators may come back as "<=" for "≤".
  */
-export function ambiguousTyped(text: string, decimalComma: boolean | null): string | null {
-  if (decimalComma !== null) return null
-  return /(?<![\d.,])[1-9]\d{0,2},\d{3}(?![\d.,])/.exec(text)?.[0] ?? null
-}
-
-/**
- * "0.08", "<0.01", "5,6", "≥ 7 800" -> value, comparator and the decimals typed. null when not a number.
- * Read with the report's decimal style (decimalComma), as the printed values were: "6,800" is 6800 on a
- * decimal-point report and 6.8 on a decimal-comma one.
- */
-export function parseTypedValue(text: string, decimalComma: boolean | null = null): { value: number; comparator: Comparator | null; decimals: number } | null {
-  const n = parseNumber(text.trim(), { decimalComma })
-  if (!n || !Number.isFinite(n.value)) return null
-  return { value: n.value, comparator: n.comparator, decimals: n.decimals }
-}
-
-const NUM = String.raw`(\d(?:[\d.,  ]*\d)?)`
-
-/** "3.5 - 5.0", "3,5 à 5,0", "4,000 - 11,000", "< 200", "> 40", "up to 5.7". null when it is not a range. Text kept as typed. */
-export function parseRangeText(text: string, decimalComma: boolean | null = null): RefRange | null {
-  const t = text.trim()
-  const n = (s: string): number | null => {
-    const p = parseNumber(s.trim(), { decimalComma })
-    return p && p.comparator === null ? p.value : null
-  }
-  let m = new RegExp(String.raw`^${NUM}\s*(?:-|–|—|to|à|a)\s*${NUM}$`, 'i').exec(t)
-  if (m) {
-    const low = n(m[1])
-    const high = n(m[2])
-    return low !== null && high !== null && low <= high ? { text: t, low, high } : null
-  }
-  m = new RegExp(String.raw`^(?:<=|<|≤|up\s*to|inf(?:\.|érieur(?:e)?\s*à)?)\s*${NUM}$`, 'i').exec(t)
-  if (m) {
-    const high = n(m[1])
-    return high === null ? null : { text: t, low: null, high }
-  }
-  m = new RegExp(String.raw`^(?:>=|>|≥|sup(?:\.|érieur(?:e)?\s*à)?)\s*${NUM}$`, 'i').exec(t)
-  if (m) {
-    const low = n(m[1])
-    return low === null ? null : { text: t, low, high: null }
-  }
-  return null
+export function isShownValue(text: string, m: Measure | null): boolean {
+  if (!m) return false
+  const plain = (s: string): string => s.replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/\s+/g, '')
+  return plain(text) === plain(fmtValue(m))
 }
 
 // ---------------------------------------------------------------------------
 // Plausibility (re-run on a corrected row)
 // ---------------------------------------------------------------------------
-
-/** Very wide physical limits in the test's default unit: a value outside is almost certainly a misread. */
-const PLAUSIBLE: Record<string, [number, number]> = {
-  'glucose-fasting': [10, 1500],
-  'glucose-random': [10, 1500],
-  hba1c: [2, 25],
-  creatinine: [0.05, 40],
-  urea: [1, 500],
-  sodium: [90, 200],
-  potassium: [1, 12],
-  chloride: [50, 160],
-  calcium: [2, 25],
-  haemoglobin: [1, 30],
-  haematocrit: [5, 80],
-  platelets: [1, 3000],
-  'cholesterol-total': [20, 2000],
-  ldl: [1, 1500],
-  hdl: [1, 300],
-  triglycerides: [5, 20000],
-  tsh: [0.001, 1000],
-  ferritin: [0.1, 100000],
-  'vitamin-d': [1, 500],
-  alt: [0, 20000],
-  ast: [0, 20000]
-}
 
 /** A row with no unit for a test that has one (rows added from an unread line start this way). */
 export function missingUnitIssue(defaultUnit: string): ReviewIssue {
@@ -148,11 +88,22 @@ function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
     out.push({ field: 'value', kind: 'unparsed', severity: 'meaning', message: 'The value could not be read as a number.' })
   if (r.value !== null) {
     if (r.value < 0) out.push({ field: 'value', kind: 'implausible', severity: 'meaning', message: 'A lab result cannot be negative.' })
-    else if (test && test.defaultUnit && PLAUSIBLE[test.id] && r.unit) {
-      const [lo, hi] = PLAUSIBLE[test.id]
-      const conv = convertMeasure(test.id, { value: r.value, comparator: r.comparator, unit: r.unit }, test.defaultUnit)
-      if (!('error' in conv) && (conv.measure.value < lo || conv.measure.value > hi))
-        out.push({ field: 'value', kind: 'implausible', severity: 'meaning', message: `${r.value} ${r.unit} is not a plausible ${test.name.toLowerCase()} result. Check the decimal point.` })
+    else if (test) {
+      // The one plausibility table (core/plausibility.ts), on the value as it stands now (not the printed text,
+      // which never changes): audit A32.
+      const m = measureOf(r)
+      out.push(
+        ...checkPlausibility({
+          testId: test.id,
+          value: r.value,
+          comparator: r.comparator,
+          text: m ? fmtValue(m) : String(r.value),
+          decimals: m?.decimals ?? null,
+          unit: r.unit,
+          refLow: r.refLow,
+          refHigh: r.refHigh
+        })
+      )
     }
   }
   return out
@@ -161,8 +112,8 @@ function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
 /** Which issue kinds a correction to a field makes HealthLine check again. */
 const RECHECK: Record<ReviewField, ReviewIssue['kind'][]> = {
   value: ['implausible', 'unparsed', 'missing_decimal', 'dropped_comparator', 'adjacent_row', 'unknown_unit'],
-  unit: ['unknown_unit', 'implausible'],
-  test: ['unknown_test', 'implausible', 'unknown_unit'],
+  unit: ['unknown_unit', 'implausible', 'missing_decimal'],
+  test: ['unknown_test', 'implausible', 'missing_decimal', 'dropped_comparator', 'unknown_unit'],
   ref: [],
   labFlag: []
 }
@@ -272,19 +223,7 @@ function requireReport(store: Store, reportId: unknown): StoredReport {
   return report
 }
 
-/**
- * A row still needs Ali: not accepted, and either never corrected or still carrying a meaning-level issue
- * (correcting another field of an implausible row does not make its value right).
- */
-export function needsChecking(r: Pick<ReviewRow, 'accepted' | 'corrected' | 'issues'> & Partial<Pick<ReviewRow, 'aiSuggested' | 'testId'>>): boolean {
-  if (r.accepted) return false
-  return r.corrected.length === 0 || r.issues.some((i) => i.severity === 'meaning') || aiTestOpen(r)
-}
-
-/** The AI's suggested test is still on the row and Ali has neither accepted it nor chosen a test himself. */
-export function aiTestOpen(r: Partial<Pick<ReviewRow, 'aiSuggested' | 'testId' | 'corrected'>>): boolean {
-  return !!r.aiSuggested && r.testId === r.aiSuggested && !(r.corrected ?? []).includes('test')
-}
+export { aiTestOpen, needsChecking }
 
 export function getReview(store: Store, reportId: string): ReviewView {
   const report = requireReport(store, reportId)
@@ -454,10 +393,6 @@ export function correctRow(store: Store, input: unknown): ReviewView {
   const reason = c.reason ?? null
   const text = c.value.trim()
   const decimalComma = report.extract?.decimalComma ?? null
-  const ambiguous = (s: string): void => {
-    const bad = ambiguousTyped(s, decimalComma)
-    if (bad) throw new Error(`"${bad}" could mean ${bad.replace(',', '')} or ${bad.replace(',', '.')}. Type it without the comma, or with a point.`)
-  }
 
   let changed = false
   const set = (field: CorrectableField, value: string | number | null, old: string | number | null): void => {
@@ -469,8 +404,10 @@ export function correctRow(store: Store, input: unknown): ReviewView {
   store.transaction(() => {
     switch (c.field) {
       case 'value': {
-        ambiguous(text)
-        const parsed = parseTypedValue(text, decimalComma)
+        // The value as Review shows it (the filled edit box): unchanged, never read again (audit A1).
+        if (isShownValue(text, measureOf(result))) break
+        const parsed = readTypedNumber(text, decimalComma)
+        if (parsed && 'error' in parsed) throw new Error(parsed.error)
         if (parsed) {
           set('value', parsed.value, result.value)
           set('comparator', parsed.comparator, result.comparator)
@@ -492,8 +429,10 @@ export function correctRow(store: Store, input: unknown): ReviewView {
           set('refHigh', null, result.refHigh)
           break
         }
-        ambiguous(text)
-        const range = parseRangeText(text, decimalComma)
+        // The range as printed (the filled edit box): unchanged, never read again.
+        if (text === (result.refText ?? '').trim()) break
+        const range = readTypedRange(text, decimalComma)
+        if (range && 'error' in range) throw new Error(range.error)
         if (!range) throw new Error('Type a range such as 3.5 - 5.0, < 200 or > 40.')
         set('refText', range.text, result.refText)
         set('refLow', range.low, result.refLow)

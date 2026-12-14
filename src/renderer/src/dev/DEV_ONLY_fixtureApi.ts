@@ -35,7 +35,8 @@ import type {
   ReviewView,
   TestDef,
   TestHistoryView, TimelineView } from '../../../shared/types'
-import { changeBetween, parseRefRange, rangeStatus, robustTrend } from '../../../core'
+import { changeBetween, rangeStatus, robustTrend } from '../../../core'
+import { parseRange } from '../../../core/parse'
 import { SAMPLE_DATES, SAMPLE_PROFILE as PROFILE, SAMPLE_SEEDS as SEEDS, buildSampleRow, buildSampleView as buildView } from '../samples/syntheticResults'
 import { layoutReport, pdfBytes, type FixtureReport } from './fixturePdf'
 import { loadSourcePdf } from '../lib/pdf'
@@ -279,7 +280,7 @@ export function createDevFixtureApi(): HealthlineApi {
     files.set(fileId, { name: t.fileName, bytes: pdf })
     const rows: ReviewRow[] = t.rows.map((spec, position) => {
       const measure = parseMeasure(spec.value, spec.unit)
-      const ref = parseRefRange(spec.ref, { decimalSeparator: t.decimalComma ? ',' : '.' })
+      const ref = parseRange(spec.ref, { decimalComma: !!t.decimalComma })
       return {
         resultId: `${id}-r${position}`,
         position,
@@ -764,7 +765,7 @@ export function createDevFixtureApi(): HealthlineApi {
           if (!text) throw new Error('Type the unit, for example mg/dL.')
           if (x.measure) x.measure = { ...x.measure, unit: text }
         } else if (input.field === 'ref') {
-          const ref = parseRefRange(text)
+          const ref = parseRange(text)
           if (!ref) throw new Error('Type the range like 3.5 - 5.0, < 200 or > 40.')
           x.ref = ref
         } else if (input.field === 'test') {

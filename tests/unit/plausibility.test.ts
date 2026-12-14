@@ -48,3 +48,25 @@ describe('unit spellings', () => {
     expect(checkUnit(null)).toEqual([])
   })
 })
+
+describe('superscript units (audit A15)', () => {
+  it('recognises ×10 powers printed with superscripts', () => {
+    for (const u of ['10³/µL', 'x10³/µL', '×10³/µL', '10⁹/L', 'x10⁹/L', '10⁶/µL', '10¹²/L']) expect(isKnownUnit(u), u).toBe(true)
+  })
+  it('still checks plausibility for them, so a lost decimal point is caught', () => {
+    const issues = checkPlausibility({ testId: 'wbc', value: 6500, comparator: null, text: '6500', decimals: 0, unit: '10³/µL', refLow: 4, refHigh: 11 })
+    expect(issues.map((i) => i.kind)).toEqual(['missing_decimal'])
+  })
+})
+
+describe('one plausibility table for every test Review checks (audit A32)', () => {
+  it('knows the tests the old Review table knew, in any unit HealthLine converts', () => {
+    const at = (testId: string, value: number, unit: string) =>
+      checkPlausibility({ testId, value, comparator: null, text: String(value), decimals: 1, unit, refLow: null, refHigh: null }).map((i) => i.kind)
+    expect(at('glucose-fasting', 9000.5, 'mg/dL')).toEqual(['implausible'])
+    expect(at('glucose-fasting', 95.5, 'mg/dL')).toEqual([])
+    expect(at('glucose-fasting', 500.5, 'mmol/L')).toEqual(['implausible'])
+    expect(at('cholesterol-total', 5000.5, 'mg/dL')).toEqual(['implausible'])
+    expect(at('vitamin-d', 900.5, 'ng/mL')).toEqual(['implausible'])
+  })
+})

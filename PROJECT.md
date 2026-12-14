@@ -132,6 +132,10 @@ Recorded as asked by BUILD.md, now amended by Ali: railway timetable · ink and 
   - Data from before 0.15.0 (a profile, no recorded version) gets What's new for 0.15.0 only, never the tour. A tour closed early never comes back by itself. Why: Ali's rules (tour once on a fresh install, never after an update; never blocks).
   - Anything that opens its own dialog during the tour (a dropped file, an import, a message) ends the tour. Why: review found a modal inside the inert app would be stuck.
   - Codex mockups for this ran on gpt-6.2-sol at medium (Ali: "Use Sol 6.2 at medium."), through a scratchpad copy of ask-codex.ps1; the global script still uses Astra.
+- One reader for numbers and ranges (Claude, 2026-12-13, audit A1/A21/A32; Ali: "Start step 1"):
+  - Printed text keeps the report's own decimal style (decided per report). Typed text (Review corrections, hand entry, personal targets) uses `typed: true`: a point is always a decimal point, and a number that could be read two ways is asked about, never guessed ("1,200" when the style is unknown; "1.250" on a decimal-comma report). Why: the audit reproduced 0,125 saved as 125 when Review's own pre-filled "0.125" was read with the report's thousands rule.
+  - A typed value equal to the value Review shows is "unchanged" (no correction stored). Why: pressing Enter on the pre-filled box is how Ali keeps a reading, and must never change it.
+  - core/parse.ts parseRange is the one range reader (calc.ts parseRefRange and review.ts parseRangeText/parseTypedValue/ambiguousTyped are gone; typed text goes through readTypedNumber/readTypedRange/readTypedLimit). core/plausibility.ts is the one plausibility table (Review's recheck uses it; a unit it does not list gets a listed unit's bounds converted by the cited rules). core/review-rules.ts holds the one "row still needs checking" rule used by main and the Review screen's count. Why: three readers and two tables already disagreed ("above 40" previewed but refused on save).
 
 ## How to build and run
 Build: `npm run build`

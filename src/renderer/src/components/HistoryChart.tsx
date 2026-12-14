@@ -5,7 +5,7 @@
 // Stage 4: the line joins only consecutive points of one comparability segment; a personal target range is drawn
 // as its own dashed band ("Your target"); a possibly unusual value gets a dashed ring and its text.
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { bracketPath, chartScale, lineRuns, trendMarkerKind, trendZoneStops } from '../../../core/chart'
+import { bracketPath, chartScale, lineRuns, trendMarkerKind, tickText, trendZoneStops } from '../../../core/chart'
 import { concernEdges, type ZoneTone } from '../../../core/concern'
 import { drawnValue, EDGE_NUDGE } from '../../../core/ruler'
 import type { HistoryPointDetail, Measure, RefRange } from '../../../shared/types'
@@ -17,10 +17,6 @@ const M = { top: 34, right: 28, bottom: 46, left: 48 }
 
 type Plotted = HistoryPointDetail & { measure: Measure }
 
-function tickText(v: number, step: number): string {
-  const dec = step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step)))
-  return v.toFixed(dec).replace('-', '−')
-}
 
 const refKey = (r: RefRange | null): string => (r ? `${r.low}|${r.high}` : 'none')
 

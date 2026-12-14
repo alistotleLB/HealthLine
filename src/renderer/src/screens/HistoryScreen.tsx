@@ -11,6 +11,7 @@ import { SourcePage } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
+import { readTypedLimit } from '../../../core/parse'
 import { fmtDate, fmtNum, fmtPct, fmtRate, fmtSigned, fmtValue, isoTime, measureDecimals, plural, rateBasis, unitLabel, rangeText } from '../lib/format'
 import '../styles/measurement.css'
 
@@ -141,12 +142,6 @@ function TargetDialog({
   const [bad, setBad] = useState<'low' | 'high' | null>(null)
   const id = useId().replace(/[^a-zA-Z0-9_-]/g, '')
 
-  const parse = (text: string): number | null | undefined => {
-    const s = text.trim().replace(',', '.')
-    if (!s) return null
-    const n = Number(s)
-    return /^-?\d*\.?\d+$/.test(s) && Number.isFinite(n) ? n : undefined
-  }
 
   const call = async (target: { low: number | null; high: number | null; unit: string; note: string | null } | null): Promise<void> => {
     setBusy(true)
@@ -161,16 +156,17 @@ function TargetDialog({
   }
 
   const save = (): void => {
-    const l = parse(low)
-    const h = parse(high)
+    // One reader for typed numbers (core): "1,200" is asked about, never saved as 1.2 (audit A21).
+    const l = readTypedLimit(low)
+    const h = readTypedLimit(high)
     setBad(null)
-    if (l === undefined) {
+    if (l !== null && typeof l === 'object') {
       setBad('low')
-      return setError('Type the lower limit as a number, like 30 or 4.5.')
+      return setError(l.error ?? 'Type the lower limit as a number, like 30 or 4.5.')
     }
-    if (h === undefined) {
+    if (h !== null && typeof h === 'object') {
       setBad('high')
-      return setError('Type the upper limit as a number, like 150 or 6.2.')
+      return setError(h.error ?? 'Type the upper limit as a number, like 150 or 6.2.')
     }
     if (l === null && h === null) return setError('Give a lower limit, an upper limit or both.')
     if (l !== null && h !== null && l > h) {
@@ -544,7 +540,7 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
           <label className="unit-switch">
             <span className="caption">Show in</span>
             {view.unitChoices.length > 1 ? (
-              <select value={unit} onChange={(e) => void setUnit(e.target.value)} disabled={unitBusy}>
+              <select value={shownUnit} onChange={(e) => void setUnit(e.target.value)} disabled={unitBusy}>
                 {view.unitChoices.map((u) => (
                   <option key={u} value={u}>
                     {unitLabel(u)}

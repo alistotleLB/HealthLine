@@ -176,6 +176,28 @@ Checked on every scanned and photographed sample, h11 sideways and tilted includ
 (`tests/unit/vision-redaction.test.ts`): OCR of the image actually sent finds no name or birth date, and no truth
 value is painted over.
 
+### Numbers, ranges and plausibility: one of each (audit A1, A21, A32; 2026-12-13)
+
+- `core/parse.ts` reads every number and range. Printed text uses the report's own decimal style (`decimalComma`
+  true, false or null = unknown). `parseRange` is the only range reader (closed ranges, `<`, `<=`, `=<`, `≤`, `⩽`,
+  their `>` twins, "up to", "inf. à", "inférieure ou égal à", "sup. à", "above", Arabic words).
+- Typed text (Review corrections, hand entry and its live preview, personal targets) goes through
+  `readTypedNumber`, `readTypedRange` and `readTypedLimit` (`typed: true`). HealthLine shows numbers with a point,
+  so a typed point is always a decimal point. A number that could be read two ways is asked about in a plain
+  sentence, never guessed: "1,200" when the report's style is unknown, "1.250" on a decimal-comma report.
+- Review: a typed value equal to the value Review shows (`isShownValue`, comparing with `core/format` `fmtValue`),
+  or a range equal to the printed range, is "unchanged" and stores no correction, so Enter on the filled box keeps
+  the reading (the "keep the shown reading" record still applies where readers disagreed).
+- `core/plausibility.ts` is the only plausibility table (import, hand entry and Review's recheck). Unit spellings
+  with superscript powers ("10³/µL") read as 10^3. A unit the table does not list gets a listed unit's bounds
+  converted by `core/units.ts`. Review rechecks the value as it stands (formatted), not the printed text.
+- `core/review-rules.ts` `needsChecking` / `aiTestOpen`: the one "row still needs checking" rule, used by main
+  (confirm, counts) and the Review screen's "to accept" count. A check-level issue is cleared only by correcting
+  its own field (correcting the flag leaves a check on the value open: audit A18).
+- `core/calc.ts` `refStrictness`: range words mean the same as signs ("below / less than / under 5.7" exclude 5.7
+  like "< 5.7"; "above / over / more than" like "> 40"); "up to", "max", "at least", "min" include the bound (A20).
+- `core/chart.ts` `tickText` labels every chart's gridlines with as many decimals as the step needs (A10).
+
 ## Tests, units and labs (Stage 3)
 
 ### Catalogue (`src/main/db/catalogue.ts`)

@@ -1,7 +1,8 @@
 // Invented sample results (people, lab and values are all made up). Used by the style tile
 // and by the DEV ONLY browser fixture. Rows are built with the same src/core functions the data layer uses.
 import type { Comparator, HistoryPoint, LatestView, Profile, RefRange, ReportSummary, ResultRow } from '../../../shared/types'
-import { changeBetween, parseRefRange, rangeStatus, robustTrend } from '../../../core'
+import { changeBetween, rangeStatus, robustTrend } from '../../../core'
+import { parseRange } from '../../../core/parse'
 
 export const SAMPLE_DATES = ['2024-06-18T07:55:00', '2025-03-06T08:10:00', '2025-11-20T07:30:00', '2026-05-12T08:05:00', '2026-11-28T07:40:00']
 
@@ -73,7 +74,7 @@ function report(id: string, collectedAt: string, extra: Partial<ReportSummary> =
 }
 
 export function buildSampleRow(seed: SampleSeed): ResultRow {
-  const ref: RefRange | null = parseRefRange(seed.range)
+  const ref: RefRange | null = parseRange(seed.range)
   const history: HistoryPoint[] = []
   const lastIndex = seed.values.map((v, i) => (v === null ? -1 : i)).reduce((a, b) => Math.max(a, b), -1)
   seed.values.forEach((value, i) => {

@@ -1,6 +1,6 @@
 // Invented demo profile. Every name, lab, value and text below is made up for illustration;
 // it reproduces the approved mockup (docs/mockups/approved-home.webp). The profile is isDemo: true.
-import { parseRefRange } from '../../core/calc'
+import { parseRange } from '../../core/parse'
 import type { Comparator, Profile } from '../../shared/types'
 import { CATALOGUE } from './catalogue'
 import { addDemoDocuments } from './demo-documents'
@@ -73,7 +73,7 @@ export function createDemoProfile(store: Store): Profile {
     }
 
     TESTS.forEach((t, position) => {
-      const range = parseRefRange(t.ref)
+      const range = parseRange(t.ref)
       resultIds[t.testId] = {}
       for (const r of REPORTS) {
         const printed = t.values[r.key]
@@ -136,7 +136,7 @@ export function createDemoProfile(store: Store): Profile {
       { report: pendingPhoto, testId: 'ferritin', name: 'Ferritine', text: '205', unit: 'ng/mL', ref: '30 - 400' }
     )
     pendingRows.forEach((p, position) => {
-      const range = parseRefRange(p.ref)
+      const range = parseRange(p.ref)
       store.addResult({
         reportId: p.report,
         profileId: profile.id,

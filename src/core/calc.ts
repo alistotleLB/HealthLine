@@ -90,13 +90,17 @@ export function egfrCkdEpi2021(creatinineMgDl: number, ageYears: number, sex: Se
 }
 
 /**
- * Which bounds of a printed range are strict. "< 5.7" excludes 5.7 itself; "≤ 5.7", "up to 5.7" and "3.5 - 5.0" include it.
+ * Which bounds of a printed range are strict. "< 5.7" and "below 5.7" exclude 5.7 itself; "≤ 5.7", "up to 5.7" and "3.5 - 5.0" include it.
  * Read from the printed text so the RefRange contract stays {text, low, high}.
  */
 export function refStrictness(ref: RefRange): { lowStrict: boolean; highStrict: boolean } {
   const s = (ref.text ?? '').trim().toLowerCase()
-  const strictBelow = /^<(?!=)/.test(s) || /^inf(?:\.|érieure?|erieure?)?\s*(?:à|a)\s/.test(s)
-  const strictAbove = /^>(?!=)/.test(s) || /^sup(?:\.|érieure?|erieure?)?\s*(?:à|a)\s/.test(s)
+  // Words mean the same as the signs: "below / less than / under 5.7" exclude 5.7 like "< 5.7" (audit A20);
+  // "up to", "max", "at least", "min" and "ou égal à" include it.
+  const strictBelow =
+    /^<(?!=)/.test(s) || /^inf(?:\.|érieure?|erieure?)?\s*(?:à|a)\s/.test(s) || /^(?:below|under|less than|lower than|أقل من|اقل من)\s/.test(s)
+  const strictAbove =
+    /^>(?!=)/.test(s) || /^sup(?:\.|érieure?|erieure?)?\s*(?:à|a)\s/.test(s) || /^(?:above|over|more than|greater than|أكثر من|اكثر من|أعلى من|اعلى من)\s/.test(s)
   return {
     lowStrict: ref.low !== null && ref.high === null && strictAbove,
     highStrict: ref.high !== null && ref.low === null && strictBelow
@@ -135,69 +139,6 @@ export function rangeStatus(value: number, comparator: Comparator | null, ref: R
   if (high === null) return 'normal'
   const surelyHigh = comparator === '>' ? value >= high : aboveHigh(value)
   return surelyHigh ? 'high' : 'unknown'
-}
-
-// Comma-grouped numbers ("150,000", "1,234.5") come first so the whole number is captured; toNumber decides what the comma means.
-const NUM = String.raw`([+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?|[+-]?\d+(?:[.,]\d+)?|[+-]?[.,]\d+)`
-
-const THOUSANDS = /^[+-]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/
-// One comma followed by exactly three digits and nothing else ("1,200", "150,000"): thousands on one report,
-// a decimal comma (1.2, 150.0) on another. Only the report's own convention can settle it.
-const AMBIGUOUS_COMMA = /^[+-]?[1-9]\d{0,2},\d{3}$/
-
-export interface RefRangeOptions {
-  /** The report's decimal separator. ',' = a comma is always decimal; '.' = a comma is a thousands separator. */
-  decimalSeparator?: ',' | '.'
-}
-
-/**
- * Converts one printed number. NaN when it cannot be read safely:
- * - decimalSeparator ',': "3,5" = 3.5, "1,200" = 1.2; a dot or a second comma is malformed.
- * - decimalSeparator '.': "1,200" = 1200, "1,234.5" = 1234.5; a comma that is not a thousands group is malformed.
- * - no hint: "3,5" and "0,125" are decimal commas, "1,234.5" and "1,000,000" are thousands,
- *   and a lone comma before exactly three digits ("1,200") is ambiguous.
- */
-function toNumber(raw: string, sep: RefRangeOptions['decimalSeparator']): number {
-  if (!raw.includes(',')) return Number(raw)
-  if (sep === ',') return raw.includes('.') || raw.indexOf(',') !== raw.lastIndexOf(',') ? NaN : Number(raw.replace(',', '.'))
-  if (sep === '.') return THOUSANDS.test(raw) ? Number(raw.replace(/,/g, '')) : NaN
-  if (AMBIGUOUS_COMMA.test(raw)) return NaN
-  if (THOUSANDS.test(raw)) return Number(raw.replace(/,/g, ''))
-  return Number(raw.replace(',', '.'))
-}
-
-const RANGE_PATTERNS: { re: RegExp; kind: 'between' | 'below' | 'above' }[] = [
-  { re: new RegExp(String.raw`^${NUM}\s*(?:-|–|—|to|à)\s*${NUM}$`, 'i'), kind: 'between' },
-  { re: new RegExp(String.raw`^(?:<|<=|=<|≤|⩽)\s*${NUM}$`), kind: 'below' },
-  { re: new RegExp(String.raw`^(?:>|>=|=>|≥|⩾)\s*${NUM}$`), kind: 'above' },
-  { re: new RegExp(String.raw`^up\s*to\s*${NUM}$`, 'i'), kind: 'below' },
-  { re: new RegExp(String.raw`^inf(?:\.|érieure?|erieure?)?\s*(?:à|a|ou\s+égal\s+à)\s*${NUM}$`, 'i'), kind: 'below' },
-  { re: new RegExp(String.raw`^sup(?:\.|érieure?|erieure?)?\s*(?:à|a|ou\s+égal\s+à)\s*${NUM}$`, 'i'), kind: 'above' }
-]
-
-/**
- * Parse a printed range such as "3.5 - 5.0", "3,5 – 5,0", "< 200", "> 40", "≤ 5.7". Returns null if unparseable
- * or ambiguous: without opts.decimalSeparator, "1,200 - 2,400" could be thousands or decimal commas, so it goes to review.
- */
-export function parseRefRange(text: string, opts?: RefRangeOptions): RefRange | null {
-  const sep = opts?.decimalSeparator
-  if (typeof text !== 'string') return null
-  const s = text.trim().replace(/\s+/g, ' ')
-  if (!s) return null
-  for (const { re, kind } of RANGE_PATTERNS) {
-    const m = re.exec(s)
-    if (!m) continue
-    if (kind === 'between') {
-      const low = toNumber(m[1], sep)
-      const high = toNumber(m[2], sep)
-      if (!Number.isFinite(low) || !Number.isFinite(high) || low > high) return null
-      return { text, low, high }
-    }
-    const bound = toNumber(m[1], sep)
-    if (!Number.isFinite(bound)) return null
-    return kind === 'below' ? { text, low: null, high: bound } : { text, low: bound, high: null }
-  }
-  return null
 }
 
 /** Whole months between two ISO dates (floor). */

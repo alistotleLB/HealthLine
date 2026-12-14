@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isFlagText, isQualitativeWord, parseDate, parseNumber, parseRange, splitLeadingNumber, stripRangeBrackets } from '../../src/core/parse'
+import { ambiguousTypedNumber, isFlagText, isQualitativeWord, parseDate, parseNumber, parseRange, readTypedLimit, readTypedNumber, readTypedRange, splitLeadingNumber, stripRangeBrackets } from '../../src/core/parse'
 
 describe('parseNumber', () => {
   it('reads decimal points and commas with printed decimals', () => {
@@ -151,5 +151,87 @@ describe('dot thousands on a decimal-comma report', () => {
     expect(parseNumber('248.000', { decimalComma: false })).toEqual({ value: 248, comparator: null, decimals: 3 })
     expect(parseRange('150.000 - 400.000', { decimalComma: true })).toMatchObject({ low: 150000, high: 400000 })
     expect(parseNumber('5,6', { decimalComma: true })).toEqual({ value: 5.6, comparator: null, decimals: 1 })
+  })
+})
+
+describe('typed numbers (audit A1, A21): a point is a decimal point, ambiguity is asked about', () => {
+  it('reads a typed point as a decimal point, even on a decimal-comma report', () => {
+    expect(parseNumber('0.125', { decimalComma: true, typed: true })).toEqual({ value: 0.125, comparator: null, decimals: 3 })
+    expect(parseNumber('1.25', { decimalComma: true, typed: true })).toEqual({ value: 1.25, comparator: null, decimals: 2 })
+    expect(parseNumber('1.234.567', { decimalComma: true, typed: true })).toEqual({ value: 1234567, comparator: null, decimals: 0 })
+  })
+  it('names the number that could be read two ways', () => {
+    expect(ambiguousTypedNumber('1.250', true)).toEqual({ token: '1.250', thousands: 1250, decimal: 1.25 })
+    expect(ambiguousTypedNumber('150.000 - 400.000', true)).toEqual({ token: '150.000', thousands: 150000, decimal: 150 })
+    expect(ambiguousTypedNumber('1,200', null)).toEqual({ token: '1,200', thousands: 1200, decimal: 1.2 })
+    expect(ambiguousTypedNumber('0.125', true)).toBeNull()
+    expect(ambiguousTypedNumber('1.250', false)).toBeNull()
+    expect(ambiguousTypedNumber('1.250', null)).toBeNull()
+    expect(ambiguousTypedNumber('1,250', true)).toBeNull()
+    expect(ambiguousTypedNumber('1,250', false)).toBeNull()
+  })
+  it('readTypedNumber gives a number, a plain question, or null', () => {
+    expect(readTypedNumber('1,2', null)).toEqual({ value: 1.2, comparator: null, decimals: 1 })
+    expect(readTypedNumber('1,200', null)).toEqual({ error: '"1,200" could mean 1200 or 1.2. Type it without the comma, or with a point.' })
+    expect(readTypedNumber('1.250', true)).toEqual({ error: '"1.250" could mean 1250 or 1.25. Type it without the point, or with a comma.' })
+    expect(readTypedNumber('<0.01', true)).toEqual({ value: 0.01, comparator: '<', decimals: 2 })
+    expect(readTypedNumber('abc', null)).toBeNull()
+    expect(readTypedNumber('', null)).toBeNull()
+  })
+  it('readTypedRange keeps the text as typed and asks about ambiguous numbers', () => {
+    expect(readTypedRange(' 3,5 – 5,0 ', true)).toEqual({ text: '3,5 – 5,0', low: 3.5, high: 5 })
+    expect(readTypedRange('0.125 - 0.500', true)).toEqual({ text: '0.125 - 0.500', low: 0.125, high: 0.5 })
+    expect(readTypedRange('above 40', null)).toEqual({ text: 'above 40', low: 40, high: null })
+    expect(readTypedRange('4,000 - 11,000', null)).toEqual({ error: '"4,000" could mean 4000 or 4. Type it without the comma, or with a point.' })
+    expect(readTypedRange('5 - 3', null)).toBeNull()
+  })
+})
+
+describe('parseRange: every spelling the app reads (one reader, audit A32)', () => {
+  const cases: [string, number | null, number | null][] = [
+    ['3.5 - 5.0', 3.5, 5],
+    ['3,5 – 5,0', 3.5, 5],
+    ['3.5-5.0', 3.5, 5],
+    ['30 to 400', 30, 400],
+    ['0.5—1.2', 0.5, 1.2],
+    ['< 200', null, 200],
+    ['<200', null, 200],
+    ['> 40', 40, null],
+    ['≤ 5.7', null, 5.7],
+    ['⩽ 5.7', null, 5.7],
+    ['=< 5.7', null, 5.7],
+    ['≥ 60', 60, null],
+    ['=> 60', 60, null],
+    ['>= 60', 60, null],
+    ['<= 1.0', null, 1],
+    ['Up to 41', null, 41],
+    ['inf. à 1,0', null, 1],
+    ['inférieur à 5', null, 5],
+    ['inférieure ou égal à 5', null, 5],
+    ['sup. à 40', 40, null],
+    ['supérieure à 40', 40, null],
+    ['above 40', 40, null],
+    ['1,234.5 - 2,000.5', 1234.5, 2000.5],
+    ['150000 - 450000', 150000, 450000],
+    ['1,000,000 - 2,000,000', 1000000, 2000000],
+    ['0,125 - 0,500', 0.125, 0.5]
+  ]
+  it.each(cases)('%s', (text, low, high) => {
+    expect(parseRange(text)).toMatchObject({ low, high })
+  })
+  it('returns null for anything else', () => {
+    for (const t of ['', '   ', 'Negative', 'see comment', '5.0 - 3.5', '3.5 - ', '< ', 'abc 3.5 - 5.0', '3.5 - 5.0 - 7']) expect(parseRange(t)).toBeNull()
+  })
+})
+
+describe('typed limits for personal targets (audit A21)', () => {
+  it('asks about "1,200" instead of saving 1.2', () => {
+    expect(readTypedLimit('1,200')).toEqual({ error: '"1,200" could mean 1200 or 1.2. Type it without the comma, or with a point.' })
+    expect(readTypedLimit('1,2')).toBe(1.2)
+    expect(readTypedLimit(' 4.5 ')).toBe(4.5)
+    expect(readTypedLimit('1200')).toBe(1200)
+    expect(readTypedLimit('')).toBeNull()
+    expect(readTypedLimit('<5')).toEqual({ error: null })
+    expect(readTypedLimit('abc')).toEqual({ error: null })
   })
 })

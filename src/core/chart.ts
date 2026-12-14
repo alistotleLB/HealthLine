@@ -126,3 +126,13 @@ export function trendZoneStops(ref: RefRange | null, values: number[], y0: numbe
   const zones = concernZones(ref, ruler.min, ruler.max)
   return zones ? zoneStops(zones, y0, y1) : null
 }
+
+/**
+ * An axis label for a gridline: as many decimals as the step needs (step 2.5 -> "2.5", "7.5"; 0.25 -> "0.25"),
+ * never rounded to a different number (audit A10). The minus is a real minus sign.
+ */
+export function tickText(v: number, step: number): string {
+  let dec = 0
+  while (dec < 4 && Math.abs(step * 10 ** dec - Math.round(step * 10 ** dec)) > 1e-9) dec++
+  return v.toFixed(dec).replace('-', '−')
+}

@@ -4,10 +4,10 @@
 // values are kept exactly as typed. One save makes ONE confirmed hand-entered report (manual.addReport).
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowLeft, Check, CircleAlert, Plus, Search, X } from 'lucide-react'
-import { parseRefRange, rangeStatus } from '../../../core'
-import { parseNumber } from '../../../core/parse'
+import { rangeStatus } from '../../../core'
+import { readTypedNumber, readTypedRange } from '../../../core/parse'
 import { unitChoices } from '../../../core/units'
-import type { ManualLineCheck, ManualReportOutcome, Measure, Profile, TestDef } from '../../../shared/types'
+import type { ManualLineCheck, ManualReportOutcome, Measure, Profile, RefRange, TestDef } from '../../../shared/types'
 import { getApi } from '../api'
 import { registerUnsavedWork } from '../lib/updates'
 import { Dialog } from '../components/Dialog'
@@ -58,10 +58,12 @@ function unitsFor(t: TestDef): string[] {
 }
 
 /** The ruler while typing: read with the same src/core rules the main process uses. */
-function liveReading(line: Line): { measure: Measure; ref: ReturnType<typeof parseRefRange> } | null {
-  const n = parseNumber(line.value.trim(), { decimalComma: null })
-  if (!n) return null
-  const ref = line.range.trim() ? parseRefRange(line.range.trim()) : null
+function liveReading(line: Line): { measure: Measure; ref: RefRange | null } | null {
+  // Same typed readers as the save (main/services/manual.ts), so the preview never shows what the save refuses.
+  const n = readTypedNumber(line.value, null)
+  if (!n || 'error' in n) return null
+  const r = readTypedRange(line.range, null)
+  const ref = r && !('error' in r) ? r : null
   return { measure: { value: n.value, comparator: n.comparator, unit: line.unit, decimals: n.decimals }, ref }
 }
 

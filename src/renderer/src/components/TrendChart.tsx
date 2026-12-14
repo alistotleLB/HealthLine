@@ -5,7 +5,7 @@
 // A bounded value ("<0.01") is an open bracket facing the possible values and is never joined by the line.
 // Scale, gridlines, line runs and bracket shapes come from src/core/chart.ts.
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { bracketPath, chartScale, lineRuns, trendMarkerKind, trendZoneStops } from '../../../core/chart'
+import { bracketPath, chartScale, lineRuns, trendMarkerKind, tickText, trendZoneStops } from '../../../core/chart'
 import { concernEdges, type ZoneTone } from '../../../core/concern'
 import { drawnValue, EDGE_NUDGE } from '../../../core/ruler'
 import type { HistoryPoint, RefRange } from '../../../shared/types'
@@ -16,10 +16,6 @@ const CHART_TONE: Record<ZoneTone, string> = { ok: 'var(--chart-ok)', near: 'var
 const H = 196
 const M = { top: 30, right: 22, bottom: 42, left: 40 }
 
-function tickText(v: number, step: number): string {
-  const dec = step >= 1 ? 0 : Math.min(4, Math.ceil(-Math.log10(step)))
-  return v.toFixed(dec).replace('-', '−')
-}
 
 export function TrendChart({
   points: allPoints,
