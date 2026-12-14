@@ -62,6 +62,7 @@ import {
 } from './services/documents'
 import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
+import { guardWhileRestarting } from './restart-guard'
 import { recoverInterruptedRestore } from './services/backup'
 import { appRoot, appVersion, decideIntro, markTourDone, readChangelog } from './intro'
 import { checkForUpdates, restartToUpdate, updateState } from './updater'
@@ -155,31 +156,34 @@ export function registerIpc(): void {
     store = null
   })
 
+  // Every handler is refused with a plain "restarting" message between a restore and the restart (restart-guard.ts).
+  const handle = (channel: string, fn: (e: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown) => ipcMain.handle(channel, guardWhileRestarting(fn))
+
   const ai = createAiService(s, {})
 
-  ipcMain.handle(IPC.appInfo, (): AppInfo => ({ name: 'HealthLine', version: appVersion(), dataDir: s.dataDir, homepage: HOMEPAGE }))
+  handle(IPC.appInfo, (): AppInfo => ({ name: 'HealthLine', version: appVersion(), dataDir: s.dataDir, homepage: HOMEPAGE }))
   const changelog = readChangelog(appRoot())
-  ipcMain.handle(IPC.appChangelog, () => changelog)
-  ipcMain.handle(IPC.appIntro, () => decideIntro(s, appVersion(), changelog, process.env.HEALTHLINE_SKIP_INTRO === '1'))
-  ipcMain.handle(IPC.appTourDone, () => markTourDone(s))
-  ipcMain.handle(IPC.appOpenHomepage, () => shell.openExternal(HOMEPAGE))
-  ipcMain.handle(IPC.updatesState, () => updateState())
-  ipcMain.handle(IPC.updatesCheck, () => checkForUpdates())
-  ipcMain.handle(IPC.updatesRestart, () => restartToUpdate())
-  ipcMain.handle(IPC.profilesList, () => s.listProfiles())
-  ipcMain.handle(IPC.profilesCreate, (_e, input: NewProfile) => s.createProfile(input))
-  ipcMain.handle(IPC.profilesGetActive, () => s.getActiveProfile())
-  ipcMain.handle(IPC.profilesSetActive, (_e, id: unknown) => s.setActiveProfile(requireProfile(s, id)))
-  ipcMain.handle(IPC.testsCatalogue, () => s.listTests())
-  ipcMain.handle(IPC.homeLatest, (_e, profileId: unknown) => buildLatest(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.demoOpen, () => {
+  handle(IPC.appChangelog, () => changelog)
+  handle(IPC.appIntro, () => decideIntro(s, appVersion(), changelog, process.env.HEALTHLINE_SKIP_INTRO === '1'))
+  handle(IPC.appTourDone, () => markTourDone(s))
+  handle(IPC.appOpenHomepage, () => shell.openExternal(HOMEPAGE))
+  handle(IPC.updatesState, () => updateState())
+  handle(IPC.updatesCheck, () => checkForUpdates())
+  handle(IPC.updatesRestart, () => restartToUpdate())
+  handle(IPC.profilesList, () => s.listProfiles())
+  handle(IPC.profilesCreate, (_e, input: NewProfile) => s.createProfile(input))
+  handle(IPC.profilesGetActive, () => s.getActiveProfile())
+  handle(IPC.profilesSetActive, (_e, id: unknown) => s.setActiveProfile(requireProfile(s, id)))
+  handle(IPC.testsCatalogue, () => s.listTests())
+  handle(IPC.homeLatest, (_e, profileId: unknown) => buildLatest(s, requireProfile(s, profileId)))
+  handle(IPC.demoOpen, () => {
     const profile = ensureDemoProfile(s)
     s.setActiveProfile(profile.id)
     return profile
   })
 
   // Import and review
-  ipcMain.handle(IPC.importPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender)))
+  handle(IPC.importPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender)))
   // Batches left unfinished by a previous run (closed or crashed mid-import) show their files as interrupted.
   recoverBatches(s)
   // An AI check left 'running' by that run can never finish: it becomes 'failed', so Review offers it again.
@@ -192,112 +196,112 @@ export function registerIpc(): void {
     // N-018: scans and photos are read by the AI model chosen in Settings when it is on.
     aiRows: { provider: () => ai.provider() }
   })
-  ipcMain.handle(IPC.importFiles, (e, profileId: unknown, files: unknown) =>
+  handle(IPC.importFiles, (e, profileId: unknown, files: unknown) =>
     importFiles(s, requireProfile(s, profileId), importFileList(files), importDeps(e.sender))
   )
-  ipcMain.handle(IPC.importUnfinished, (_e, profileId: unknown) => unfinishedBatches(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.importRetry, (e, batchId: unknown) => retryBatch(s, text(batchId, 'Import id'), importDeps(e.sender)))
-  ipcMain.handle(IPC.importDismiss, (_e, batchId: unknown) => dismissBatch(s, text(batchId, 'Import id')))
-  ipcMain.handle(IPC.manualAdd, (_e, input: unknown, confirmed: unknown) => addManual(s, input, confirmed === true))
+  handle(IPC.importUnfinished, (_e, profileId: unknown) => unfinishedBatches(s, requireProfile(s, profileId)))
+  handle(IPC.importRetry, (e, batchId: unknown) => retryBatch(s, text(batchId, 'Import id'), importDeps(e.sender)))
+  handle(IPC.importDismiss, (_e, batchId: unknown) => dismissBatch(s, text(batchId, 'Import id')))
+  handle(IPC.manualAdd, (_e, input: unknown, confirmed: unknown) => addManual(s, input, confirmed === true))
   // Shape checks (profile, date, lab, line list and each field's type and length) are done by addManualReport.
-  ipcMain.handle(IPC.manualAddReport, (_e, input: unknown, confirmed: unknown) => {
+  handle(IPC.manualAddReport, (_e, input: unknown, confirmed: unknown) => {
     if (typeof confirmed !== 'boolean') throw new Error('Confirmed must be true or false.')
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('A hand-entered report needs a date and its lines.')
     return addManualReport(s, input, confirmed)
   })
-  ipcMain.handle(IPC.reviewGet, (_e, reportId: unknown) => getReview(s, text(reportId, 'Report id')))
-  ipcMain.handle(IPC.reviewAccept, (_e, reportId: unknown, resultIds: unknown) => acceptRows(s, text(reportId, 'Report id'), resultIds))
-  ipcMain.handle(IPC.reviewCorrect, (_e, input: unknown) => correctRow(s, input))
-  ipcMain.handle(IPC.reviewAnswerDate, (_e, reportId: unknown, field: unknown, iso: unknown) => answerDate(s, text(reportId, 'Report id'), field, iso))
-  ipcMain.handle(IPC.reviewConfirm, (_e, reportId: unknown, opts: unknown) => confirmReport(s, text(reportId, 'Report id'), opts))
-  ipcMain.handle(IPC.reviewAnswerDuplicate, (_e, reportId: unknown, resultId: unknown, answer: unknown) =>
+  handle(IPC.reviewGet, (_e, reportId: unknown) => getReview(s, text(reportId, 'Report id')))
+  handle(IPC.reviewAccept, (_e, reportId: unknown, resultIds: unknown) => acceptRows(s, text(reportId, 'Report id'), resultIds))
+  handle(IPC.reviewCorrect, (_e, input: unknown) => correctRow(s, input))
+  handle(IPC.reviewAnswerDate, (_e, reportId: unknown, field: unknown, iso: unknown) => answerDate(s, text(reportId, 'Report id'), field, iso))
+  handle(IPC.reviewConfirm, (_e, reportId: unknown, opts: unknown) => confirmReport(s, text(reportId, 'Report id'), opts))
+  handle(IPC.reviewAnswerDuplicate, (_e, reportId: unknown, resultId: unknown, answer: unknown) =>
     answerDuplicate(s, text(reportId, 'Report id'), text(resultId, 'Row id'), answer)
   )
-  ipcMain.handle(IPC.reviewAnswerUnread, (_e, reportId: unknown, id: unknown, answer: unknown) => {
+  handle(IPC.reviewAnswerUnread, (_e, reportId: unknown, id: unknown, answer: unknown) => {
     if (answer !== 'dismissed' && answer !== 'add') throw new Error('The answer must be dismissed or add.')
     return answerUnread(s, text(reportId, 'Report id'), text(id, 'Line id'), answer)
   })
-  ipcMain.handle(IPC.reviewCheckWithAi, async (_e, reportId: unknown) => {
+  handle(IPC.reviewCheckWithAi, async (_e, reportId: unknown) => {
     const id = text(reportId, 'Report id')
     await (await import('./services/aicheck')).runAiCheck(s, ai, id)
     return getReview(s, id)
   })
-  ipcMain.handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, text(reportId, 'Report id')))
-  ipcMain.handle(IPC.reviewRemoveRow, (_e, reportId: unknown, resultId: unknown) => removeRow(s, text(reportId, 'Report id'), text(resultId, 'Row id')))
-  ipcMain.handle(IPC.filesOriginal, (_e, sourceFileId: unknown) => readOriginal(s, text(sourceFileId, 'File id')))
-  ipcMain.handle(IPC.filesPageImage, (_e, imageId: unknown) => readPageImage(s, text(imageId, 'Image id')))
+  handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, text(reportId, 'Report id')))
+  handle(IPC.reviewRemoveRow, (_e, reportId: unknown, resultId: unknown) => removeRow(s, text(reportId, 'Report id'), text(resultId, 'Row id')))
+  handle(IPC.filesOriginal, (_e, sourceFileId: unknown) => readOriginal(s, text(sourceFileId, 'File id')))
+  handle(IPC.filesPageImage, (_e, imageId: unknown) => readPageImage(s, text(imageId, 'Image id')))
 
   // History and units
-  ipcMain.handle(IPC.historyTest, (_e, profileId: unknown, testId: unknown) =>
+  handle(IPC.historyTest, (_e, profileId: unknown, testId: unknown) =>
     buildTestHistory(s, requireProfile(s, profileId), text(testId, 'Test id'))
   )
-  ipcMain.handle(IPC.historySetDisplayUnit, (_e, profileId: unknown, testId: unknown, unit: unknown) => setDisplayUnit(s, requireProfile(s, profileId), testId, unit))
-  ipcMain.handle(IPC.historySetTarget, (_e, profileId: unknown, testId: unknown, target: unknown) => setTarget(s, requireProfile(s, profileId), testId, target))
-  ipcMain.handle(IPC.allResultsGet, (_e, profileId: unknown) => buildAllResults(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.compareGet, (_e, profileId: unknown, a: unknown, b: unknown) => {
+  handle(IPC.historySetDisplayUnit, (_e, profileId: unknown, testId: unknown, unit: unknown) => setDisplayUnit(s, requireProfile(s, profileId), testId, unit))
+  handle(IPC.historySetTarget, (_e, profileId: unknown, testId: unknown, target: unknown) => setTarget(s, requireProfile(s, profileId), testId, target))
+  handle(IPC.allResultsGet, (_e, profileId: unknown) => buildAllResults(s, requireProfile(s, profileId)))
+  handle(IPC.compareGet, (_e, profileId: unknown, a: unknown, b: unknown) => {
     const p = requireProfile(s, profileId)
     return buildCompare(s, p, a === null || a === undefined ? null : requireReportOf(s, p, a), b === null || b === undefined ? null : requireReportOf(s, p, b))
   })
-  ipcMain.handle(IPC.historyMergeOwnTest, (_e, profileId: unknown, ownTestId: unknown, intoTestId: unknown) =>
+  handle(IPC.historyMergeOwnTest, (_e, profileId: unknown, ownTestId: unknown, intoTestId: unknown) =>
     mergeOwnTest(s, requireProfile(s, profileId), text(ownTestId, 'Test id'), text(intoTestId, 'Test id'))
   )
 
   // Lab names (N-020)
-  ipcMain.handle(IPC.labsRename, (_e, reportId: unknown, name: unknown) => renameLab(s, reportId, name))
-  ipcMain.handle(IPC.labsAnswer, (_e, reportId: unknown, same: unknown) => answerLab(s, reportId, same))
+  handle(IPC.labsRename, (_e, reportId: unknown, name: unknown) => renameLab(s, reportId, name))
+  handle(IPC.labsAnswer, (_e, reportId: unknown, same: unknown) => answerLab(s, reportId, same))
 
   // AI (the service checks its own inputs too)
-  ipcMain.handle(IPC.aiStatus, () => ai.status())
-  ipcMain.handle(IPC.aiSettings, () => ai.settings())
-  ipcMain.handle(IPC.aiSetSettings, (_e, input: unknown) => {
+  handle(IPC.aiStatus, () => ai.status())
+  handle(IPC.aiSettings, () => ai.settings())
+  handle(IPC.aiSetSettings, (_e, input: unknown) => {
     const i = input as { provider?: unknown; model?: unknown } | null
     if (!i || typeof i !== 'object') throw new Error('AI settings need a provider and a model.')
     return ai.setSettings({ provider: text(i.provider, 'Provider', 20) as AiProvider, model: text(i.model, 'Model', 100) })
   })
-  ipcMain.handle(IPC.aiSetKey, (_e, key: unknown) => ai.setKey(text(key, 'The key', 400)))
-  ipcMain.handle(IPC.aiClearKey, () => ai.clearKey())
-  ipcMain.handle(IPC.aiSummarize, (_e, profileId: unknown, reportId: unknown) => {
+  handle(IPC.aiSetKey, (_e, key: unknown) => ai.setKey(text(key, 'The key', 400)))
+  handle(IPC.aiClearKey, () => ai.clearKey())
+  handle(IPC.aiSummarize, (_e, profileId: unknown, reportId: unknown) => {
     const p = requireProfile(s, profileId)
     return ai.summarize(p, requireReportOf(s, p, reportId))
   })
-  ipcMain.handle(IPC.aiLatestSummary, (_e, profileId: unknown, reportId: unknown) => {
+  handle(IPC.aiLatestSummary, (_e, profileId: unknown, reportId: unknown) => {
     const p = requireProfile(s, profileId)
     return ai.latestSummary(p, requireReportOf(s, p, reportId))
   })
   // Stage 5: Review my history, Ask my records, Questions for my doctor.
-  ipcMain.handle(IPC.historyReview, (_e, profileId: unknown) => historyReview(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.aiReviewHistory, (_e, profileId: unknown) => ai.reviewHistory(requireProfile(s, profileId)))
-  ipcMain.handle(IPC.aiSuggestQuestions, (_e, profileId: unknown, keys: unknown) => ai.suggestQuestions(requireProfile(s, profileId), keys as string[]))
-  ipcMain.handle(IPC.aiAsk, (_e, profileId: unknown, question: unknown, earlierIds: unknown) =>
+  handle(IPC.historyReview, (_e, profileId: unknown) => historyReview(s, requireProfile(s, profileId)))
+  handle(IPC.aiReviewHistory, (_e, profileId: unknown) => ai.reviewHistory(requireProfile(s, profileId)))
+  handle(IPC.aiSuggestQuestions, (_e, profileId: unknown, keys: unknown) => ai.suggestQuestions(requireProfile(s, profileId), keys as string[]))
+  handle(IPC.aiAsk, (_e, profileId: unknown, question: unknown, earlierIds: unknown) =>
     ai.ask(
       requireProfile(s, profileId),
       text(question, 'The question', 2000),
       Array.isArray(earlierIds) ? earlierIds.filter((x): x is string => typeof x === 'string').slice(-3) : []
     )
   )
-  ipcMain.handle(IPC.aiAskHistory, (_e, profileId: unknown, alsoIds: unknown) => ai.askHistory(requireProfile(s, profileId), Array.isArray(alsoIds) ? alsoIds.filter((x): x is string => typeof x === 'string') : []))
-  ipcMain.handle(IPC.questionsList, (_e, profileId: unknown) => listQuestions(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.questionsAdd, (_e, profileId: unknown, q: unknown, key: unknown) => addQuestion(s, requireProfile(s, profileId), q, key))
-  ipcMain.handle(IPC.questionsUpdate, (_e, id: unknown, q: unknown) => updateQuestion(s, id, q))
-  ipcMain.handle(IPC.questionsRemove, (_e, id: unknown) => removeQuestion(s, id))
-  ipcMain.handle(IPC.questionsMove, (_e, id: unknown, by: unknown) => moveQuestion(s, id, by))
-  ipcMain.handle(IPC.remindersList, (_e, profileId: unknown) => listReminders(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.remindersSet, (_e, profileId: unknown, testId: unknown, rule: unknown) => setReminder(s, requireProfile(s, profileId), testId, rule))
-  ipcMain.handle(IPC.remindersRemove, (_e, profileId: unknown, testId: unknown) => removeReminder(s, requireProfile(s, profileId), testId))
-  ipcMain.handle(IPC.timelineGet, (_e, profileId: unknown) => buildTimeline(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.timelineAddEvent, (_e, profileId: unknown, input: unknown) => addEvent(s, requireProfile(s, profileId), input))
-  ipcMain.handle(IPC.timelineUpdateEvent, (_e, id: unknown, input: unknown) => updateEvent(s, id, input))
-  ipcMain.handle(IPC.timelineRemoveEvent, (_e, id: unknown) => removeEvent(s, id))
-  ipcMain.handle(IPC.timelineAddMedicine, (_e, profileId: unknown, input: unknown) => addMedicine(s, requireProfile(s, profileId), input))
-  ipcMain.handle(IPC.timelineUpdateMedicine, (_e, id: unknown, input: unknown) => updateMedicine(s, id, input))
-  ipcMain.handle(IPC.timelineChangeDose, (_e, id: unknown, input: unknown) => changeDose(s, id, input))
-  ipcMain.handle(IPC.timelineStopMedicine, (_e, id: unknown, on: unknown) => stopMedicine(s, id, on))
-  ipcMain.handle(IPC.timelineUpdateSpan, (_e, id: unknown, input: unknown) => updateSpan(s, id, input))
-  ipcMain.handle(IPC.timelineRemoveLastSpan, (_e, id: unknown) => removeLastSpan(s, id))
-  ipcMain.handle(IPC.timelineRemoveMedicine, (_e, id: unknown) => removeMedicine(s, id))
-  ipcMain.handle(IPC.timelineAddMeasurement, (_e, profileId: unknown, input: unknown) => addMeasurement(s, requireProfile(s, profileId), input))
-  ipcMain.handle(IPC.timelineUpdateMeasurement, (_e, id: unknown, input: unknown) => updateMeasurement(s, id, input))
-  ipcMain.handle(IPC.timelineRemoveMeasurement, (_e, id: unknown) => removeMeasurement(s, id))
+  handle(IPC.aiAskHistory, (_e, profileId: unknown, alsoIds: unknown) => ai.askHistory(requireProfile(s, profileId), Array.isArray(alsoIds) ? alsoIds.filter((x): x is string => typeof x === 'string') : []))
+  handle(IPC.questionsList, (_e, profileId: unknown) => listQuestions(s, requireProfile(s, profileId)))
+  handle(IPC.questionsAdd, (_e, profileId: unknown, q: unknown, key: unknown) => addQuestion(s, requireProfile(s, profileId), q, key))
+  handle(IPC.questionsUpdate, (_e, id: unknown, q: unknown) => updateQuestion(s, id, q))
+  handle(IPC.questionsRemove, (_e, id: unknown) => removeQuestion(s, id))
+  handle(IPC.questionsMove, (_e, id: unknown, by: unknown) => moveQuestion(s, id, by))
+  handle(IPC.remindersList, (_e, profileId: unknown) => listReminders(s, requireProfile(s, profileId)))
+  handle(IPC.remindersSet, (_e, profileId: unknown, testId: unknown, rule: unknown) => setReminder(s, requireProfile(s, profileId), testId, rule))
+  handle(IPC.remindersRemove, (_e, profileId: unknown, testId: unknown) => removeReminder(s, requireProfile(s, profileId), testId))
+  handle(IPC.timelineGet, (_e, profileId: unknown) => buildTimeline(s, requireProfile(s, profileId)))
+  handle(IPC.timelineAddEvent, (_e, profileId: unknown, input: unknown) => addEvent(s, requireProfile(s, profileId), input))
+  handle(IPC.timelineUpdateEvent, (_e, id: unknown, input: unknown) => updateEvent(s, id, input))
+  handle(IPC.timelineRemoveEvent, (_e, id: unknown) => removeEvent(s, id))
+  handle(IPC.timelineAddMedicine, (_e, profileId: unknown, input: unknown) => addMedicine(s, requireProfile(s, profileId), input))
+  handle(IPC.timelineUpdateMedicine, (_e, id: unknown, input: unknown) => updateMedicine(s, id, input))
+  handle(IPC.timelineChangeDose, (_e, id: unknown, input: unknown) => changeDose(s, id, input))
+  handle(IPC.timelineStopMedicine, (_e, id: unknown, on: unknown) => stopMedicine(s, id, on))
+  handle(IPC.timelineUpdateSpan, (_e, id: unknown, input: unknown) => updateSpan(s, id, input))
+  handle(IPC.timelineRemoveLastSpan, (_e, id: unknown) => removeLastSpan(s, id))
+  handle(IPC.timelineRemoveMedicine, (_e, id: unknown) => removeMedicine(s, id))
+  handle(IPC.timelineAddMeasurement, (_e, profileId: unknown, input: unknown) => addMeasurement(s, requireProfile(s, profileId), input))
+  handle(IPC.timelineUpdateMeasurement, (_e, id: unknown, input: unknown) => updateMeasurement(s, id, input))
+  handle(IPC.timelineRemoveMeasurement, (_e, id: unknown) => removeMeasurement(s, id))
 
   // Documents (Stage 6 part 2). Text is read in the background; every open window hears when one is done.
   const docDeps: DocumentDeps = {
@@ -306,47 +310,47 @@ export function registerIpc(): void {
     }
   }
   recoverDocuments(s, docDeps)
-  ipcMain.handle(IPC.documentsList, (_e, profileId: unknown) => buildDocuments(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.documentsPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender), 'documents'))
-  ipcMain.handle(IPC.documentsAdd, (_e, profileId: unknown, items: unknown) => addDocuments(s, requireProfile(s, profileId), items, docDeps))
-  ipcMain.handle(IPC.documentsUpdate, (_e, id: unknown, input: unknown) => updateDocument(s, id, input))
-  ipcMain.handle(IPC.documentsRemove, (_e, id: unknown) => removeDocument(s, id))
-  ipcMain.handle(IPC.documentsReadAgain, (_e, id: unknown) => readTextAgain(s, id, docDeps))
-  ipcMain.handle(IPC.documentsSuggestDate, (_e, file: unknown) => suggestDate(file, docDeps))
-  ipcMain.handle(IPC.documentsLink, (_e, id: unknown, target: unknown) => linkDocument(s, id, target))
-  ipcMain.handle(IPC.documentsUnlink, (_e, id: unknown, target: unknown) => unlinkDocument(s, id, target))
-  ipcMain.handle(IPC.documentsText, (_e, id: unknown) => documentText(s, id))
-  ipcMain.handle(IPC.documentsOriginal, (_e, id: unknown) => documentOriginal(s, id))
-  ipcMain.handle(IPC.documentsSearch, (_e, profileId: unknown, query: unknown) => searchDocuments(s, requireProfile(s, profileId), query))
-  ipcMain.handle(IPC.searchEverything, (_e, profileId: unknown, query: unknown) => searchEverything(s, requireProfile(s, profileId), query))
-  ipcMain.handle(IPC.visitData, (_e, profileId: unknown) => buildVisitData(s, requireProfile(s, profileId)))
-  ipcMain.handle(IPC.visitPreview, async (_e, profileId: unknown, selection: unknown) => {
+  handle(IPC.documentsList, (_e, profileId: unknown) => buildDocuments(s, requireProfile(s, profileId)))
+  handle(IPC.documentsPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender), 'documents'))
+  handle(IPC.documentsAdd, (_e, profileId: unknown, items: unknown) => addDocuments(s, requireProfile(s, profileId), items, docDeps))
+  handle(IPC.documentsUpdate, (_e, id: unknown, input: unknown) => updateDocument(s, id, input))
+  handle(IPC.documentsRemove, (_e, id: unknown) => removeDocument(s, id))
+  handle(IPC.documentsReadAgain, (_e, id: unknown) => readTextAgain(s, id, docDeps))
+  handle(IPC.documentsSuggestDate, (_e, file: unknown) => suggestDate(file, docDeps))
+  handle(IPC.documentsLink, (_e, id: unknown, target: unknown) => linkDocument(s, id, target))
+  handle(IPC.documentsUnlink, (_e, id: unknown, target: unknown) => unlinkDocument(s, id, target))
+  handle(IPC.documentsText, (_e, id: unknown) => documentText(s, id))
+  handle(IPC.documentsOriginal, (_e, id: unknown) => documentOriginal(s, id))
+  handle(IPC.documentsSearch, (_e, profileId: unknown, query: unknown) => searchDocuments(s, requireProfile(s, profileId), query))
+  handle(IPC.searchEverything, (_e, profileId: unknown, query: unknown) => searchEverything(s, requireProfile(s, profileId), query))
+  handle(IPC.visitData, (_e, profileId: unknown) => buildVisitData(s, requireProfile(s, profileId)))
+  handle(IPC.visitPreview, async (_e, profileId: unknown, selection: unknown) => {
     const pdf = await htmlToPdf(visitHtml(s, requireProfile(s, profileId), visitSelection(selection)).html)
     return pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength)
   })
-  ipcMain.handle(IPC.visitSave, (e, profileId: unknown, selection: unknown) =>
+  handle(IPC.visitSave, (e, profileId: unknown, selection: unknown) =>
     saveVisitPdf(s, requireProfile(s, profileId), visitSelection(selection), BrowserWindow.fromWebContents(e.sender))
   )
-  ipcMain.handle(IPC.visitShowSaved, () => showSavedVisitPdf())
+  handle(IPC.visitShowSaved, () => showSavedVisitPdf())
 
   // Backup and restore (Stage 7 part 1). Paths come only from native dialogs in main; the renderer sends a token or a choice.
   const win = (e: Electron.IpcMainInvokeEvent): BrowserWindow | null => BrowserWindow.fromWebContents(e.sender)
-  ipcMain.handle(IPC.backupSaveNow, (e) => saveBackupNow(s, win(e)))
-  ipcMain.handle(IPC.backupShowSaved, () => showSavedBackup(s))
-  ipcMain.handle(IPC.backupPickRestore, (e) => pickRestore(s, win(e)))
-  ipcMain.handle(IPC.backupRestore, (_e, token: unknown) =>
+  handle(IPC.backupSaveNow, (e) => saveBackupNow(s, win(e)))
+  handle(IPC.backupShowSaved, () => showSavedBackup(s))
+  handle(IPC.backupPickRestore, (e) => pickRestore(s, win(e)))
+  handle(IPC.backupRestore, (_e, token: unknown) =>
     restoreBackup(s, text(token, 'The restore', 100), () => {
       store?.close()
       store = null
     })
   )
-  ipcMain.handle(IPC.backupCancelRestore, (_e, token: unknown) => cancelRestore(s, text(token, 'The restore', 100)))
-  ipcMain.handle(IPC.backupSchedule, () => backupSchedule(s))
-  ipcMain.handle(IPC.backupSetFrequency, (_e, frequency: unknown) => {
+  handle(IPC.backupCancelRestore, (_e, token: unknown) => cancelRestore(s, text(token, 'The restore', 100)))
+  handle(IPC.backupSchedule, () => backupSchedule(s))
+  handle(IPC.backupSetFrequency, (_e, frequency: unknown) => {
     if (frequency !== 'off' && frequency !== 'daily' && frequency !== 'weekly') throw new Error('Choose off, every day or every week.')
     return setBackupFrequency(s, frequency)
   })
-  ipcMain.handle(IPC.backupPickFolder, (e) => pickBackupFolder(s, win(e)))
-  ipcMain.handle(IPC.backupShowFolder, () => showBackupFolder(s))
+  handle(IPC.backupPickFolder, (e) => pickBackupFolder(s, win(e)))
+  handle(IPC.backupShowFolder, () => showBackupFolder(s))
   startBackupSchedule(s)
 }

@@ -26,9 +26,6 @@
     "type": "commonjs",
     "dependencies": {
         "@fontsource/inter": "^5.3.1",
-        "@tesseract.js-data/ara": "^1.0.0",
-        "@tesseract.js-data/eng": "^1.0.0",
-        "@tesseract.js-data/fra": "^1.0.0",
         "electron-updater": "^6.8.11",
         "jpeg-js": "^0.4.4",
         "libheif-js": "^1.23.7",
@@ -41,7 +38,6 @@
         "tesseract.js": "^7.0.0"
     },
     "devDependencies": {
-        "@electron/rebuild": "^4.2.1",
         "@playwright/test": "^1.66.0",
         "@types/node": "^26.6.12",
         "@types/pngjs": "^6.0.5",
@@ -57,7 +53,6 @@
         "vitest": "^5.1.2"
     },
     "allowScripts": {
-        "better-sqlite3@13.2.0": true,
         "electron-winstaller@5.4.0": true
     },
     "productName": "HealthLine"

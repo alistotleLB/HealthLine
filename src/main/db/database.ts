@@ -548,10 +548,24 @@ export function migrate(db: DatabaseSync, upTo = Number.POSITIVE_INFINITY): numb
   return currentSchemaVersion(db)
 }
 
+/** The data folder holds a database from a newer HealthLine than this one. */
+export class NewerDataError extends Error {
+  constructor() {
+    super('This data was saved by a newer HealthLine. Update HealthLine to open it.')
+    this.name = 'NewerDataError'
+  }
+}
+
 /** Opens <dataDir>/healthline.db (creating dataDir and dataDir/files), WAL mode, foreign keys on, migrated. */
 export function openDatabase(dataDir: string): DatabaseSync {
   mkdirSync(join(dataDir, 'files'), { recursive: true })
   const db = new DatabaseSync(join(dataDir, DB_FILE))
+  // Data saved by a newer HealthLine (e.g. the portable exe on newer data) is refused before anything is written.
+  const hasVersions = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'").get()
+  if (hasVersions && currentSchemaVersion(db) > LATEST_SCHEMA_VERSION) {
+    db.close()
+    throw new NewerDataError()
+  }
   db.exec('PRAGMA journal_mode = WAL')
   db.exec('PRAGMA foreign_keys = ON')
   db.exec('PRAGMA busy_timeout = 5000')

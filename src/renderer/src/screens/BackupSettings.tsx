@@ -2,6 +2,7 @@
 // native dialogs by the main process; this screen only shows them. Restore is confirmed in the app's own dialog.
 import { useCallback, useEffect, useState } from 'react'
 import { FolderOpen, LoaderCircle } from 'lucide-react'
+import { missingFilesSentence } from '../../../shared/backup-words'
 import type { BackupFrequency, BackupSchedule, BackupSummary, RestorePickResult } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
@@ -32,7 +33,7 @@ const FREQUENCIES: { value: BackupFrequency; label: string }[] = [
 
 function autoLine(s: BackupSchedule): string {
   if (s.last && !s.last.ok) return `Last automatic backup: ${s.last.message ?? "couldn't save"}${s.lastSavedAt ? ` (last saved ${when(s.lastSavedAt)})` : ''}.`
-  if (s.lastSavedAt) return `Last automatic backup: ${when(s.lastSavedAt)}.`
+  if (s.lastSavedAt) return `Last automatic backup: ${when(s.lastSavedAt)}.${s.last?.ok && s.last.message ? ' ' + s.last.message : ''}`
   if (s.running && s.frequency !== 'off') return 'Saving an automatic backup…'
   return 'No automatic backups yet.'
 }
@@ -42,7 +43,7 @@ type Restore = Extract<RestorePickResult, { kind: 'ready' }>
 export function BackupSettings() {
   const [schedule, setSchedule] = useState<BackupSchedule | null>(null)
   const [busy, setBusy] = useState<null | 'saving' | 'checking' | 'restoring'>(null)
-  const [saved, setSaved] = useState<{ fileName: string; path: string; summary: BackupSummary } | null>(null)
+  const [saved, setSaved] = useState<{ fileName: string; path: string; summary: BackupSummary; missingFiles: string[] } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [autoError, setAutoError] = useState<string | null>(null)
   const [restore, setRestore] = useState<Restore | null>(null)
@@ -170,6 +171,7 @@ export function BackupSettings() {
       {saved && (
         <div className="backup-result" role="status">
           <p className="saved-line">Backup saved and checked.</p>
+          {saved.missingFiles.length > 0 && <p className="field-error">{missingFilesSentence(saved.missingFiles)}</p>}
           <p className="backup-path" title={saved.path}>
             {saved.fileName} · {size(saved.summary.sizeBytes)} · {plural(saved.summary.results, 'result', 'results')},{' '}
             {plural(saved.summary.files, 'stored file', 'stored files')}

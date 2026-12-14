@@ -1142,7 +1142,8 @@ export interface BackupSummary {
   sizeBytes: number
 }
 
-export type BackupSaveResult = { kind: 'saved'; fileName: string; path: string; summary: BackupSummary } | { kind: 'cancelled' }
+/** missingFiles: names of stored files the data points at that were not in the files folder, so not in the backup. */
+export type BackupSaveResult = { kind: 'saved'; fileName: string; path: string; summary: BackupSummary; missingFiles: string[] } | { kind: 'cancelled' }
 
 /** A chosen backup, fully checked and unpacked beside the data, waiting for "Replace and restore". */
 export type RestorePickResult =
@@ -1163,7 +1164,7 @@ export interface BackupSchedule {
   /** The chosen folder; null until one is chosen (defaultFolder is used then). */
   folder: string | null
   defaultFolder: string
-  /** The last automatic attempt; message is plain words when it failed. */
+  /** The last automatic attempt; message is plain words when it failed, or when it saved without some missing files. */
   last: { at: string; ok: boolean; fileName: string | null; message: string | null } | null
   /** The last automatic backup that was saved and checked. */
   lastSavedAt: string | null

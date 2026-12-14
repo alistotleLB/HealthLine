@@ -1,8 +1,11 @@
+// First: in the packaged app, test-only HEALTHLINE_* switches are removed before any module reads them.
+import './packaged-env'
 import { app, BrowserWindow, shell } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registerIpc } from './ipc'
+import { NewerDataError } from './db/database'
 import { RestoreRecoveryError } from './services/backup'
 import { showStartupProblem } from './startup-problem'
 import { startUpdater } from './updater'
@@ -51,7 +54,9 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      // The preload is one bundled CommonJS file that needs only 'electron' (contextBridge, ipcRenderer), so it runs
+      // in the sandbox.
+      sandbox: true
     }
   })
   mainWindow = win
@@ -110,7 +115,8 @@ if (!firstInstance) {
       registerIpc()
     } catch (err) {
       // Nothing is opened (no database, no automatic backups) until the problem is solved; the next start tries again.
-      if (err instanceof RestoreRecoveryError) showStartupProblem("HealthLine couldn't finish a restore", [err.message])
+      if (err instanceof NewerDataError) showStartupProblem('Update HealthLine to open your data', [err.message, 'Your data has not been changed.'])
+      else if (err instanceof RestoreRecoveryError) showStartupProblem("HealthLine couldn't finish a restore", [err.message])
       else showStartupProblem("HealthLine couldn't open its data", [(err as Error)?.message || 'Something went wrong.', 'Close other programs and open HealthLine again.'])
       return
     }

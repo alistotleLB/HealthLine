@@ -36,7 +36,10 @@ export function savePages(store: Store, reportId: string, result: ReadDocumentRe
     let imageId: string | null = null
     if (png) {
       imageId = randomUUID()
-      writeFileSync(join(store.filesDir, imageFile(imageId)), png, { flag: 'wx' })
+      const path = join(store.filesDir, imageFile(imageId))
+      writeFileSync(path, png, { flag: 'wx' })
+      // Removed again if the import step this runs in is rolled back.
+      store.onTransactionEnd({ undo: () => rmSync(path, { force: true }) })
     }
     const reading: PageReading = p.image ? { ...p, image: { ...p.image, imageId } } : p
     replace({
@@ -62,7 +65,8 @@ export function savePages(store: Store, reportId: string, result: ReadDocumentRe
       readingJson: null
     })
   }
-  for (const rel of old) rmSync(resolveStored(store, rel), { force: true })
+  // Replaced pictures go only once the step is kept (at once outside a transaction).
+  for (const rel of old) store.onTransactionEnd({ done: () => rmSync(resolveStored(store, rel), { force: true }) })
 }
 
 /** Review's page list for a report (empty for reports imported before Stage 2). */

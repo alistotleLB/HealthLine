@@ -244,20 +244,32 @@ async function readOne(store: Store, id: string, deps: DocumentDeps): Promise<vo
   } catch {
     result = null
   }
-  const saved = result
-    ? store.saveDocumentText(id, {
-        pageCount: result.pageCount,
-        pages: result.pages.filter((p) => p.text.length > 0),
-        failedPages: result.failedPages,
-        state: result.pages.some((p) => p.text.length > 0) ? 'read' : result.failedPages.length ? 'failed' : 'no_text'
-      })
-    : store.saveDocumentText(id, { pageCount: d.pageCount, pages: [], failedPages: [], state: 'failed' })
+  const failed = { pageCount: d.pageCount, pages: [], failedPages: [], state: 'failed' as const }
+  let saved = false
+  try {
+    saved = result
+      ? store.saveDocumentText(id, {
+          pageCount: result.pageCount,
+          pages: result.pages.filter((p) => p.text.length > 0),
+          failedPages: result.failedPages,
+          state: result.pages.some((p) => p.text.length > 0) ? 'read' : result.failedPages.length ? 'failed' : 'no_text'
+        })
+      : store.saveDocumentText(id, failed)
+  } catch {
+    // Saving the text failed: record the reading as failed ("Read again" offers another try). If even that fails
+    // (the database was closed), the document stays 'reading' and is read again on the next start.
+    try {
+      saved = store.saveDocumentText(id, failed)
+    } catch {
+      return
+    }
+  }
   if (saved) deps.changed?.(d.profileId, id)
 }
 
 /** Documents left 'reading' by a run that closed: read them now. */
 export function recoverDocuments(store: Store, deps: DocumentDeps): void {
-  for (const d of store.documentsReading()) void enqueue(store, d.id, deps)
+  for (const d of store.documentsReading()) enqueue(store, d.id, deps).catch(() => undefined)
 }
 
 // ---------- changes ----------
@@ -298,7 +310,7 @@ export function addDocuments(store: Store, profileId: string, items: unknown, de
         throw err
       }
       outcomes.push({ kind: 'added', fileName: name, documentId: id })
-      void enqueue(store, id, deps)
+      enqueue(store, id, deps).catch(() => undefined) // readOne records its own failures
     } catch (err) {
       outcomes.push({ kind: 'failed', fileName: name, message: err instanceof Error ? err.message : 'This file could not be added.' })
     }
@@ -333,7 +345,7 @@ export function readTextAgain(store: Store, id: unknown, deps: DocumentDeps = {}
   const d = documentOf(store, id)
   if (d.textState === 'reading') throw new Error('HealthLine is still reading this document.')
   store.restartDocumentText(d.id)
-  void enqueue(store, d.id, deps)
+  enqueue(store, d.id, deps).catch(() => undefined)
   return buildDocuments(store, d.profileId)
 }
 
