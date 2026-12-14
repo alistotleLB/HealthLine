@@ -13,6 +13,7 @@ const sample = (name: string): string => resolve(ROOT, 'samples/tune', name)
 const T03 = sample('t03-qadisha-en-scan-si.pdf')
 const T08 = sample('t08-zeitoun-fr-photo.png')
 const T11 = sample('t11-qadisha-en-mixed.pdf')
+const T12_HEIC = sample('t12-hillside-en-photo-heic.heic')
 const T07A = sample('t07a-qadisha-en-original.pdf')
 const T07B = sample('t07b-qadisha-en-amended.pdf')
 const T09A = sample('t09a-qadisha-en-sameday-am.pdf')
@@ -179,6 +180,20 @@ test('Stage 2: batch import with progress, and Review of a photo', async () => {
   }
   await expect(page.locator('table.review-table').getByRole('button', { name: /^Accept / })).toHaveCount(flagged)
 
+  expect(errors).toEqual([])
+})
+
+test('Stage 2: an iPhone photo (HEIC) imports in the built app', async () => {
+  // 1.3.1: the HEIC reader was loaded by a name Node refuses at run time, so every HEIC failed in the app (unit tests
+  // resolve it differently and passed).
+  test.setTimeout(180_000)
+  const { page, errors } = L
+  await createProfile(page)
+  await dropFiles(page, [T12_HEIC])
+  await expect(finished(page)).toBeVisible({ timeout: 150_000 })
+  const item = finished(page).locator('.import-item').filter({ hasText: 't12-hillside-en-photo-heic.heic' })
+  await expect(item).toHaveAttribute('data-state', 'imported')
+  await expect(item).toContainText(/Imported: \d+ results?/)
   expect(errors).toEqual([])
 })
 
@@ -479,6 +494,13 @@ test('AI-first: a photo is read by the AI and its clear results are added automa
   await dialog.getByRole('button', { name: 'Remove result' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('table.review-table .accepted').filter({ hasText: 'Added' })).toHaveCount(added.length - 1)
+
+  // 1.3.1: Latest shows the removal at once, whichever way Review is left (here the header tab), not after a restart.
+  await page.getByRole('link', { name: 'Latest', exact: true }).click()
+  await expect(page.locator('table.results tbody tr').first()).toBeVisible()
+  await expect(page.locator('.masthead').first().getByText(new RegExp(`^${added.length - 1} lab results?$`))).toBeVisible()
+  await page.goBack()
+  await expect(page.locator('.review h1')).toContainText(/zeitoun/i)
 
   // Rows still waiting are checked, then added; the report leaves the waiting list.
   const waiting = view.rows.filter((r) => !r.added).length

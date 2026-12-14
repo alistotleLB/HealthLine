@@ -211,6 +211,14 @@ export function App() {
 
   useEffect(() => setFlash(null), [route.name])
 
+  // Review can change confirmed results (Remove on an automatically added report), so the other screens reload
+  // whenever Review is left, whichever way (Back, a header tab, Alt+Left).
+  const lastRoute = useRef(route.name)
+  useEffect(() => {
+    if (lastRoute.current === 'review' && route.name !== 'review') void reload(true)
+    lastRoute.current = route.name
+  }, [route.name, reload])
+
   // Ctrl+F: search everything from any screen (on the Search page it returns to the box).
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -228,6 +236,22 @@ export function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [go])
+
+  // Alt+Left / Alt+Right: back and forward through the screens, as in a browser (Search -> a test's history -> Back).
+  // Not while a dialog is open or from Add by hand (typed results would be left unsaved without asking), and not when
+  // a screen already used the key (e.g. Review's field keys, the timeline lanes).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
+      if (e.defaultPrevented || document.querySelector('[role="dialog"], [role="alertdialog"]')) return
+      if (window.location.hash === '#/manual') return
+      e.preventDefault()
+      if (e.key === 'ArrowLeft') window.history.back()
+      else window.history.forward()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   // ----- import -----
   const imports = useImports({ profileId: profile?.id ?? null, onChanged: () => reload(true), onOpen: () => setImportOpen(true) })

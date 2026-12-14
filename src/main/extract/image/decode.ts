@@ -56,7 +56,7 @@ let heifPromise: Promise<{ HeifDecoder: new () => { decode(b: Uint8Array): HeifI
 
 async function decodeHeic(bytes: Uint8Array): Promise<Raster> {
   // The WASM bundle carries its binary inside the script, so nothing is fetched or located at run time.
-  heifPromise ??= import('libheif-js/wasm-bundle').then((m) => ((m as { default?: unknown }).default ?? m) as never)
+  heifPromise ??= import('libheif-js/wasm-bundle.js').then((m) => ((m as { default?: unknown }).default ?? m) as never)
   const libheif = await heifPromise
   const images = new libheif.HeifDecoder().decode(bytes)
   if (!images.length) throw new ImageDecodeError('This HEIC file holds no picture.')

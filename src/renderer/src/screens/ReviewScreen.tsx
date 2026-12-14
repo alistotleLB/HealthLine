@@ -75,6 +75,11 @@ function readingWord(printed: string, iso: string): string | null {
   return null
 }
 
+/** A printed date: a calendar date (yyyy-mm-dd) is shown the app's way; anything else exactly as printed. */
+function printedDate(d: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? fmtDate(d) : d
+}
+
 export function ReviewScreen({
   reportId,
   profile,
@@ -1032,7 +1037,7 @@ export function ReviewScreen({
           <dl className="compare">
             <dt>On the report</dt>
             <dd>
-              {[view.printedPatient.name ?? 'No name printed', view.printedPatient.dateOfBirth ? `born ${fmtDate(view.printedPatient.dateOfBirth)}` : null]
+              {[view.printedPatient.name ?? 'No name printed', view.printedPatient.dateOfBirth ? `born ${printedDate(view.printedPatient.dateOfBirth)}` : null]
                 .filter(Boolean)
                 .join(', ')}
             </dd>

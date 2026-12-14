@@ -320,7 +320,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
       fileName: file?.originalName ?? null
     },
     sourceFileId: report.sourceFileId,
-    printedPatient: { name: p?.name ?? null, dateOfBirth: p?.dateOfBirth ?? null, sex: (p?.sex ?? null) as Sex | null },
+    // The birth date as a calendar date when it was read unambiguously, otherwise the text as printed.
+    printedPatient: { name: p?.name ?? null, dateOfBirth: p?.dobIso?.slice(0, 10) ?? p?.dateOfBirth ?? null, sex: (p?.sex ?? null) as Sex | null },
     patientWarning: report.status === 'pending_review' ? patientWarning(profile, report.extract) : null,
     dateQuestions,
     rows,

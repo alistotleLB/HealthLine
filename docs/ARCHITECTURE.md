@@ -33,6 +33,9 @@ file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or 
   - Scanned PDF pages (the page's picture is taken from pdf.js's operator list) and photos (JPG, PNG, HEIC via
     jpeg-js, pngjs, libheif-js): straightened, then read by local OCR. Coordinates are pixels of the straightened
     page picture, which is stored as a PNG and shown on Review (boxes are fractions of it).
+    libheif-js is loaded as `libheif-js/wasm-bundle.js` with the extension: the built app's dynamic `import()` uses
+    Node's ESM rules, which refuse the bare subpath (vitest resolved it, so until 1.3.1 every HEIC failed only in the
+    app). Stage 2's e2e imports a HEIC through the built app.
 
 ### Straightening (`src/main/extract/image/`)
 
@@ -496,6 +499,11 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   box opens the Search page; later letters typed before it has opened replace the address (`location.replace`)
   and the page adopts them, so no keystroke is lost. Hidden on the Search page. Ctrl+F (App) opens Search from any
   screen, or returns to its box; it does nothing while a dialog is open or on Add by hand (unsaved rows).
+  Alt+Left / Alt+Right (App, 1.3.1) are history back/forward over the hash routes, with the same exceptions, and
+  not when a screen already used the key (`defaultPrevented`, e.g. Review's field keys). Leaving Review by any route
+  reloads the other screens' data, because Remove on an automatically added report changes confirmed results.
+  Review's "Is this report yours?" shows the printed birth date as a date when it was read unambiguously
+  (`dobIso`), otherwise exactly as printed (it used to format the printed text as if it were ISO: "1 Jan 0").
 
 ## Visit report (Stage 6 part 5; Ali N-028, direction A "Checklist beside page")
 

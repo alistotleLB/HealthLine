@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.1 (14 Dec 2026)
+
+- iPhone photos: lab reports photographed on an iPhone (HEIC) now import.
+- Back and forward: Alt+Left and Alt+Right move between the screens you visited.
+- General performance and stability improvements.
+
 ## 1.3.0 (14 Dec 2026)
 
 - Welcome: HealthLine asks your name, date of birth and sex when you first open it.
