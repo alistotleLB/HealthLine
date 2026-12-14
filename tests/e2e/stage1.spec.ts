@@ -171,7 +171,7 @@ test('Stage 1: import, review, history, source page and AI summary', async () =>
   const patient = page.getByRole('alertdialog', { name: 'Is this report yours?' })
   await expect(patient).toBeVisible()
   await expect(patient).toContainText('Nour Haddad')
-  // 1.3.1: the printed birth date (25/09/1987) shows as a date, not "1 Jan 0".
+  // 1.3.0: the printed birth date (25/09/1987) shows as a date, not "1 Jan 0".
   await expect(patient).toContainText('born 25 Sep 1987')
   await patient.getByRole('button', { name: 'Cancel' }).click()
   await expect(patient).toHaveCount(0)

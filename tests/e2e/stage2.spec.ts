@@ -184,7 +184,7 @@ test('Stage 2: batch import with progress, and Review of a photo', async () => {
 })
 
 test('Stage 2: an iPhone photo (HEIC) imports in the built app', async () => {
-  // 1.3.1: the HEIC reader was loaded by a name Node refuses at run time, so every HEIC failed in the app (unit tests
+  // 1.3.0: the HEIC reader was loaded by a name Node refuses at run time, so every HEIC failed in the app (unit tests
   // resolve it differently and passed).
   test.setTimeout(180_000)
   const { page, errors } = L
@@ -495,7 +495,7 @@ test('AI-first: a photo is read by the AI and its clear results are added automa
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('table.review-table .accepted').filter({ hasText: 'Added' })).toHaveCount(added.length - 1)
 
-  // 1.3.1: Latest shows the removal at once, whichever way Review is left (here the header tab), not after a restart.
+  // 1.3.0: Latest shows the removal at once, whichever way Review is left (here the header tab), not after a restart.
   await page.getByRole('link', { name: 'Latest', exact: true }).click()
   await expect(page.locator('table.results tbody tr').first()).toBeVisible()
   await expect(page.locator('.masthead').first().getByText(new RegExp(`^${added.length - 1} lab results?$`))).toBeVisible()

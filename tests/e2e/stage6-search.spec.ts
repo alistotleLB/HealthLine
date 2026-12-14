@@ -70,7 +70,7 @@ test('Stage 6: search across everything finds results, timeline entries and docu
   await expect(page.locator('.sr-row').first()).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/#\/history\/vitamin-d$/)
-  // 1.3.1: Alt+Left is Back, as the checklist promised (it did nothing before).
+  // 1.3.0: Alt+Left is Back, as the checklist promised (it did nothing before).
   await page.keyboard.press('Alt+ArrowLeft')
   await expect(page).toHaveURL(/#\/search/)
   await expect(page.locator('#search-page-input')).toHaveValue('vitamin d')
