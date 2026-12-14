@@ -48,7 +48,19 @@ async function defaultDeps(): Promise<AiCheckDeps> {
   return { pageReadings: pages.pageReadings, pageImagePng: pages.pageImagePng }
 }
 
-export async function runAiCheck(store: Store, ai: AiCheckAi, reportId: string, deps?: AiCheckDeps): Promise<void> {
+/** Checks running now, by report: a second request (Review's "Check with AI" during import's own check) joins it. */
+const running = new Map<string, Promise<void>>()
+
+/** Runs the AI check of one report, or joins the one already running for it, so a report is never paid for twice at once (A17). */
+export function runAiCheck(store: Store, ai: AiCheckAi, reportId: string, deps?: AiCheckDeps): Promise<void> {
+  const now = running.get(reportId)
+  if (now) return now
+  const p = runAiCheckOnce(store, ai, reportId, deps).finally(() => running.delete(reportId))
+  running.set(reportId, p)
+  return p
+}
+
+async function runAiCheckOnce(store: Store, ai: AiCheckAi, reportId: string, deps?: AiCheckDeps): Promise<void> {
   const report = store.getReport(reportId)
   if (!report) throw new Error('Report not found.')
   // A confirmed or replaced report is never changed by a check.

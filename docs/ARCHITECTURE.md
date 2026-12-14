@@ -7,8 +7,9 @@ commit as the code it describes.
 
 ```
 file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or straighten + OCR)
-  scans/photos, AI on:  AI rows reading (services/airead.ts) -> checks + silent OCR check -> save -> automatic adding
+  scans/photos, AI on:  AI rows reading (services/airead.ts) -> checks + silent OCR check -> save -> unread lines -> automatic adding
   AI off or failed:     table reader (readReport) -> cross-check -> save -> unread lines -> AI check when a key is set
+                        (not when the AI reading itself was paid for and failed: AI check 'failed', Review offers it)
   text PDFs:            table reader (readReport) -> save
 ```
 
@@ -117,12 +118,25 @@ When the AI is on (a key in Settings, or the stand-in in tests), every scanned o
 AI rows reading below; it is the reading. OCR, already run by readDocument, stays silent: it gives the report
 details (lab, patient, dates, accession; `detailsOf`), the patient lines blanked before sending, and the loose
 check of each row (`ai/ocr-check.ts` `ocrCheck`: OCR does not show the AI's value, comparator or unit on that line
--> a "check" issue, never named as OCR). `extract/index.ts` `checkReadRows` gives each AI row the table reader's
+-> a "check" issue, never named as OCR). When OCR clearly reads (confidence >= `CLEAR`) a different number or
+comparator in the value's own box, the row is always doubted, even if the AI's number appears elsewhere on the line
+as the previous result or a range bound (audit A2, 2026-12-13). `extract/index.ts` `checkReadRows` gives each AI row the table reader's
 checks (test match, unit, range, plausibility, decimals, flag; "?" anywhere is a check). Printed-text pages of a
 mixed PDF keep the PDF text reader's rows. Any failure (AI off, offline, bad answer, no rows) returns null and the
 import keeps the OCR path exactly as before (`HEALTHLINE_AI_STANDIN_ROWS=off` makes the stand-in refuse, for
-tests of that path). AI-first reports store `extract.aiFirst`, AI check state `done`, rows read by `vision`, and
-no unread lines; "Check with AI" (the old cross-check) never runs on them.
+tests of that path). AI-first reports store `extract.aiFirst`, AI check state `done` and rows read by `vision`;
+"Check with AI" (the old cross-check) never runs on them. The N-014 unread-line check runs on them too (audit A6):
+printed lines with a number that no AI row (current or previous) covers are stored and outlined on Review, so a row
+or a whole page the model missed is never silently left out.
+
+AI spend is bounded (audit A17): a file of more than `MAX_PAGES` (20, `services/import.ts`) pages is refused
+before its first page is read, with a plain per-file message (the reader reports the page count first; import
+aborts it there). When the model was asked at least once and its reading still cannot be used (a page failed,
+offline, a bad answer, no current rows), `aiFirstReport` reports it through `onMiss`: import keeps the OCR reading
+but does not start the paid AI cross-check; it records the AI check as `failed` (`not_run` when the key was turned
+off) with a plain sentence, and Review offers "Check with AI". AI off before anything was sent still runs the
+cross-check as before (it costs nothing then). `aicheck.ts` `runAiCheck` runs one check per report at a time: a
+second request while one runs (Review's "Check with AI" during import's own check) joins the running one.
 
 Report details (0.4.1, `airead.ts` `mergeDetails`): the same AI call also returns `details` (lab name, collected,
 reported), each copied exactly as printed; the birth date and name are painted out and never asked for. HealthLine's
@@ -140,8 +154,9 @@ returns no details.
 ### Automatic adding (N-018, `services/autoadd.ts`)
 
 After an AI-first import, a row is clear when it has a test, a value and no issue of any kind. If the report
-itself needs no answer (not someone else's, no date to choose, not an amendment, no possible duplicate, no
-missing pages: `holdReason`), the report is confirmed with only its clear rows (`store.confirmReportRows`);
+itself needs no answer (not someone else's, a patient name or birth date read at all, no unanswered unread lines,
+no date to choose, not an amendment, no possible duplicate, no missing pages: `holdReason`; the patient and
+unread-line holds came from audit A7 and A6), the report is confirmed with only its clear rows (`store.confirmReportRows`);
 flagged rows stay `pending` inside the confirmed report ("waiting"), listed on Latest's waiting list
 (`listReportsWithWaitingRows`), and Review adds them once checked ("Add checked rows", `confirmWaitingRows`).
 Otherwise the report waits whole with its clear rows already accepted. Every row can be corrected or removed

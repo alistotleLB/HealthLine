@@ -21,7 +21,7 @@ const UNITISH = /\/|%|^(fl|pg|ui|iu|u|g|mg|meq|mmol|sec|s|ratio)$/i
 export const CLEAR = 0.9
 
 export interface OcrCheckResult {
-  /** OCR clearly reads a different number or unit there. */
+  /** OCR clearly reads a different number, comparator or unit there (even when the AI's number is elsewhere on the line). */
   strict: boolean
   /** Any doubt: OCR read nothing there, not the same value, another comparator, or the unit is not on the line. */
   loose: boolean
@@ -76,9 +76,10 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
   const valueOnLine = onLine(row.value, line)
   const clear = atValue.length > 0 && atValue.every((i) => (i.conf ?? 0) >= CLEAR)
 
-  // Strict value: OCR clearly reads a different number at the value's place, and the AI's value is not on the line.
+  // Strict value: OCR clearly reads a different number (or comparator) at the value's place. Whatever else the line
+  // prints does not count: the AI's number may be the previous result or a range bound on the same line (audit A2).
   let strict = false
-  if (clear && ocr && !valueOnLine && (!ai || ocr.number.value !== ai.number.value)) {
+  if (clear && ocr && (!ai || ocr.number.value !== ai.number.value || ocr.number.comparator !== ai.number.comparator)) {
     strict = true
     why.push(`value: OCR ${ocr.numberText}`)
   }
@@ -96,7 +97,9 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
 
   // Loose: any doubt at all.
   let loose = strict
-  if (!atValue.length) {
+  if (strict && why.some((w) => w.startsWith('value'))) {
+    // Already doubted: OCR clearly reads another value there.
+  } else if (!atValue.length) {
     loose = true
     why.push('loose: OCR read nothing there')
   } else if (!valueOnLine) {

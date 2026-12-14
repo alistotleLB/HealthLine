@@ -1,7 +1,8 @@
 // Automatic adding (N-018): after an AI-first import of a scan or photo, rows with nothing to check are added to
 // the record at once; rows with any flag wait on Review. Only when the report itself needs no answer: a report
-// that may be someone else's, has a date to choose, amends another, may repeat results already here, or misses
-// pages waits whole on Review as before, with its clear rows already accepted. Every added result stays linked
+// that may be someone else's (or names no patient at all), has a date to choose, amends another, may repeat results
+// already here, misses pages, or has printed lines with a number that no row covers (N-014) waits whole on Review as
+// before, with its clear rows already accepted. Every added result stays linked
 // to its page and can be corrected or removed on Review.
 import type { Store, StoredResult } from '../db/store'
 import { findDuplicates } from './duplicates'
@@ -34,6 +35,11 @@ export function holdReason(store: Store, reportId: string, failedPages: number[]
   if (report.supersedesReportId || report.extract?.amended) return 'amended report'
   if (store.listDateQuestions(reportId).some((q) => !q.answer)) return 'date to check'
   if (patientWarning(profile, report.extract)) return 'patient to check'
+  // Nothing read to say whose report it is (audit A7): Ali checks it is his before anything is added.
+  const printed = report.extract?.printedPatient
+  if (!printed?.name?.trim() && !printed?.dateOfBirth?.trim() && !printed?.dobIso) return 'patient to check'
+  // Printed lines the AI reading did not cover (audit A6): a missed row is never silently left out.
+  if (store.listUnreadLines(reportId).some((l) => l.answer === null)) return 'lines to check'
   if (findDuplicates(store, report.profileId, reportId).length > 0) return 'possible duplicate'
   return null
 }
