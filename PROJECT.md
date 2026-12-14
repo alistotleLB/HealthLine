@@ -9,10 +9,10 @@ A Windows desktop app for Ali's personal medical records, with blood work at the
 ## Current state            (rewritten every session, 15 lines max)
 Works:   1.1.1 RELEASED 2026-12-14 (https://github.com/alistotleLB/HealthLine/releases/tag/v1.1.1): all technical-audit fixes and the 8 Sol-review fixes. Earlier public releases 1.0.0 and 1.0.1 (2026-12-13). Repo public, MIT; README with download button, 8 screenshots (`npm run readme-shots`, docs/img), LICENSE, docs/DEVELOPING.md. Download files have no version in the name (HealthLine-Setup.exe, HealthLine-Portable.exe).
 Update feed checked for 1.1.1: releases/latest/download/latest.yml says 1.1.1 and its sha512 matches the installer; the download button link serves the 1.1.1 installer (182.6 MB).
-1.1.2 BUILT, NOT COMMITTED (2026-12-14): the two open Sol findings fixed (final privacy check uses every blanking rule + phone numbers; number guard checks numbers used as changes).
+1.1.2 COMMITTED (2722210, 2026-12-14), not released: the two open Sol findings fixed (final privacy check uses every blanking rule + phone numbers; number guard checks numbers used as changes).
 Broken:  nothing failing: typecheck 0, unit 955 (37 opt-in skipped), e2e 47 passed (2 opt-in skipped) on 1.1.2 (2026-12-14).
 Not checked: an installed older copy offering 1.1.1 and Restart to update (Ali's checklist); the 1.1.1 fixes by a person; everything in 0.15.0 and 0.14.0 by Ali; restore on a real second computer; installers not code-signed (SmartScreen warns).
-Next:    Ali's yes to commit 1.1.2; Ali's 1.1.1 checklist (Handoff). Then: A30 code signing if Ali wants to pay for it.
+Next:    Release 1.1.2 when Ali says so; Ali's 1.1.1 checklist (Handoff). Then: A30 code signing if Ali wants to pay for it.
 Waiting on Ali: 1.1.1 checklist; 1.0.1 checklist; 0.15.0 and 0.14.0 checklists; 0.13.0, 0.12.0 + 0.12.1 checklists; 0.11.0 - 0.6.0 checklist results.
 
 ## Ali's goals              (his exact words, dated; never reworded)
@@ -344,7 +344,7 @@ CHANGED   src/main/ai/guard.ts (AllowedNumbers with .changes, changesIn; numbers
 TESTS     typecheck 0, unit 955 (37 skipped; redaction on real samples PASS, 354 s), e2e 47 passed (2 skipped). Saved real-AI answers (.test-data/stage5-real) hold no change phrases, so nothing there would now be dropped.
 OPEN      A30 code signing (Ali's call). Not checked with the real API: whether real Explain/Ask answers lose sentences under the change rule (would cost ~$0.50). Restore's 'saved during the safety copy' stop is unit-tested only. e2e regenerates docs/screenshots: restore them with git checkout before committing.
 CHECKLIST for Ali (installed HealthLine): 1. Open the installed app -> within a minute the header says an update is ready (1.1.1). 2. Click See what's new -> the 4 items plus the general line show. 3. Click Restart to update -> it reopens as 1.1.1 and What's new shows once. Then, on a demo/test profile: 4. Timeline -> open a report -> Delete report -> the app's own confirm; confirm -> report and results gone. 5. Add a result by hand with 1,200 -> asked whether 1200 or 1.2. 6. Import a report with no collection date -> Review asks for it, report date offered first, a future date refused.
-NEXT      Ali's yes to commit 1.1.2 (and whether to release it).
+NEXT      Release 1.1.2 when Ali says so (desktop-release skill); Ali's 1.1.1 checklist.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -395,3 +395,4 @@ NEXT      Ali's yes to commit 1.1.2 (and whether to release it).
 - 2026-12-14 Ali: "use Sol on high". Codex gpt-6.2-sol high reviewed the merge: 10 findings, 8 confirmed and, with Ali's "Fix all 8", fixed as 1.1.1 with tests (restore stops if anything was saved during the safety copy; one confirmed report per amendment family; delete brings back the other confirmed amendment and removes its AI outputs; "skip new" forgotten when the existing result changes; offered future dates refused; "> <40" refused; tiny chart steps labelled). 2 not fixed (privacy second pass, number guard meaning). Tests: typecheck 0, unit 947 (37 skipped), e2e 47 passed (2 skipped).
 - 2026-12-14 Ali: "Yes, release it", "simplify them" (release words), "Ship it". Tests before release: typecheck 0, unit 947 (37 skipped), e2e 47 passed (2 skipped). Published v1.1.1 (Setup 182.6 MB, Portable 156.4 MB, smaller than 1.0.x: 206.8/180.5) with gh release create --publish never route; first try with a short commit id got HTTP 422 (target_commitish needs the full id), nothing was created. Live latest.yml sha512 matches. Not checked: an installed copy updating to 1.1.1; Ali has not run the 1.1.1 fix checklist.
 - 2026-12-14 Ali: "Fix them as 1.1.2". The two open Sol findings fixed: final privacy check now uses every first-pass blanking rule plus international phone numbers and runs without a known name/birth date; number guard requires numbers used as changes to be HealthLine's own changes. Tests: typecheck 0, unit 955 (37 skipped), e2e 47 passed (2 skipped). Not committed.
+- 2026-12-14 Ali: "yes". 1.1.2 committed (2722210). Not pushed or released.
