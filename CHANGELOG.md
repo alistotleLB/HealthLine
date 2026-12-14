@@ -1,15 +1,15 @@
 # Changelog
 
-## 1.1.1 (unreleased)
+## 1.1.1 (14 Dec 2026)
 
 - General performance and stability improvements.
 
-## 1.1.0 (unreleased)
+## 1.1.0 (released with 1.1.1)
 
-- Delete report: remove a whole report you added by mistake, from the Timeline or Search.
-- Dates: a report dated in the future or missing its collection date is asked about, with a box to type the date.
-- Numbers you type: a number that could be read two ways, like 1,200, is asked about instead of guessed.
-- Safer adding: fewer results are added without you checking them when something looks unusual.
+- Delete report: remove a report you added by mistake.
+- Dates: HealthLine asks when a report's date is missing or in the future.
+- Numbers: HealthLine asks when a number like 1,200 could mean two things.
+- Safer adding: unusual results wait for you to check them.
 - General performance and stability improvements.
 
 ## 1.0.1 (13 Dec 2026)
