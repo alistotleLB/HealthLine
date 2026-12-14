@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+- Delete report: remove a whole report you added by mistake, from the Timeline or Search.
+- Dates: a report dated in the future or missing its collection date is asked about, with a box to type the date.
+- Numbers you type: a number that could be read two ways, like 1,200, is asked about instead of guessed.
+- Safer adding: fewer results are added without you checking them when something looks unusual.
+- General performance and stability improvements.
+
 ## 1.0.1 (13 Dec 2026)
 
 - General performance and stability improvements.
