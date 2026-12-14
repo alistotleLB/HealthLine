@@ -20,6 +20,19 @@ export function numbersIn(text: string): number[] {
 /** Every number found anywhere in the input: numeric fields (and their absolute values) and digits inside text
  *  such as dates ("2026-05-12" gives 2026, 5 and 12) or printed values ("<0.01"). */
 export function allowedNumbers(input: unknown): Set<number> {
+  return collect(input, false)
+}
+
+/** Keys that hold HealthLine's own ids (resultId, entryIds, a finding's key...): never shown, so never a source. */
+const ID_KEY = /^(id|key)$|Ids?$/
+
+/** Like allowedNumbers, but digits inside ids (random UUIDs, entry keys) are not counted: the scoped checks below
+ *  use it so that a stray digit run in an id never lets a number through. */
+export function recordNumbers(input: unknown): Set<number> {
+  return collect(input, true)
+}
+
+function collect(input: unknown, skipIds: boolean): Set<number> {
   const set = new Set<number>()
   const walk = (v: unknown): void => {
     if (typeof v === 'number') {
@@ -32,11 +45,20 @@ export function allowedNumbers(input: unknown): Set<number> {
     } else if (Array.isArray(v)) {
       for (const x of v) walk(x)
     } else if (v && typeof v === 'object') {
-      for (const x of Object.values(v as Record<string, unknown>)) walk(x)
+      for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (!skipIds || !ID_KEY.test(k)) walk(x)
     }
   }
   walk(input)
   return set
+}
+
+/** A finding's own wording and counts for a sentence that cites some of its results. The wording also prints values
+ *  of the finding's results ("rose from 100 to 120"); a value of a result the sentence does not cite is left out,
+ *  so it can only be stated by citing that result too (audit A12). */
+export function findingNumbers(finding: unknown, uncitedValues: Set<number>): Set<number> {
+  const out = new Set<number>()
+  for (const n of recordNumbers(finding)) if (!uncitedValues.has(n)) out.add(n)
+  return out
 }
 
 /** Small counting words the prompts allow as digits too ("2 results"), and ordinary list numbers. */

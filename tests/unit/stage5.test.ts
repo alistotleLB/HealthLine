@@ -503,3 +503,47 @@ describe('Ask my records: timeline (Stage 6)', () => {
   })
 })
 
+
+// Audit A12 (2026-12-13): a number must belong to the result the sentence cites, not to any result of the same test.
+describe('Ask my records: numbers belong to the cited result', () => {
+  const recs = {
+    today: '2026-12-13',
+    person: { ageYears: 42, sex: 'male' },
+    reports: [
+      { reportId: 'rep-a', collectedOn: '2025-05-02', labName: 'Lab' },
+      { reportId: 'rep-b', collectedOn: '2026-11-28', labName: 'Lab' }
+    ],
+    tests: [
+      {
+        testId: 'ldl',
+        testName: 'LDL cholesterol',
+        unit: 'mg/dL',
+        counts: { results: 3, high: 3, low: 0, outOfRange: 3, inRange: 0 },
+        results: [
+          { resultId: 'ldl-a', reportId: 'rep-a', collectedOn: '2025-05-02', value: '100', unit: 'mg/dL', labRange: '<130', status: 'normal', labFlag: null },
+          { resultId: 'ldl-b', reportId: 'rep-b', collectedOn: '2026-11-28', value: '120', unit: 'mg/dL', labRange: '<130', status: 'normal', labFlag: null }
+        ]
+      }
+    ],
+    findings: [{ key: 'f1', label: 'Changed', testName: 'LDL cholesterol', appWording: 'LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', resultIds: ['ldl-a', 'ldl-b'], results: 2, months: 18 }],
+    timeline: { medicines: [], entries: [] }
+  }
+  const ids = new Set(['ldl-a', 'ldl-b'])
+  const keep = (text: string, evidence: string[]) => checkAnswer({ answerable: true, sentences: [{ text, evidence }], showResults: [] }, ids, recs).sentences.length === 1
+
+  it('drops a value taken from another result of the same test', () => {
+    expect(keep('Your latest LDL cholesterol was 100 mg/dL on 28 Nov 2026.', ['ldl-b'])).toBe(false)
+    expect(keep('Your latest LDL cholesterol was 120 mg/dL on 28 Nov 2026.', ['ldl-b'])).toBe(true)
+    expect(keep('Your LDL cholesterol was 100 mg/dL on 2 May 2025 and 120 mg/dL on 28 Nov 2026.', ['ldl-a', 'ldl-b'])).toBe(true)
+  })
+
+  it('keeps ranges, dates, counts and the app\'s own wording that are not other results\' values', () => {
+    expect(keep('It was 120 mg/dL, below the lab limit of 130.', ['ldl-b'])).toBe(true)
+    expect(keep('LDL cholesterol was tested 3 times, first on 2 May 2025.', ['ldl-b'])).toBe(true)
+    expect(keep('You are 42 and this result is from 28 Nov 2026.', ['ldl-b'])).toBe(true)
+    expect(keep('LDL cholesterol rose over 18 months.', ['ldl-b'])).toBe(true)
+    // The finding's wording holds 100, but the sentence cites only the 120 result.
+    expect(keep('LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', ['ldl-b'])).toBe(false)
+    expect(keep('LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', ['ldl-a', 'ldl-b'])).toBe(true)
+  })
+})

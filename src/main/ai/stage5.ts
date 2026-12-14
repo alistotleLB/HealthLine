@@ -9,7 +9,7 @@ import { buildFindings, humanDate, valueText } from '../services/findings'
 import { CALC_PREFIX, deriveAll } from '../services/derived'
 import { buildTestHistory } from '../services/history'
 import { buildTimeline } from '../services/timeline'
-import { allowedNumbers, numbersAllowed } from './guard'
+import { allowedNumbers, findingNumbers, numbersAllowed, recordNumbers } from './guard'
 
 export const REVIEW_SCHEMA = 'healthline.ai.history_review'
 export const ASK_SCHEMA = 'healthline.ai.ask'
@@ -394,9 +394,20 @@ export const CANT_ANSWER = "Your records in HealthLine don't show this. It may b
 
 const straight = (t: string): string => t.replace(/[\u2018\u2019]/g, "'")
 
-/** Per id, the part of the records a sentence citing it may take numbers from: a result's whole test (its results,
- *  counts, unit) and the findings that use it; a timeline entry and, for a medicine, its doses. */
-function evidenceScopes(records: Record<string, unknown>): { scope: Map<string, unknown[]>; base: unknown; medicineNames: string[]; causalKinds: Set<string> } {
+interface Scopes {
+  scope: Map<string, unknown[]>
+  base: unknown
+  /** Each result's printed value, by result id. */
+  values: Map<string, unknown>
+  findings: { resultIds?: unknown[] }[]
+  medicineNames: string[]
+  causalKinds: Set<string>
+}
+
+/** Per id, the part of the records a sentence citing it may take numbers from: a result's own row and its test's
+ *  name, unit, formula and counts (never another result's value: audit A12); a timeline entry and, for a medicine,
+ *  its doses. Findings are added per sentence (citedNumbers). */
+function evidenceScopes(records: Record<string, unknown>): Scopes {
   const scope = new Map<string, unknown[]>()
   const add = (id: unknown, part: unknown): void => {
     if (typeof id !== 'string') return
@@ -404,9 +415,18 @@ function evidenceScopes(records: Record<string, unknown>): { scope: Map<string, 
     list.push(part)
     scope.set(id, list)
   }
-  type T = { results?: { resultId?: unknown }[]; notCompared?: { resultId?: unknown }[] }
-  for (const t of (Array.isArray(records.tests) ? records.tests : []) as T[]) for (const r of [...(t.results ?? []), ...(t.notCompared ?? [])]) add(r.resultId, t)
-  for (const f of (Array.isArray(records.findings) ? records.findings : []) as { resultIds?: unknown[] }[]) for (const id of f.resultIds ?? []) add(id, f)
+  type Row = { resultId?: unknown; value?: unknown }
+  type T = { results?: Row[]; notCompared?: Row[] } & Record<string, unknown>
+  const values = new Map<string, unknown>()
+  for (const t of (Array.isArray(records.tests) ? records.tests : []) as T[]) {
+    const { results, notCompared, ...meta } = t
+    for (const r of [...(results ?? []), ...(notCompared ?? [])]) {
+      add(r.resultId, meta)
+      add(r.resultId, r)
+      if (typeof r.resultId === 'string') values.set(r.resultId, r.value)
+    }
+  }
+  const findings = (Array.isArray(records.findings) ? records.findings : []) as { resultIds?: unknown[] }[]
   const tl = (records.timeline ?? {}) as { entries?: { entryId?: unknown; kind?: unknown }[]; medicines?: { name?: unknown; entryIds?: unknown[] }[] }
   const causalKinds = new Set<string>()
   for (const e of tl.entries ?? []) {
@@ -416,7 +436,22 @@ function evidenceScopes(records: Record<string, unknown>): { scope: Map<string, 
   for (const m of tl.medicines ?? []) for (const id of m.entryIds ?? []) add(id, m)
   const medicineNames = (tl.medicines ?? []).map((m) => (typeof m.name === 'string' ? m.name.trim().toLowerCase() : '')).filter((n) => n.length >= 3)
   // Always usable: today, the person's age, and the lab report dates.
-  return { scope, base: { today: records.today, person: records.person, reports: records.reports }, medicineNames, causalKinds }
+  return { scope, base: { today: records.today, person: records.person, reports: records.reports }, values, findings, medicineNames, causalKinds }
+}
+
+/** The numbers a sentence citing these ids may use: what each id's scope holds, today, the age and report dates,
+ *  and the wording and counts of the findings that use a cited result, less the values of the finding's results
+ *  the sentence does not cite. */
+function citedNumbers(ids: string[], s: Scopes): Set<number> {
+  const allowed = recordNumbers([s.base, ...ids.flatMap((id) => s.scope.get(id) ?? [])])
+  const cited = new Set(ids)
+  for (const f of s.findings) {
+    const own = (f.resultIds ?? []).filter((id): id is string => typeof id === 'string')
+    if (!own.some((id) => cited.has(id))) continue
+    const uncited = recordNumbers(own.filter((id) => !cited.has(id)).map((id) => s.values.get(id)))
+    for (const n of findingNumbers(f, uncited)) allowed.add(n)
+  }
+  return allowed
 }
 
 /** Keeps only sentences whose every evidence id is a given result or timeline entry, whose numbers are in the
@@ -429,7 +464,8 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
   // Numbers must come from the records as they are now, never from an earlier answer in the conversation, and
   // never from the person's question ("Was my LDL 200?" must not let "Your LDL was 200" through).
   const { earlier: _earlier, question, ...records } = (input ?? {}) as Record<string, unknown>
-  const { scope, base, medicineNames, causalKinds } = evidenceScopes(records)
+  const scopes = evidenceScopes(records)
+  const { medicineNames, causalKinds } = scopes
   // A "can't answer" sentence may repeat the question's own numbers ("no reports from 2015") and nothing else.
   const fromQuestion = allowedNumbers({ question: typeof question === 'string' ? question : '' })
   const sentences: CheckedAnswer['sentences'] = []
@@ -448,7 +484,7 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
       else refusalRejected = true
       continue
     }
-    if (!numbersAllowed(text, allowedNumbers([base, ...ids.flatMap((id) => scope.get(id) ?? [])]))) continue
+    if (!numbersAllowed(text, citedNumbers(ids, scopes))) continue
     const lower = plain.toLowerCase()
     const aboutCause = ids.some((id) => causalKinds.has(id)) || medicineNames.some((n) => lower.includes(n))
     if (aboutCause && CAUSAL.test(plain)) continue

@@ -28,6 +28,70 @@ export class MemoryCredentialStore implements CredentialStore {
   }
 }
 
+/**
+ * Remembers, in this process's memory only, what another store answered, so status checks and AI calls do not start
+ * PowerShell each time (audit A16). Saving or removing the key through it updates the remembered answer; a failed
+ * read is not remembered (the next call asks again), and a failed save or removal forgets it. A key changed outside
+ * HealthLine (in Windows Credential Manager itself) is seen after a restart. Never written anywhere or logged.
+ */
+export class CachedCredentialStore implements CredentialStore {
+  private known = false
+  private secret: string | null = null
+  private pending: Promise<string | null> | null = null
+  /** Bumped on every save or removal, so a read that started before one never overwrites its result. */
+  private generation = 0
+
+  constructor(private readonly inner: CredentialStore) {}
+
+  async get(): Promise<string | null> {
+    if (this.known) return this.secret
+    if (!this.pending) {
+      const gen = this.generation
+      const read = this.inner.get().then((v) => {
+        if (gen === this.generation) {
+          this.secret = v
+          this.known = true
+        }
+        return v
+      })
+      this.pending = read
+      // Cleared on either outcome; a rejection is still delivered to the callers awaiting `read`.
+      read.then(
+        () => this.forgetPending(read),
+        () => this.forgetPending(read)
+      )
+    }
+    return this.pending
+  }
+
+  private forgetPending(p: Promise<string | null>): void {
+    if (this.pending === p) this.pending = null
+  }
+
+  async set(secret: string): Promise<void> {
+    this.invalidate()
+    await this.inner.set(secret)
+    this.invalidate()
+    this.secret = secret
+    this.known = true
+  }
+
+  async clear(): Promise<void> {
+    this.invalidate()
+    await this.inner.clear()
+    this.invalidate()
+    this.secret = null
+    this.known = true
+  }
+
+  private invalidate(): void {
+    this.generation++
+    this.known = false
+    this.secret = null
+    this.pending = null
+  }
+}
+
 // The C# shim. The secret travels only through stdin and stdout of the child process.
 const CRED_CS = `
 using System;

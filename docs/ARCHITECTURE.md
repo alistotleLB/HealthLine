@@ -200,9 +200,11 @@ separate columns ("CLIENT Rami Haddad ... OBTAINED Nov 20, 2026 09:12"), a colum
 personal (no name word, no birth date or birth year, no personal label, not the value of a label just before it) stays
 visible, so the model can read the collection and report dates. Only when the patient's birth date is known; with no
 birth date to tell it apart, the whole line is painted as before. The rest of the line is painted in runs.
-Last guard (`vision-rows.ts` `verifyBlanked`): the exact image to send is read again by local OCR; any word still
+Last guard (`vision.ts` `verifyPngBlanked`, used by both AI readings: `visionReadRows` through `verifyBlanked`, and
+"Check with AI" `visionRead` since audit A14): the exact image to send is read again by local OCR; any word still
 printing the name, or a birth-date line, is painted and the image read again (up to two rounds). If it cannot be
-made clean the page is not sent (the OCR path takes over). It caught Latin "(Nour Haddad)" on the Arabic photo h05.
+made clean, or OCR cannot read it, the page is not sent (VisionError, "could not be prepared"; the OCR path takes
+over, or Check with AI fails with that message). It caught Latin "(Nour Haddad)" on the Arabic photo h05.
 Checked on every scanned and photographed sample, h11 sideways and tilted included
 (`tests/unit/vision-redaction.test.ts`): OCR of the image actually sent finds no name or birth date, and no truth
 value is painted over.
@@ -309,7 +311,22 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   always allowed). Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker. Review my
   history and Questions for my doctor check each sentence against its own finding only (that finding's wording,
   counts and evidence, plus today, age and basedOn; `stage5.ts findingScopes`), so a sentence cannot borrow
-  another finding's value. Ask my records does the same per cited result or entry.
+  another finding's value.
+- Numbers belong to the cited result (audit A12, 2026-12-13): Explain this report (`service.ts claimScopes`) and
+  Ask my records (`stage5.ts evidenceScopes` + `citedNumbers`) allow, per cited result, only that result's own row
+  (value, unit, lab range, printed value, date), its test's name, unit, formula and the app's calculations on it
+  (counts, change from previous, rate, pattern), values HealthLine calculated from it, and its critical flag; plus,
+  for any sentence, today, the person's age and the report dates. A finding that uses a cited result adds its
+  wording and counts, less the values of the finding's results the sentence does not cite. So "Your latest LDL was
+  100" citing the 120 result is dropped; stating both needs both cited. Timeline entries keep their own scope
+  (entry, medicine doses). Digits inside ids (`resultId`, `entryIds`, a finding's `key`) never count
+  (`recordNumbers`).
+- The API key (`credentials.ts`): stored in Windows Credential Manager through a PowerShell call. The AI service
+  wraps that store in `CachedCredentialStore` (audit A16): the first status check or call reads it once, and the
+  answer (key or no key) is kept in the main process's memory only, never written, logged or sent to the renderer.
+  Saving or removing the key in Settings updates it; a failed read is not kept (the next check asks again); a key
+  changed outside HealthLine is seen after a restart. `ai.status()` went from about 330-370 ms per call (a PowerShell
+  start and C# compile each time) to about 0 ms after the first, measured with no key stored.
 - `src/main/ai/stage5.ts`: prompts, output schemas, input builders and checkers for Review my history, Questions for
   my doctor and Ask my records. `stage5-service.ts` calls the model through the one interface and saves outputs.
 - Ask my records: input is every confirmed result grouped by test (display units, counts) plus findings; a
