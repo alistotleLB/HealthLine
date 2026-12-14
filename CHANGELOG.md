@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.1.2 (unreleased)
+## 1.1.2 (14 Dec 2026)
 
 - General performance and stability improvements.
 
