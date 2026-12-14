@@ -87,7 +87,7 @@ function drawOf(report: Pick<StoredReport, 'collectedAt' | 'accession'>, r: Pick
 
 /**
  * Possible-duplicate questions for a report. While it waits for review every row is compared with the profile's
- * confirmed results (the report it amends is left out: those rows are meant to repeat). After confirming, only the
+ * confirmed results (the report it amends, and other amendments of it, are left out: those rows are meant to repeat). After confirming, only the
  * questions Ali answered are shown, for the record.
  */
 export function findDuplicates(store: Store, profileId: string, reportId: string): DuplicateQuestion[] {
@@ -112,9 +112,16 @@ export function findDuplicates(store: Store, profileId: string, reportId: string
   }
 
   const day = report.collectedAt.slice(0, 10)
+  // Rows of another amendment of the same report are meant to repeat too: confirming this one settles which stays.
+  const siblings = new Map<string, boolean>()
+  const amends = (id: string): boolean => {
+    if (!report.supersedesReportId) return false
+    if (!siblings.has(id)) siblings.set(id, store.getReport(id)?.supersedesReportId === report.supersedesReportId)
+    return siblings.get(id)!
+  }
   const confirmed = store
     .confirmedResults(profileId)
-    .filter((c) => c.reportId !== report.id && c.reportId !== report.supersedesReportId && c.collectedAt.slice(0, 10) === day)
+    .filter((c) => c.reportId !== report.id && c.reportId !== report.supersedesReportId && c.collectedAt.slice(0, 10) === day && !amends(c.reportId))
   if (confirmed.length === 0) return []
   const reports = new Map<string, StoredReport | null>()
   const reportOf = (id: string): StoredReport | null => {

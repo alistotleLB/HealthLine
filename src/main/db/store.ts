@@ -218,6 +218,9 @@ const CORRECTABLE_COLUMNS: Record<CorrectableField, string> = {
 
 const NUMERIC_FIELDS = new Set<CorrectableField>(['value', 'refLow', 'refHigh'])
 
+/** Fields that decide whether a row matches a confirmed result (services/duplicates.ts sameMeasure). */
+const DUPLICATE_FIELDS = new Set<CorrectableField>(['value', 'comparator', 'unit', 'qualitative', 'testId'])
+
 export interface Correction {
   id: string
   resultId: string
@@ -845,8 +848,7 @@ export class Store {
       this.db
         .prepare("UPDATE results SET status = 'confirmed' WHERE report_id = ? AND id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new')")
         .run(reportId)
-      if (report.supersedesReportId)
-        this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
+      this.applyAmendment(report)
       this.markAiOutdated(report.profileId)
     })
   }
@@ -863,9 +865,28 @@ export class Store {
       this.db.prepare("UPDATE reports SET status = 'confirmed', confirmed_at = ?, pending_note = NULL WHERE id = ?").run(confirmedAt, reportId)
       const stmt = this.db.prepare("UPDATE results SET status = 'confirmed' WHERE id = ? AND report_id = ?")
       for (const id of resultIds) stmt.run(id, reportId)
-      if (report.supersedesReportId) this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
+      this.applyAmendment(report)
       this.markAiOutdated(report.profileId)
     })
+  }
+
+  /**
+   * Inside a confirm: an amendment supersedes the report it amends. Two amendments of the same report may both have
+   * been imported before either was confirmed; only one may stay confirmed, or both would feed charts and the AI.
+   * The later-issued one (by printed report date) wins; with no dates to tell them apart, the one confirmed now wins.
+   * The loser keeps its rows for the record, superseded like an original.
+   */
+  private applyAmendment(report: StoredReport): void {
+    if (!report.supersedesReportId) return
+    this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
+    const siblings = (
+      this.db.prepare("SELECT * FROM reports WHERE supersedes_report_id = ? AND id <> ? AND status = 'confirmed'").all(report.supersedesReportId, report.id) as Row[]
+    ).map(toReport)
+    if (siblings.length === 0) return
+    let winner = report
+    for (const s of siblings) if (s.reportDate && winner.reportDate && s.reportDate.slice(0, 10) > winner.reportDate.slice(0, 10)) winner = s
+    const supersede = this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?")
+    for (const r of [report, ...siblings]) if (r.id !== winner.id) supersede.run(r.id)
   }
 
   /** Adds waiting rows of a confirmed report (Ali checked them on Review). */
@@ -996,6 +1017,9 @@ export class Store {
       if (field === 'comparator' && newValue !== null && !['<', '<=', '>', '>='].includes(String(newValue)))
         throw new Error('Not a comparator.')
       this.db.prepare(`UPDATE results SET ${column} = ? WHERE id = ?`).run(stored, resultId)
+      // A possible-duplicate answer was given about what the row said then: when the row changes in a way that
+      // decides the match, forget it, so the question is asked again if it still applies (never a silent "skip new").
+      if (DUPLICATE_FIELDS.has(field) && str(current.v) !== (stored === null ? null : String(stored))) this.forgetPendingDuplicateAnswers('result', resultId)
       const id = randomUUID()
       this.db
         .prepare('INSERT INTO corrections (id, result_id, field, old_value, new_value, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
@@ -1249,11 +1273,13 @@ export class Store {
       layoutKey: 'layout_key',
       extract: 'extract_json'
     }
+    const before = patch.collectedAt !== undefined ? this.getReport(reportId)?.collectedAt : undefined
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined || !cols[k]) continue
       const value = k === 'extract' ? JSON.stringify(v) : (v as string | null)
       this.db.prepare(`UPDATE reports SET ${cols[k]} = ? WHERE id = ?`).run(value, reportId)
     }
+    if (patch.collectedAt !== undefined && before !== patch.collectedAt) this.forgetPendingDuplicateAnswers('report', reportId)
   }
 
   deleteDateQuestion(reportId: string, field: DateQuestion['field']): void {
@@ -1263,7 +1289,9 @@ export class Store {
   /** Sets the working collection or report date (an answer to a date question). */
   setReportDate(reportId: string, field: 'collectedAt' | 'reportDate', iso: string): void {
     const column = field === 'collectedAt' ? 'collected_at' : 'report_date'
+    const before = field === 'collectedAt' ? this.getReport(reportId)?.collectedAt : undefined
     this.db.prepare(`UPDATE reports SET ${column} = ? WHERE id = ?`).run(iso, reportId)
+    if (field === 'collectedAt' && before !== iso) this.forgetPendingDuplicateAnswers('report', reportId)
   }
 
   saveDateQuestion(reportId: string, q: DateQuestion): void {
@@ -1825,6 +1853,19 @@ export class Store {
   }
 
   /** Records Ali's answer to a possible-duplicate question (replacing an earlier answer). Nothing is merged or deleted. */
+  /**
+   * Drops possible-duplicate answers of a row (or of every row of a report) while its report still waits for review:
+   * the row or its collection date changed, so the old answer may no longer be about the same match. Answers on
+   * confirmed reports are kept as the record of what Ali decided.
+   */
+  forgetPendingDuplicateAnswers(scope: 'result' | 'report', id: string): void {
+    const rows =
+      scope === 'result'
+        ? `SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE r.id = ? AND p.status = 'pending_review'`
+        : `SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE p.id = ? AND p.status = 'pending_review'`
+    this.db.prepare(`DELETE FROM duplicate_answers WHERE result_id IN (${rows})`).run(id)
+  }
+
   saveDuplicateAnswer(resultId: string, existingResultId: string, answer: 'keep_both' | 'skip_new'): void {
     this.db
       .prepare(`INSERT INTO duplicate_answers (result_id, existing_result_id, answer, answered_at) VALUES (?, ?, ?, ?)

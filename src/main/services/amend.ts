@@ -4,7 +4,9 @@
 // - An original imported after its amendment was confirmed is stored superseded right away; one imported while the
 //   amendment still waits for review waits too, linked to it, and is superseded when the amendment is confirmed.
 // - A report already in the profile (same accession, collection date, amended or not, and identical printed rows),
-//   for example a scan or photo of a PDF already imported, is refused with a plain message naming it.
+//   for example a scan or photo of a PDF already imported, is refused with a plain message naming it. Units and
+//   reference ranges count too (spacing and case ignored): a reprint that corrects only those is imported.
+// - Two amendments of one report imported before either is confirmed: store.confirmReport keeps the later-issued one.
 import type { AmendChange, ReviewView } from '../../shared/types'
 import type { StoredReport, StoredResult, Store } from '../db/store'
 import type { ExtractedReport } from '../extract/types'
@@ -34,6 +36,9 @@ export function sameLab(a: string | null | undefined, b: string | null | undefin
 /** Printed value text compared loosely: spaces dropped and a decimal comma read as a point ("5,9" = "5.9"). */
 const normText = (s: string): string => s.replace(/\s+/g, '').replace(',', '.').toLowerCase()
 
+/** Printed unit or range text compared loosely: spacing, case and the kind of dash ignored ("10 - 20" = "10–20"). */
+const looseText = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, '').replace(/[\u2010-\u2015\u2212]/g, '-').toLowerCase()
+
 const isAmended = (r: StoredReport): boolean => r.extract?.amended === true
 
 // ---------------------------------------------------------------------------
@@ -53,13 +58,14 @@ export function identicalReport(store: Store, profileId: string, ext: ExtractedR
   const days = collectedDays(ext)
   const rows = ext.rows.filter((r) => r.current)
   if (days.length === 0 || rows.length === 0) return null
-  const key = (name: string, text: string): string => `${norm(name)}|${normText(text)}`
-  const want = rows.map((r) => key(r.reportedName, r.reportedText)).sort()
+  // Name, value, unit and range as printed: a reprint that corrects only units or ranges is a new reading, not a repeat.
+  const key = (name: string, text: string, unit: string | null, ref: string | null): string => `${norm(name)}|${normText(text)}|${looseText(unit)}|${looseText(ref)}`
+  const want = rows.map((r) => key(r.reportedName, r.reportedText, r.unit, r.refText)).sort()
   for (const r of store.reportsByAccession(profileId, ext.accession)) {
     if (!sameLabAs(store, r.labName, ext.labName) || isAmended(r) !== ext.amended || !days.includes(r.collectedAt.slice(0, 10))) continue
     const have = store
       .listReportResults(r.id)
-      .map((x) => key(x.reportedName, x.reportedText))
+      .map((x) => key(x.reportedName, x.reportedText, x.review ? x.review.printedUnit : x.unit, x.review ? x.review.printedRef : x.refText))
       .sort()
     if (have.length === want.length && have.every((k, i) => k === want[i])) return r
   }

@@ -16,6 +16,11 @@ export function isRunning(batchId: string): boolean {
   return running.has(batchId)
 }
 
+/** True while any import batch (or a Retry) is running in this process. */
+export function anyImportRunning(): boolean {
+  return running.size > 0
+}
+
 export const INTERRUPTED_MESSAGE = 'HealthLine closed before this file was finished. Retry reads it again.'
 
 const UNFINISHED_STATES = new Set(['waiting', 'reading', 'checking'])

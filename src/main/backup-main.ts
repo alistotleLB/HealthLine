@@ -25,6 +25,7 @@ import {
   swapInRestore,
   writeBackup
 } from './services/backup'
+import { backgroundWorkRunning, restoreBlocker } from './services/busy'
 
 const HOUR = 3_600_000
 let lastSaved: string | null = null
@@ -86,6 +87,8 @@ export function showSavedBackup(store: Store): void {
 }
 
 export async function pickRestore(store: Store, parent: BrowserWindow | null): Promise<RestorePickResult> {
+  const blocked = restoreBlocker()
+  if (blocked) throw new Error(blocked)
   const options: Electron.OpenDialogOptions = {
     title: 'Restore from a backup',
     defaultPath: app.getPath('documents'),
@@ -98,6 +101,9 @@ export async function pickRestore(store: Store, parent: BrowserWindow | null): P
   const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
   if (res.canceled || res.filePaths.length === 0) return { kind: 'cancelled' }
   const file = res.filePaths[0]
+  // Checked again here: an import may have started while the file picker was open.
+  const busy = restoreBlocker()
+  if (busy) throw new Error(busy)
   try {
     return await exclusive(async () => {
       pending = null
@@ -122,6 +128,8 @@ export function cancelRestore(store: Store, token: string): void {
  */
 export async function restoreBackup(store: Store, token: string, closeStore: () => void): Promise<RestoreResult> {
   if (!pending || pending.token !== token) throw new Error('Choose the backup again.')
+  const busy = restoreBlocker()
+  if (busy) throw new Error(busy)
   try {
     await exclusive(async () => {
       const folder = safetyFolder(store.dataDir)
@@ -136,6 +144,11 @@ export async function restoreBackup(store: Store, token: string, closeStore: () 
   } catch (err) {
     throw plain(err)
   }
+  // An import or document reading that started while the safety copy was being saved: its rows would be in neither
+  // the copy nor the restored data. Stop here (the backup stays chosen). From the check to closing the database
+  // nothing else can run, so nothing slips in after it.
+  const late = restoreBlocker()
+  if (late) throw new Error(`Nothing was changed. ${late}`)
   // From here the app restarts whatever happens: the database is closed.
   restarting = true
   pending = null
@@ -162,7 +175,8 @@ export function backupSchedule(store: Store): BackupSchedule {
 }
 
 async function runDue(store: Store): Promise<void> {
-  if (running || restarting) return
+  // Busy with an import or document reading: the next hourly check tries again.
+  if (running || restarting || backgroundWorkRunning()) return
   try {
     await exclusive(() => runAutomaticBackup({ store, appVersion: app.getVersion(), tempDir: tempDir(), defaultFolder: defaultFolder() }))
   } catch {

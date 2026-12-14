@@ -326,3 +326,39 @@ describe('automatic backups', () => {
     expect(s.lastSavedAt).toBeNull()
   })
 })
+
+describe('restore waits for background work (A13)', () => {
+  it('names what to wait for while an import or document reading runs, and nothing once it is done', async () => {
+    const { markRunning } = await import('../../src/main/services/batch')
+    const { restoreBlocker, backgroundWorkRunning } = await import('../../src/main/services/busy')
+    const { addDocuments, documentsIdle } = await import('../../src/main/services/documents')
+    expect(restoreBlocker()).toBeNull()
+    markRunning('batch-in-progress', true)
+    expect(restoreBlocker()).toBe('Wait for the import to finish, then restore.')
+    expect(backgroundWorkRunning()).toBe(true)
+    markRunning('batch-in-progress', false)
+    expect(restoreBlocker()).toBeNull()
+
+    const dataDir = mkdtempSync(join(root, 'busy-'))
+    const store = Store.open(dataDir)
+    try {
+      const p = store.createProfile({ name: 'Rami Haddad', dateOfBirth: '1984-03-12', sex: 'male' })
+      let finish: () => void = () => undefined
+      const gate = new Promise<void>((r) => (finish = r))
+      const readText = async () => {
+        await gate
+        return { pageCount: 1, pages: [{ page: 1, source: 'text' as const, text: 'Synthetic letter' }], failedPages: [] }
+      }
+      const pdf = textPdf([['Synthetic letter']])
+      const out = addDocuments(store, p.id, [{ file: { name: 'letter.pdf', bytes: pdf.slice().buffer }, title: 'Letter', datedOn: '2025-11-04', kind: 'visit_note' }], { readText })
+      expect(out.outcomes[0].kind).toBe('added')
+      expect(restoreBlocker()).toBe('Wait for HealthLine to finish reading your documents, then restore.')
+      finish()
+      await documentsIdle()
+      expect(restoreBlocker()).toBeNull()
+    } finally {
+      store.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+})
