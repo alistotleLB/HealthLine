@@ -36,6 +36,13 @@ import {
 } from '../lib/review'
 import '../styles/review-stage2.css'
 
+/** Today in local time, as yyyy-mm-dd: the latest date the date box offers. */
+function localDay(): string {
+  const d = new Date()
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
 type Editing = { resultId: string; field: ReviewField; draft: string; error: string | null; busy: boolean }
 type Modal = 'date' | 'patient' | 'discard' | 'remove' | null
 
@@ -91,6 +98,7 @@ export function ReviewScreen({
   /** The row "Remove" was pressed on, while its dialog is open. */
   const [removing, setRemoving] = useState<ReviewRow | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [typedDate, setTypedDate] = useState('')
   const [busy, setBusy] = useState(false)
   const [aiBusy, setAiBusy] = useState(false)
   /** The "Not read" line in focus: its box takes the page outline instead of the selected row's. */
@@ -378,6 +386,9 @@ export function ReviewScreen({
   const q = view.dateQuestions.find((d) => !d.answer) ?? view.dateQuestions[0] ?? null
   const qOpen = q && !q.answer
   const disputedQ = !!q?.options.some((o) => o.printed)
+  // Two readings of one printed date (day or month first); otherwise the date is typed, with any found date offered.
+  const twoWaysQ = !!q && !disputedQ && q.options.length > 1
+  const qWhat = q?.field === 'reportDate' ? 'report' : 'collection'
   const canConfirm = view.blockers.length === 0
   // N-018: a report already added (automatically) whose remaining rows wait here; none left = nothing to confirm.
   const isAdded = r.status === 'confirmed'
@@ -386,7 +397,7 @@ export function ReviewScreen({
   const removable = r.status === 'pending_review' || r.status === 'confirmed'
   const cq = view.dateQuestions.find((d) => d.field === 'collectedAt')
   const meta = [
-    cq && !cq.answer ? `Collected ${cq.printed} (date to choose)` : `Collected ${fmtDate(r.collectedAt)}`,
+    cq && !cq.answer ? (cq.printed ? `Collected ${cq.printed} (date to choose)` : 'Collection date to choose') : `Collected ${fmtDate(r.collectedAt)}`,
     r.printedLabName ? `Lab printed as “${r.printedLabName}”` : null,
     r.fileName,
     r.accession ? `Accession ${r.accession}` : null
@@ -434,19 +445,32 @@ export function ReviewScreen({
                 {qOpen ? (
                   <>
                     {disputedQ ? (
-                      <>Two readings of the page give different {q.field === 'reportDate' ? 'report' : 'collection'} dates: <strong>{q.printed}</strong>.</>
+                      <>Two readings of the page give different {qWhat} dates: <strong>{q.printed}</strong>.</>
+                    ) : twoWaysQ ? (
+                      <>The {qWhat} date is printed as <strong>{q.printed}</strong>, which can be read two ways.</>
+                    ) : q.printed ? (
+                      <>The {qWhat} date is printed as <strong>{q.printed}</strong>, which HealthLine can't use: it is after today or not a real date.</>
                     ) : (
-                      <>The {q.field === 'reportDate' ? 'report' : 'collection'} date is printed as <strong>{q.printed}</strong>, which can be read two ways.</>
+                      <>HealthLine found no {qWhat} date on this report.</>
                     )}
                   </>
                 ) : (
                   <>
-                    {q.field === 'reportDate' ? 'Report' : 'Collection'} date: <strong>{fmtDate(q.answer!)}</strong> (printed {q.printed}).
+                    {q.field === 'reportDate' ? 'Report' : 'Collection'} date: <strong>{fmtDate(q.answer!)}</strong>
+                    {q.printed ? ` (printed ${q.printed})` : ''}.
                   </>
                 )}
               </p>
-              <button type="button" className={qOpen ? 'btn btn-ink' : 'btn btn-secondary'} onClick={() => setModal('date')}>
-                {qOpen ? 'Choose the date' : 'Change'}
+              <button
+                type="button"
+                className={qOpen ? 'btn btn-ink' : 'btn btn-secondary'}
+                onClick={() => {
+                  setTypedDate('')
+                  setActionError(null)
+                  setModal('date')
+                }}
+              >
+                {qOpen ? (q.options.length ? 'Choose the date' : 'Enter the date') : 'Change'}
               </button>
             </div>
           )}
@@ -903,7 +927,17 @@ export function ReviewScreen({
 
       {modal === 'date' && q && (
         <Dialog
-          title={disputedQ ? `Which ${q.field === 'reportDate' ? 'report' : 'collection'} date is on the report?` : `Which date is ${q.printed}?`}
+          title={
+            disputedQ
+              ? `Which ${qWhat} date is on the report?`
+              : twoWaysQ
+                ? `Which date is ${q.printed}?`
+                : q.printed
+                  ? `Check the ${qWhat} date`
+                  : q.field === 'reportDate'
+                    ? 'What is the report date?'
+                    : 'When was the sample collected?'
+          }
           onClose={() => setModal(null)}
           actions={
             <button type="button" className="btn btn-secondary" onClick={() => setModal(null)} autoFocus>
@@ -911,25 +945,68 @@ export function ReviewScreen({
             </button>
           }
         >
-          <p>{disputedQ ? 'Two readings of the page give different dates. Look at the page and choose the one printed.' : "This lab's date can be read day first or month first. Choose the one on the report."}</p>
-          <div className="choice-list">
-            {q.options.map((o) => {
-              const w = readingWord(o.printed ?? q.printed, o.iso)
-              const word = o.printed ? `as ${o.printed}${w ? `, ${w}` : ''}` : w
-              return (
-                <button
-                  key={o.iso}
-                  type="button"
-                  className={q.answer === o.iso ? 'choice is-current' : 'choice'}
-                  aria-pressed={q.answer === o.iso}
-                  onClick={() => void answerDate(o.iso)}
-                >
-                  <span className="choice-main">{o.label}</span>
-                  {word && <span className="caption">Read {word}</span>}
-                </button>
-              )
-            })}
-          </div>
+          <p>
+            {disputedQ ? (
+              'Two readings of the page give different dates. Look at the page and choose the one printed, or type it.'
+            ) : twoWaysQ ? (
+              "This lab's date can be read day first or month first. Choose the one on the report, or type it."
+            ) : q.printed ? (
+              <>
+                The {qWhat} date is printed as <strong>{q.printed}</strong>, which HealthLine can't use: it is after today or not a real date. The year
+                may have been misread. Look at the page and type the date.
+              </>
+            ) : q.options.length ? (
+              `HealthLine found no ${qWhat} date on this report. Choose the report date if the sample was taken that day, or type the date.`
+            ) : (
+              `HealthLine found no ${qWhat} date on this report. Type the date printed on it.`
+            )}
+          </p>
+          {q.options.length > 0 && (
+            <div className="choice-list">
+              {q.options.map((o) => {
+                const w = q.printed ? readingWord(o.printed ?? q.printed, o.iso) : null
+                const word = o.printed ? `as ${o.printed}${w ? `, ${w}` : ''}` : w
+                const reportDay = !q.printed && q.field === 'collectedAt' && o.iso.slice(0, 10) === r.reportDate?.slice(0, 10)
+                return (
+                  <button
+                    key={o.iso}
+                    type="button"
+                    className={q.answer === o.iso ? 'choice is-current' : 'choice'}
+                    aria-pressed={q.answer === o.iso}
+                    onClick={() => void answerDate(o.iso)}
+                  >
+                    <span className="choice-main">{o.label}</span>
+                    {word && <span className="caption">Read {word}</span>}
+                    {reportDay && <span className="caption">The report date</span>}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+          <form
+            className="date-type"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (typedDate) void answerDate(typedDate)
+            }}
+          >
+            <label className="field-label">
+              {q.options.length ? 'Or type the date' : q.field === 'reportDate' ? 'Report date' : 'Collection date'}
+              <input
+                className="input"
+                type="date"
+                min="1900-01-01"
+                max={localDay()}
+                value={typedDate}
+                onChange={(e) => setTypedDate(e.target.value)}
+                aria-invalid={actionError ? true : undefined}
+              />
+            </label>
+            <button type="submit" className="btn btn-primary" disabled={!typedDate}>
+              Use this date
+            </button>
+          </form>
           {actionError && <p className="field-error">{actionError}</p>}
         </Dialog>
       )}

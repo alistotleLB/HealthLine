@@ -494,6 +494,12 @@ function readValue(items: TextItem[], opts: NumberOptions): ValueRead {
       }
     }
   }
+  // A range or a second number in the value cell ("10 - 15", "10 -15", "10 15") is not one result: keep it as
+  // unread text so Review asks, never as its first number. A unit starting with a digit ("10^9/L") is still a unit;
+  // a stray OCR speck ("0,92 1e") is not a number and is left to the checks below.
+  if (split && (/^[-–—]\s*\d/.test(split.rest) || (/^\d/.test(split.rest) && splitLeadingNumber(split.rest.split(' ')[0], opts) && !isKnownUnit(splitUnitFlag(split.rest).unit ?? '')))) {
+    return { ...empty, flag: flagText || null, unparsed: true }
+  }
   if (split) {
     let extraUnit: string | null = null
     if (split.rest) {
@@ -744,8 +750,11 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
   })
 
   // 5. Metadata.
-  const firstLines = pageLines[firstHeader.page - 1]
-  const meta = readMeta(pages[firstHeader.page - 1], firstLines, firstHeader.yc - 0.5 * firstLines[firstHeader.lineIndex].h, rtlPage[firstHeader.page - 1])
+  // Pages are looked up by page number: blank and failed pages are left out of the list, so a position is not a page.
+  const indexOfPage = new Map(pages.map((p, i) => [p.page, i]))
+  const firstIndex = indexOfPage.get(firstHeader.page)!
+  const firstLines = pageLines[firstIndex]
+  const meta = readMeta(pages[firstIndex], firstLines, firstHeader.yc - 0.5 * firstLines[firstHeader.lineIndex].h, rtlPage[firstIndex])
   const fastingMarker = (() => {
     // "Fasting state: No" is a no; "Fasting sample: not required" says nothing. Only a printed yes means fasting.
     if (/\bnon[- ]?fasting\b|\bnot\s+fasting\b|\bfasting(?:\s+(?:sample|state|specimen))?\s*(?::|-)?\s*(?:no|n)\b|à jeun\s*:?\s*non\b|a jeun\s*:?\s*non\b/i.test(allText)) return false
@@ -757,7 +766,7 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
   const rows: ExtractedRow[] = []
   const labAliases = opts.labAliases ?? []
   for (const a of anchors) {
-    const page = pages[a.tl.line.page - 1]
+    const page = pages[indexOfPage.get(a.tl.line.page)!]
     const cells = a.tl.cells
     const issues: ReviewIssue[] = []
     if (a.unread) {
@@ -797,10 +806,14 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
     const v = readValue(cells.result ?? [], numOpts)
     const flagCell = cells.flag ?? []
     const flagParts = [flagCell.length ? joinItems(flagCell) : '', v.flag ?? ''].filter(Boolean)
+    let oddAfterValue: string | null = null
     const unitItems = cells.unit ?? []
     let unit: string | null = unitItems.length ? joinItems(unitItems) : null
     if (!unit && v.extraUnit) unit = v.extraUnit
-    else if (v.extraUnit) flagParts.push(v.extraUnit)
+    else if (v.extraUnit) {
+      flagParts.push(v.extraUnit)
+      if (!isKnownUnit(v.extraUnit) && !isFlagText(v.extraUnit)) oddAfterValue = v.extraUnit
+    }
     // A detection sign printed apart from its number ("<" in the flag column) belongs to the value.
     let comparator = v.comparator
     let reportedText = v.reportedText
@@ -882,6 +895,10 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
       confidence = confs.length ? Math.round(Math.min(...confs) * 1000) / 1000 : null
       issues.push(...readerChecks({ fieldItems, v, unit, refText, range, labFlag, testId: match.testId, defaultUnit: def?.defaultUnit ?? null, numOpts }))
       issues.push(...rereadChecks(page, [['value', v.valueItems], ['unit', unitItems]]))
+    } else if (oddAfterValue) {
+      // Text after the number that is neither a unit nor a flag. Read pages already ask about it (an unreadable
+      // flag); text pages skip those checks, so ask here.
+      issues.push(issueFor('value', 'unparsed', 'check', `Text "${oddAfterValue}" was printed after the value; check the value against the page.`))
     }
 
     const fieldBoxes: ExtractedRow['fieldBoxes'] = {}

@@ -93,6 +93,22 @@ reader checks: low confidence, decimals that do not match the range, a value far
 this test is never reported in, a flag that could not be read, a second reading that differs. A previous value
 that a reader read but that does not make a number is kept as an unread previous value, never dropped.
 
+Pages are looked up by their page number, never by position in the list: blank and failed pages are left out of a
+reading, so page 3 may be the second entry (audit A3). A value cell holding a range or a second number ("10 - 15",
+"10 -15", "10 15") is not one result: it is kept as unread text (value empty, an `unparsed` meaning issue) and
+Review asks; a unit that starts with a digit ("10^9/L"), a lone "-" mark and OCR specks are not caught by this
+(audit A4). On text pages, other text after the value that is neither a unit nor a flag raises a value check (OCR
+and vision pages already ask through the unreadable-flag check).
+
+### Dates (`services/import.ts` `resolveDate`, `services/review.ts` `answerDate`)
+
+A printed date is kept as read, settled by the layout's remembered day/month order, or asked as a date question.
+A date after today (a misread year) is never kept: it becomes a question with no choices, and of two readings only
+those not after today are offered (audit A9). With no collection date printed, the collection date is asked, with
+the report date as the first choice; it is never copied silently (audit A19). Until answered, the report holds a
+placeholder date and confirming is blocked. In Review the date dialog offers the found dates as choices and a date box; `answerDate` accepts an offered date or any typed real date
+not after today.
+
 ### Unread lines (N-014)
 
 `extract/unread.ts` finds every printed line on an OCR page holding a number that no row covers (report details,
