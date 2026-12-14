@@ -65,3 +65,54 @@ describe('number guard: changes', () => {
     expect(numbersAllowed('TSH went down by 1.5.', recordNumbers({}).addAll(own))).toBe(true)
   })
 })
+
+// 1.2.0 (Opus review): a change must agree in direction and kind, and only the change fields themselves count.
+describe('number guard: direction and kind of a change', () => {
+  const fall = recordNumbers({ changeFromPrevious: { by: -88, percent: -70 } })
+
+  it('keeps a change stated the way HealthLine worked it out', () => {
+    expect(numbersAllowed('Ferritin fell by 88 ng/mL.', fall)).toBe(true)
+    expect(numbersAllowed('Ferritin dropped 70%.', fall)).toBe(true)
+    expect(numbersAllowed('Change: \u221288 ng/mL (\u221270%).', fall)).toBe(true)
+    expect(numbersAllowed('A change of 88 ng/mL.', fall)).toBe(true)
+  })
+
+  it('drops a change in the wrong direction or of the wrong kind', () => {
+    expect(numbersAllowed('Ferritin rose by 88 ng/mL.', fall)).toBe(false)
+    expect(numbersAllowed('Change: +88 ng/mL.', fall)).toBe(false)
+    expect(numbersAllowed('Ferritin fell by 70 ng/mL.', fall)).toBe(false)
+    expect(numbersAllowed('Ferritin fell by 88%.', fall)).toBe(false)
+  })
+
+  it('counts, months, limits and their explanation are not changes', () => {
+    const input = recordNumbers({
+      rate: { perYear: 11.8, n: 4, months: 20 },
+      changeFromPrevious: { abs: 5, pct: 26.3, usualVariation: { beyondUsual: false, risePct: 49, fallPct: -33, basis: 'a change beyond +49% or \u221233%' } }
+    })
+    expect(numbersAllowed('It is rising by 11.8 a year.', input)).toBe(true)
+    expect(numbersAllowed('It rose by 20.', input)).toBe(false)
+    expect(numbersAllowed('It rose by 49%.', input)).toBe(false)
+    expect(numbersAllowed('It fell by 33%.', input)).toBe(false)
+    expect(numbersAllowed('It rose by 5, an increase of 26.3%.', input)).toBe(true)
+  })
+
+  it('reads direction and kind from the words', () => {
+    expect(changesIn('It fell by 23 ng/mL and rose 5%.').map((c) => [c.n, c.dir, c.kind])).toEqual([
+      [23, 'down', 'amt'],
+      [5, 'up', 'pct']
+    ])
+    expect(changesIn('A difference of 4.').map((c) => c.dir)).toEqual(['none'])
+  })
+})
+
+describe('number guard: tests measured in %', () => {
+  it('an amount of a % test may be written with %, and "percent" counts as %', () => {
+    const a1c = recordNumbers({ unit: '%', results: [{ value: '5.5' }, { value: '5.6', changeFromPrevious: { by: 0.1, percent: 2 } }] })
+    expect(numbersAllowed('HbA1c went up by 0.1 %, which is a change of 2 percent.', a1c)).toBe(true)
+    expect(numbersAllowed('HbA1c went down by 0.1 %.', a1c)).toBe(false)
+    // In another unit a % still has to be HealthLine's percentage.
+    const ldl = recordNumbers({ unit: 'mg/dL', results: [{ changeFromPrevious: { by: 6, percent: 4 } }] })
+    expect(numbersAllowed('LDL rose by 6%.', ldl)).toBe(false)
+    expect(numbersAllowed('LDL rose by 4 percent.', ldl)).toBe(true)
+  })
+})

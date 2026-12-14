@@ -10,11 +10,14 @@ import {
   buildAskInput,
   buildQuestionsInput,
   buildReviewInput,
+  CANT_ADVISE,
   CANT_ANSWER,
+  changeInput,
   checkAnswer,
   checkQuestions,
   checkReview,
-  REVIEW_KIND
+  REVIEW_KIND,
+  withoutRecordDates
 } from '../../src/main/ai/stage5'
 import { SUMMARY_KIND } from '../../src/main/ai/service'
 import { addMeasurement, AI_KINDS_USING_TIMELINE, buildTimeline } from '../../src/main/services/timeline'
@@ -472,7 +475,7 @@ describe('Ask my records: timeline (Stage 6)', () => {
   })
 
   it('a "can\'t answer" sentence with advice or no refusal is replaced by HealthLine\'s words', () => {
-    expect(check([{ text: 'Stop taking your medication immediately.', evidence: [] }], false)).toEqual([CANT_ANSWER])
+    expect(check([{ text: 'Stop taking your medication immediately.', evidence: [] }], false)).toEqual([CANT_ADVISE])
     expect(check([{ text: 'Your LDL is fine.', evidence: [] }], false)).toEqual([CANT_ANSWER])
     expect(check([{ text: "Your records in HealthLine don\u2019t show an MRI.", evidence: [] }], false)).toEqual(["Your records in HealthLine don\u2019t show an MRI."])
   })
@@ -545,5 +548,94 @@ describe('Ask my records: numbers belong to the cited result', () => {
     // The finding's wording holds 100, but the sentence cites only the 120 result.
     expect(keep('LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', ['ldl-b'])).toBe(false)
     expect(keep('LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', ['ldl-a', 'ldl-b'])).toBe(true)
+  })
+})
+
+// 1.2.0: HealthLine's own changes in the Ask input, and report dates in "can't answer" sentences.
+describe('Ask my records: changes and report dates (1.2.0)', () => {
+  type Row = { resultId: string; collectedOn: string; changeFromPrevious?: { by: number; percent?: number }; changeFromFirst?: { by: number; percent?: number }; firstComparable?: { resultId: string; collectedOn: string; results: number; months: number } }
+  const rowsOf = (input: Record<string, unknown>, testId: string): Row[] =>
+    ((input.tests as { testId: string; results: Row[] }[]).find((t) => t.testId === testId)?.results ?? []) as Row[]
+
+  it("gives each result HealthLine's change from the previous and from the first comparable result", () => {
+    const p = ensureDemoProfile(store)
+    const { input } = buildAskInput(store, p.id, 'How much has my ferritin fallen?', new Date('2026-12-14T10:00:00Z'))
+    expect(input.version).toBe(ASK_PROMPT_VERSION)
+    const ferritin = rowsOf(input, 'ferritin')
+    expect(ferritin.map((r) => r.collectedOn)).toEqual(['2024-06-18', '2025-03-06', '2025-11-20', '2026-05-12', '2026-11-28'])
+    // The first result has nothing to compare with.
+    expect(ferritin[0].changeFromPrevious).toBeUndefined()
+    expect(ferritin[0].changeFromFirst).toBeUndefined()
+    const last = ferritin[4]
+    expect(last.changeFromPrevious).toEqual({ by: -23, percent: -38 })
+    expect(last.changeFromFirst).toEqual({ by: -88, percent: -70 })
+    expect(last.firstComparable).toEqual({ resultId: ferritin[0].resultId, collectedOn: '2024-06-18', results: 5, months: 29 })
+    // LDL 122 -> 142 since the first test; HbA1c 5.5 -> 5.6 between the last two (no floating-point noise).
+    const ldl = rowsOf(input, 'ldl')
+    expect(ldl[ldl.length - 1].changeFromFirst?.by).toBe(20)
+    const a1c = rowsOf(input, 'hba1c')
+    expect(a1c[a1c.length - 1].changeFromPrevious?.by).toBe(0.1)
+  })
+
+  it('a sentence may state those changes; a date or count still cannot pass as a change', () => {
+    const p = ensureDemoProfile(store)
+    const { input, rows } = buildAskInput(store, p.id, 'How much has my LDL gone up?', new Date('2026-12-14T10:00:00Z'))
+    const ldl = rowsOf(input, 'ldl')
+    const [first, last] = [ldl[0].resultId, ldl[ldl.length - 1].resultId]
+    const keep = (text: string, ids: string[]) =>
+      checkAnswer({ answerable: true, sentences: [{ text, evidence: ids }], showResults: [] }, new Set(rows.keys()), input).sentences.length === 1
+    expect(keep('Your LDL cholesterol went up by 20 mg/dL, from 122 mg/dL on 6 Mar 2025 to 142 mg/dL on 28 Nov 2026.', [first, last])).toBe(true)
+    // 28 and 11 are in the cited dates, 5 is a count: none is a change HealthLine worked out.
+    expect(keep('Your LDL cholesterol went up by 28 mg/dL since 6 Mar 2025.', [first, last])).toBe(false)
+    expect(keep('Your LDL cholesterol went up by 11 mg/dL since 6 Mar 2025.', [first, last])).toBe(false)
+    // Real-API sentence (2026-12-14): HbA1c is measured in %, so its 0.1 rise is written "0.1 %".
+    const a1c = rowsOf(input, 'hba1c').slice(-2).map((r) => r.resultId)
+    expect(keep('Between these two reports, HbA1c went up by 0.1 %, which is a change of 2 percent.', a1c)).toBe(true)
+  })
+
+  it('withoutRecordDates removes only the given days, written as dates', () => {
+    const days = ['2024-06-18']
+    expect(withoutRecordDates('No ferritin results before 18 Jun 2024.', days)).not.toMatch(/\d/)
+    expect(withoutRecordDates('No results before June 18, 2024 or 2024-06-18.', days)).not.toMatch(/\d/)
+    expect(withoutRecordDates('Nothing before June 2024.', days)).not.toMatch(/\d/)
+    // Two reports in one year: both whole dates go before the year does.
+    expect(withoutRecordDates('Nothing before 3 Nov 2024 or 18 Jun 2024.', ['2024-06-18', '2024-11-03'])).not.toMatch(/\d/)
+    // Another day keeps its digits; so does a bare number.
+    expect(withoutRecordDates('No results before 17 Jun 2025.', days)).toMatch(/17/)
+    expect(withoutRecordDates('Your LDL was not 18.', days)).toMatch(/18/)
+  })
+
+  it('a "can\'t answer" sentence may name a report date, never another number', () => {
+    const records = { question: 'And the year before that?', today: '2026-12-14', reports: [{ reportId: 'r1', collectedOn: '2024-06-18', labName: 'Lab 7' }], tests: [], findings: [] }
+    const refuse = (text: string) => checkAnswer({ answerable: false, sentences: [{ text, evidence: [] }], showResults: [] }, new Set(), records).sentences.map((x) => x.text)
+    const ok = 'The records in HealthLine do not show any ferritin results from before 18 Jun 2024.'
+    expect(refuse(ok)).toEqual([ok])
+    // Not a report date, or a number that is not a date at all: HealthLine's own words instead.
+    expect(refuse('The records in HealthLine do not show any ferritin results from before 17 Jun 2024.')).toEqual([CANT_ANSWER])
+    expect(refuse('No, your ferritin was not 18 in 2024.')).toEqual([CANT_ANSWER])
+    // The lab's name is not a source of numbers.
+    expect(refuse('The records do not show any result from Lab 7.')).toEqual([CANT_ANSWER])
+  })
+
+  it('a "can\'t answer" sentence that names an action gets the advice wording', () => {
+    const records = { today: '2026-12-14', reports: [], tests: [], findings: [] }
+    const refuse = (text: string) => checkAnswer({ answerable: false, sentences: [{ text, evidence: [] }], showResults: [] }, new Set(), records).sentences.map((x) => x.text)
+    expect(refuse('HealthLine can describe your results, but whether to stop a medicine is a question for your doctor.')).toEqual([CANT_ADVISE])
+    expect(refuse('HealthLine can describe the results, but whether you have diabetes is a question for your doctor.')).toEqual([
+      'HealthLine can describe the results, but whether you have diabetes is a question for your doctor.'
+    ])
+    expect(refuse('HealthLine can describe the results, but you have diabetes and kidney failure, which is a question for your doctor.')).toEqual([CANT_ANSWER])
+    // A claim followed by a referral is not a refusal.
+    expect(refuse('Your LDL is fine, but this is a question for your doctor.')).toEqual([CANT_ANSWER])
+  })
+})
+
+describe('Ask my records: percentages as the screens show them (1.2.0)', () => {
+  it('rounds halves away from zero and keeps one decimal below 1%', () => {
+    expect(changeInput({ abs: -1, pct: -2.5 })).toEqual({ by: -1, percent: -3 })
+    expect(changeInput({ abs: -30, pct: -37.5 })).toEqual({ by: -30, percent: -38 })
+    expect(changeInput({ abs: 0.2, pct: 0.44 })).toEqual({ by: 0.2, percent: 0.4 })
+    expect(changeInput({ abs: 0, pct: 0 })).toEqual({ by: 0, percent: 0 })
+    expect(changeInput({ abs: 3, pct: null })).toEqual({ by: 3 })
   })
 })

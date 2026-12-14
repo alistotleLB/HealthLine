@@ -330,7 +330,15 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   `changesIn`) must also be one of the input's changes (1.1.2): numbers under a key naming a change, rate, delta or
   difference (`changeFromPrevious.abs/pct`, `rate.perYear`), or a change already written that way in the app's own
   wording. So "up by 12" cannot pass on a month count or another result that happens to be 12. A minus-signed number
-  may also be a negative value the input holds as it is. Counts after a verb ("rose 3 times") are not changes. Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker. Review my
+  may also be a negative value the input holds as it is. Counts after a verb ("rose 3 times") are not changes.
+  Since 1.2.0 (Opus review) a change must also match in kind and direction: a number followed by % must be one of
+  HealthLine's percentages (`pct`/`percent` fields, or a % change in its wording), any other one of its amounts; up
+  words or "+" need a rise, down words or a minus a fall ("changed by", "a difference of" fit either). Only the
+  change fields themselves count (`abs`, `by`, `pct`, `percent`, `perYear`, `delta`, `diff`...): a rate's `n` and
+  `months`, `usualVariation`'s limits and the `basis` text are not changes (`CHANGE_LEAF`, `NOT_CHANGE_TEXT`).
+  "percent" / "per cent" after a number counts as %. For a test measured in % (an object in the input with
+  `unit: "%"`, e.g. HbA1c) an amount may also be written with % ("up by 0.1 %"): found by the real-API run, where
+  "HbA1c went up by 0.1 %, which is a change of 2 percent" was wrongly dropped. Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker. Review my
   history and Questions for my doctor check each sentence against its own finding only (that finding's wording,
   counts and evidence, plus today, age and basedOn; `stage5.ts findingScopes`), so a sentence cannot borrow
   another finding's value.
@@ -364,6 +372,23 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   ("after you started") but never a cause. Any change to the timeline or documents marks only `ask` outputs outdated
   (`AI_KINDS_USING_TIMELINE` in services/timeline.ts, checked against `ASK_KIND` by a unit test); Explain this report,
   Review my history and Questions do not use the timeline yet. Answers saved before 0.11.0 load with no entries.
+- HealthLine's own changes in Ask my records (1.2.0, `ASK_PROMPT_VERSION` 4): every result row carries
+  `changeFromPrevious` (the history screen's own `change`, from the previous point of the same segment) and, from the
+  second exact result on, `changeFromFirst` (`insight.ts baselineChange` within the segment) with `firstComparable`
+  (its result id, date, results and months). Each change object holds only `by` (signed, display unit, rounded like
+  the screens) and `percent` (from exact values, rounded as `fmtPct` shows it: whole number, halves away from zero,
+  one decimal below 1%; `changeInput`), so no date or count sits under a "change" key and passes the guard as a
+  change. No change across a known change of method or sample type, and none for a bounded
+  value ("<0.01"): the prompt then says HealthLine gives no change. Why: real-API run 2026-12-14, "how much has my LDL
+  gone up?" got no number because the model rightly refuses to subtract.
+- "Can't answer" sentences (1.2.0, `checkAnswer`): may name the person's report dates and today written as dates
+  ("before 18 Jun 2024", "June 2024", "2024"; `withoutRecordDates` takes them out before the question-numbers check),
+  never another number. A sentence with action words (`ADVICE`: stop, take...) is replaced by `CANT_ADVISE`
+  ("HealthLine can describe your results, but this is a question for your doctor."), anything else that fails by
+  `CANT_ANSWER`. Besides a negation, the prompt's own shape for advice questions counts as a refusal (`REFERRAL`:
+  "HealthLine can describe the results, but this / whether ... is a question for the doctor"); a claim followed by
+  a referral does not. Whole report dates are taken out before bare years, so two reports in one year both work.
+  Known looseness kept: a refusal with any negation word passes (pre-1.2.0 rule).
 - `src/main/services/questions.ts` + migration 11 `doctor_questions`: the ordered questions list; an AI draft
   becomes the person's text once edited.
 - Screens: `AskScreen.tsx` (`#/ask`, chat, conversation kept per profile while the app is open) and

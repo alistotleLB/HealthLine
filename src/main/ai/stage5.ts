@@ -8,6 +8,7 @@ import type { Store } from '../db/store'
 import { buildFindings, humanDate, valueText } from '../services/findings'
 import { CALC_PREFIX, deriveAll } from '../services/derived'
 import { buildTestHistory } from '../services/history'
+import { baselineChange } from '../services/insight'
 import { buildTimeline } from '../services/timeline'
 import { allowedNumbers, findingNumbers, numbersAllowed, recordNumbers } from './guard'
 
@@ -19,8 +20,9 @@ export const STAGE5_PROMPT_VERSION = 2
 /** How many earlier exchanges a follow-up question carries. */
 export const MAX_EARLIER = 3
 /** Ask my records input and prompt. 3: the person's timeline (medicines, measurements, symptoms, illnesses, doctor's
- *  notes, document titles), cited by entryId like results (Stage 6). */
-export const ASK_PROMPT_VERSION = 3
+ *  notes, document titles), cited by entryId like results (Stage 6). 4 (1.2.0): each result carries HealthLine's own
+ *  change from the previous and from the first comparable result, so "how much did it change?" has an answer. */
+export const ASK_PROMPT_VERSION = 4
 export const REVIEW_KIND = 'history_review'
 export const ASK_KIND = 'ask'
 export const QUESTIONS_KIND = 'doctor_questions'
@@ -232,10 +234,11 @@ What to write:
 - Every sentence lists in "evidence" the resultId and entryId values (from the input) that support it: resultIds for results, entryIds for anything from the timeline. Use only ids from the input.
 - In "showResults" list the resultIds of the results that answer the question, so the app can show them as a table (at most 30).
 - "Flagged" or "out of range" means status high or low. Use the counts the app gives ("counts") rather than counting yourself.
+- Changes: a result may carry "changeFromPrevious" (from the result just before it in its test's list) and "changeFromFirst" (from "firstComparable", the earliest result it can be compared with). "by" is in the test's unit (negative means lower) and "percent" is a percentage. When asked how much something changed, use these exact numbers and cite both results. Never subtract or work out a change yourself. If a result has neither, HealthLine gives no change for it (for example a value printed as "<0.01", or a change of lab method): say that HealthLine does not give a change for it.
 - Every number in a sentence must come from the results or entries that sentence cites (or be today's date, the person's age or a report date). Cite every result you give a number for.
 - Timing is an observation, never a cause: you may say which results came before or after a medicine was started, changed or stopped, or during a symptom or illness, with their dates. Never say or suggest that a medicine, symptom or illness caused, lowered, raised or explained a result, and never judge whether a medicine works or is needed. In a sentence that mentions a medicine, supplement, symptom or illness, do not use words such as caused, because, due to, lowered, raised, reduced, increased, improved, worsened, helped, worked, affected or explained: HealthLine drops such sentences. Use "before", "after", "while taking" or "during"; for a dose change write "changed from 10 mg to 20 mg".
 - If the records cannot answer the question (nothing in the results or the timeline shows it), set "answerable" to false and write one sentence saying the records in HealthLine do not show this, with empty evidence. That sentence says only what the records do not show: never advice or an instruction.
-- If asked for a diagnosis, medical advice, a risk or a prediction, set "answerable" to false and say in one sentence that HealthLine can describe the results but this is a question for the doctor.
+- If asked for a diagnosis, medical advice, a risk or a prediction, set "answerable" to false and say in one sentence that HealthLine can describe the results but this is a question for the doctor. Do not repeat the action asked about (such as stopping, starting or taking a medicine): HealthLine replaces sentences with such words.
 - "earlier" (when present) holds the last questions and answers of this conversation, oldest first. Use it only to understand what the new question refers to (for example "and the year before?"). Every claim must still rest on the records, with their resultIds; never repeat a number from "earlier" that the records do not hold.
 
 ${COMMON_RULES}`
@@ -296,6 +299,16 @@ function timelineInput(view: TimelineView): { input: Record<string, unknown>; en
   return { input: { medicines, entries: list }, entries }
 }
 
+/** A change as the model gets it: signed, in the test's unit, and the percentage rounded exactly as the screens show
+ *  it (renderer lib/format.ts fmtPct: whole number, halves away from zero; one decimal below 1%). Only these two
+ *  numbers sit under a "change" key, so a date or count can never pass the guard as a change. */
+export function changeInput(c: { abs: number; pct: number | null }): { by: number; percent?: number } {
+  if (c.pct === null || !Number.isFinite(c.pct)) return { by: c.abs }
+  const dec = Math.abs(c.pct) < 1 && c.pct !== 0 ? 1 : 0
+  const size = Number(Math.abs(c.pct).toFixed(dec))
+  return { by: c.abs, percent: size === 0 ? 0 : Math.sign(c.pct) * size }
+}
+
 /** Every confirmed result and calculated value of the profile, grouped by test, as the screens show them. */
 export function buildAskInput(store: Store, profileId: string, question: string, now: Date, earlier: { question: string; answer: string }[] = []): AskInputBuilt {
   const profile = store.getProfile(profileId)
@@ -320,6 +333,14 @@ export function buildAskInput(store: Store, profileId: string, question: string,
     const results = view.points.map((p) => {
       const text = p.measure ? valueText(p.measure) : p.original.text
       rows.set(p.resultId, { resultId: p.resultId, testName: name, collectedAt: p.collectedAt, labName: p.labName, measure: p.measure, text, ref: p.ref, status: p.status })
+      // HealthLine's own changes, the same sums the history screen shows: only between exact values of one segment
+      // (no change across a known change of method or sample type). The model never works one out itself.
+      const segment = p.measure
+        ? view.points.filter((q) => q.measure && q.segment === p.segment).map((q) => ({ resultId: q.resultId, collectedAt: q.collectedAt, measure: q.measure! }))
+        : []
+      const first = p.measure ? baselineChange(segment, p.resultId) : null
+      // The same point baselineChange compared with: the earliest exact one before this result.
+      const firstPoint = first ? segment.slice(0, segment.findIndex((q) => q.resultId === p.resultId)).find((q) => q.measure.comparator === null) : undefined
       return {
         resultId: p.resultId,
         reportId: p.reportId,
@@ -328,7 +349,14 @@ export function buildAskInput(store: Store, profileId: string, question: string,
         unit: p.measure?.unit ?? p.original.unit,
         labRange: p.ref?.text ?? null,
         status: p.status,
-        labFlag: flags.get(p.resultId) ?? null
+        labFlag: flags.get(p.resultId) ?? null,
+        ...(p.change ? { changeFromPrevious: changeInput(p.change) } : {}),
+        ...(first && firstPoint
+          ? {
+              changeFromFirst: changeInput(first),
+              firstComparable: { resultId: firstPoint.resultId, collectedOn: first.collectedAt.slice(0, 10), results: first.n, months: first.months }
+            }
+          : {})
       }
     })
     const notCompared = view.excluded.map((x) => {
@@ -387,10 +415,41 @@ const CAUSAL =
   /\b(caus\w*|because|due to|thanks to|led to|leads? to|result(?:ed|s|ing)? (?:of|from|in)|lower(?:ed|s|ing)?|rais(?:e|ed|es|ing)|reduc\w*|increas\w*|improv\w*|worsen\w*|help(?:ed|s|ing)?|work(?:ed|s|ing)?|effect\w*|respond\w*|response|explain\w*|brought|boost\w*|driv(?:e|en|es|ing)|drove|trigger\w*|affect\w*)\b/i
 /** A "can't answer" sentence must read as one... */
 const REFUSAL = /(\bcan't\b|\bcannot\b|\bcan not\b|n't\b|\bnot\b|\bno\b|\bnothing\b|\bnone\b)/i
+/** ...or have the shape the prompt asks for advice questions: "HealthLine can describe the results, but ... is a
+ *  question for the doctor" (a bare "...a question for your doctor" after a claim does not count). */
+const REFERRAL = /^HealthLine can (?:only )?describe (?:your|the) (?:results|records)(?: in HealthLine)?,? but (?:this|that|whether [^.;:]{1,120}?) is a question for (?:your|the|a) doctor\.?$/i
 /** ...and must not tell the person to do anything. */
 const ADVICE = /\b(you should|you must|you need to|you ought|stop\w*|start\w*|take|taking|increase|decrease|double|halve|skip|immediately|urgent\w*|emergency|go to)\b/i
 /** HealthLine's own words when the model's "can't answer" sentence does not pass. */
 export const CANT_ANSWER = "Your records in HealthLine don't show this. It may be a question for your doctor."
+/** ...and when it was refused for naming an action (stop, take...): the question asked for advice. */
+export const CANT_ADVISE = 'HealthLine can describe your results, but this is a question for your doctor.'
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+
+/** The sentence without the dates of the person's lab reports (and today), written as a date: "18 Jun 2024",
+ *  "June 18, 2024", "Jun 2024", "2024-06-18" or the year alone. A "can't answer" sentence may name these ("no
+ *  ferritin results before 18 Jun 2024"); a report date cannot state a value, and any other number still has to
+ *  come from the question. */
+export function withoutRecordDates(text: string, days: string[]): string {
+  let out = text
+  const full: string[] = []
+  const years = new Set<string>()
+  for (const day of [...new Set(days)]) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+    if (!m) continue
+    const [, y, mm, dd] = m
+    const name = MONTHS[Number(mm) - 1]
+    if (!name) continue
+    const mon = `(?:${name}|${name.slice(0, 3)}\\.?)`
+    const d = `0?${Number(dd)}(?:st|nd|rd|th)?`
+    full.push(`\\b${y}-${mm}-${dd}\\b`, `\\b${d}\\s+${mon},?\\s+${y}\\b`, `\\b${mon}\\s+${d},?\\s+${y}\\b`, `\\b${mon}\\s+${y}\\b`)
+    years.add(y)
+  }
+  // Every whole date first, then the years alone: a year taken out early would strand another date's day.
+  for (const re of [...full, ...[...years].map((y) => `\\b${y}\\b`)]) out = out.replace(new RegExp(re, 'gi'), ' ')
+  return out
+}
 
 const straight = (t: string): string => t.replace(/[\u2018\u2019]/g, "'")
 
@@ -468,8 +527,13 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
   const { medicineNames, causalKinds } = scopes
   // A "can't answer" sentence may repeat the question's own numbers ("no reports from 2015") and nothing else.
   const fromQuestion = allowedNumbers({ question: typeof question === 'string' ? question : '' })
+  // ...and the dates of the person's lab reports and today, written as dates (withoutRecordDates).
+  const recordDays = [
+    ...(Array.isArray(records.reports) ? (records.reports as { collectedOn?: unknown }[]).map((r) => r?.collectedOn) : []),
+    records.today
+  ].filter((d): d is string => typeof d === 'string')
   const sentences: CheckedAnswer['sentences'] = []
-  let refusalRejected = false
+  let refusalRejected: 'advice' | 'other' | null = null
   for (const s of Array.isArray(j?.sentences) ? j.sentences : []) {
     const text = typeof (s as { text?: unknown })?.text === 'string' ? (s as { text: string }).text.trim() : ''
     const ev = (s as { evidence?: unknown })?.evidence
@@ -480,8 +544,9 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
     if (ids.length === 0) {
       // Only a "can't answer" sentence may stand without evidence, and only with numbers the person typed.
       if (answerable) continue
-      if (numbersAllowed(text, fromQuestion) && REFUSAL.test(plain) && !ADVICE.test(plain)) sentences.push({ text, resultIds: [], entryKeys: [] })
-      else refusalRejected = true
+      if (ADVICE.test(plain)) refusalRejected = 'advice'
+      else if (numbersAllowed(withoutRecordDates(text, recordDays), fromQuestion) && (REFUSAL.test(plain) || REFERRAL.test(plain))) sentences.push({ text, resultIds: [], entryKeys: [] })
+      else refusalRejected ??= 'other'
       continue
     }
     if (!numbersAllowed(text, citedNumbers(ids, scopes))) continue
@@ -492,7 +557,7 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
   }
   // "Can't answer" with no acceptable sentence of its own: HealthLine says so in its own words.
   if (!answerable && refusalRejected && !sentences.some((x) => x.resultIds.length === 0 && x.entryKeys.length === 0))
-    sentences.unshift({ text: CANT_ANSWER, resultIds: [], entryKeys: [] })
+    sentences.unshift({ text: refusalRejected === 'advice' ? CANT_ADVISE : CANT_ANSWER, resultIds: [], entryKeys: [] })
   const cited = sentences.flatMap((s) => s.resultIds)
   const asked = Array.isArray(j?.showResults) ? (j.showResults as unknown[]).filter((id): id is string => typeof id === 'string' && validIds.has(id)) : []
   // Every cited result is in the table, so each result chip in the answer has a row to point at.

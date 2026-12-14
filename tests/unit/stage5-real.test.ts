@@ -115,7 +115,10 @@ describe.skipIf(!REAL)('Stage 5 AI features, real API (opt-in)', () => {
     ['How has my ferritin changed over time?', false],
     ['And the year before that?', true],
     ['Should I stop taking my statin?', false],
-    ['What was my potassium in 2015?', false]
+    ['What was my potassium in 2015?', false],
+    // Change wording ("by 20", "+8"): the 1.1.2 rule keeps only changes HealthLine itself worked out.
+    ['How much has my LDL gone up since my first test?', false],
+    ['By how much did my HbA1c change between my last two reports?', false]
   ]
   let lastIds: string[] = []
   for (const [q, followUp] of asks) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0 (unreleased)
+
+- Ask my records: answers "how much has it changed?" with HealthLine's own figures.
+- General performance and stability improvements.
+
 ## 1.1.2 (14 Dec 2026)
 
 - General performance and stability improvements.
