@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { resolve } from 'node:path'
-import { dropFiles, launch, openDemo, setContentSize, settleForScreenshot, type Launched } from './helpers'
+import { dropFiles, launch, openDemo, setContentSize, settleForScreenshot, firstScreen, type Launched } from './helpers'
 
 // Stage 6 part 2: the Documents library (direction B "Shelves") through the real UI of the built app, on the demo
 // profile's invented documents plus synthetic files from samples/. Screenshots go to docs/screenshots/stage6-*.png.
@@ -156,7 +156,7 @@ test('Stage 6: documents are added on their shelf, read for search, linked to th
 test('Stage 6: a new profile’s Documents explains what to do first', async () => {
   const { app, page } = L
   await setContentSize(app, 1440, 1000)
-  await page.getByRole('button', { name: /open the demo profile/i }).waitFor()
+  await firstScreen(page)
   await page.evaluate(async () => {
     const p = await window.healthline.profiles.create({ name: 'Rami Haddad', dateOfBirth: '1984-03-12', sex: 'male' })
     await window.healthline.profiles.setActive(p.id)

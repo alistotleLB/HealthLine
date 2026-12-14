@@ -106,7 +106,7 @@ test('Stage 7: back up from Settings, restore it over changed data, and automati
   expect(readdirSync(safety).filter((n) => /^Before restore .*\.hlbackup$/.test(n))).toHaveLength(1)
 
   // Start again on the same data folder: the data is exactly as backed up.
-  const env = { ...process.env, HEALTHLINE_DATA_DIR: dataDir, HEALTHLINE_AI_STANDIN: '1', HEALTHLINE_SKIP_INTRO: '1' } as Record<string, string>
+  const env = { ...process.env, HEALTHLINE_DATA_DIR: dataDir, HEALTHLINE_AI_STANDIN: '1', HEALTHLINE_SKIP_INTRO: '1', HEALTHLINE_DEMO: '1' } as Record<string, string>
   delete env.ELECTRON_RENDERER_URL
   delete env.ELECTRON_RUN_AS_NODE
   const again = await electron.launch({ args: [join(ROOT, process.env.HEALTHLINE_APP_OUT ?? 'out', 'main/index.js')], cwd: ROOT, env })

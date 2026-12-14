@@ -41,11 +41,20 @@ export function readChangelog(appPath: string): ChangelogEntry[] {
 }
 
 /**
- * Decides, then records this version as seen, so the tour and What's new each show only once (a reload shows nothing). HEALTHLINE_SKIP_INTRO=1
+ * Decides, then records this version as seen, so the tour and What's new each show only once (a reload shows nothing).
+ * With no profile yet it also asks for the welcome step (every start until a profile exists). HEALTHLINE_SKIP_INTRO=1
  * (end-to-end tests that are not about the tour) shows nothing and records nothing.
  */
 export function decideIntro(store: Store, version: string, changelog: ChangelogEntry[], skip = false): IntroDecision {
   if (skip) return { show: 'none', whatsNew: [] }
+  const welcome = store.listProfiles().length === 0
+  const decision = decideShow(store, version, changelog, welcome)
+  return welcome ? { ...decision, welcome } : decision
+}
+
+/** welcome: the tour waits behind the welcome step, so a fresh install closed there still gets it next time (the
+ *  version is recorded only once the tour can show; ending the tour records app.tourDone). */
+function decideShow(store: Store, version: string, changelog: ChangelogEntry[], welcome: boolean): IntroDecision {
   const lastSeen = store.getSetting(LAST_SEEN_KEY)
   const show = introToShow({
     lastSeen,
@@ -54,7 +63,7 @@ export function decideIntro(store: Store, version: string, changelog: ChangelogE
     hasProfiles: store.listProfiles().length > 0 || store.hasSettingsOutside('app.'),
     tourDone: store.getSetting(TOUR_DONE_KEY) === '1'
   })
-  store.setSetting(LAST_SEEN_KEY, version)
+  if (!(welcome && show === 'tour')) store.setSetting(LAST_SEEN_KEY, version)
   if (show !== 'whats-new') return { show, whatsNew: [] }
   // Data from before 0.15.0 recorded no version: show this version's entry only, not the whole history.
   const whatsNew = entriesBetween(changelog, lastSeen, version).slice(0, lastSeen === null ? 1 : 3)

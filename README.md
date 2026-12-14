@@ -30,7 +30,7 @@
 1. Click **Download HealthLine for Windows** above. Your browser saves `HealthLine-Setup.exe`.
 2. Open the file. If Windows says "Windows protected your PC", click **More info**, then **Run anyway** (see [why](#download)).
 3. Click **Next** through the installer, and leave **Open HealthLine** ticked on the last page.
-4. HealthLine opens with a short tour. Then click **Open the demo profile** to look around, or **Import reports** to add your own.
+4. HealthLine asks for your name, date of birth and sex, then shows a short tour. Click **Import reports** to add your first lab report.
 
 HealthLine updates itself: when a new version is out, it downloads it in the background and offers **Restart to update**.
 
@@ -131,8 +131,8 @@ Lab reports in English and French: text PDFs, scanned PDFs and phone photos. It 
 **What if it reads a number wrong?**
 That's what Review is for. Nothing appears in your charts until you have checked it against the page and confirmed it. You can correct a result later too.
 
-**Can I try it without my own reports?**
-Yes. Click **Open the demo profile** on the first screen. It holds invented sample results.
+**Can I keep records for my family too?**
+Yes. Open the profile menu (your name, top right) and choose **New profile…**. Each person's results stay separate, and you switch between them from the same menu.
 
 **How do I move to a new computer?**
 Make a backup in **Settings > Backup**, copy the file over, install HealthLine on the new computer and choose **Restore from a backup** in Settings > Backup.

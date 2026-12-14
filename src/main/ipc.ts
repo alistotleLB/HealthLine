@@ -7,7 +7,7 @@ import type { AiProvider, AppInfo, ImportFile, NewProfile } from '../shared/type
 
 import { createAiService } from './ai'
 import { CATALOGUE } from './db/catalogue'
-import { ensureDemoProfile } from './db/demo'
+import { ensureDemoProfile, removeUntouchedDemo } from './db/demo'
 import { Store } from './db/store'
 import { readOriginal } from './files'
 import { PickedFiles } from './picked'
@@ -181,11 +181,21 @@ export function registerIpc(): void {
   handle(IPC.profilesSetActive, (_e, id: unknown) => s.setActiveProfile(requireProfile(s, id)))
   handle(IPC.testsCatalogue, () => s.listTests())
   handle(IPC.homeLatest, (_e, profileId: unknown) => buildLatest(s, requireProfile(s, profileId)))
-  handle(IPC.demoOpen, () => {
-    const profile = ensureDemoProfile(s)
-    s.setActiveProfile(profile.id)
-    return profile
-  })
+  // 1.3.0: the demo profile is for tests and the README screenshots only (HEALTHLINE_DEMO=1, removed in the packaged
+  // app by test-switches.ts). Otherwise an old demo that holds only invented data is deleted at start-up.
+  if (process.env.HEALTHLINE_DEMO === '1') {
+    handle(IPC.demoOpen, () => {
+      const profile = ensureDemoProfile(s)
+      s.setActiveProfile(profile.id)
+      return profile
+    })
+  } else {
+    try {
+      removeUntouchedDemo(s)
+    } catch (err) {
+      console.error('Could not remove the old demo profile:', err) // tried again at the next start
+    }
+  }
 
   // Import and review
   handle(IPC.importPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender)))

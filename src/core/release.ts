@@ -105,7 +105,9 @@ export type IntroShow = 'tour' | 'whats-new' | 'none'
 export function introToShow(input: { lastSeen: string | null; current: string; hasProfiles: boolean; tourDone: boolean }): IntroShow {
   const { lastSeen, current, hasProfiles, tourDone } = input
   if (lastSeen === null) {
-    if (hasProfiles) return 'whats-new'
+    // A profile with no version recorded is data from before 0.15.0, unless the tour was done (1.3.0: a fresh install
+    // records the version only once the tour can show, so a profile made in the welcome step comes first).
+    if (hasProfiles) return tourDone ? 'none' : 'whats-new'
     return tourDone ? 'none' : 'tour'
   }
   return compareVersions(current, lastSeen) > 0 ? 'whats-new' : 'none'

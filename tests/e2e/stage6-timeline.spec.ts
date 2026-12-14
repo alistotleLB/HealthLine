@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { resolve } from 'node:path'
-import { launch, openDemo, setContentSize, settleForScreenshot, type Launched } from './helpers'
+import { launch, openDemo, setContentSize, settleForScreenshot, firstScreen, type Launched } from './helpers'
 
 // Stage 6 Timeline (direction B "Lanes") through the real UI of the built app, on the demo profile's invented timeline.
 // Screenshots go to docs/screenshots/stage6-*.png.
@@ -103,7 +103,7 @@ test('Stage 6: the timeline lanes and list move together, and entries can be add
 
 test('Stage 6: a new profile gets an empty timeline that says what to do first', async () => {
   const { page, errors } = L
-  await page.getByRole('button', { name: /open the demo profile/i }).waitFor()
+  await firstScreen(page)
   await page.getByRole('link', { name: 'Timeline' }).click()
   await expect(page.getByRole('heading', { name: 'Timeline' })).toBeVisible()
   await expect(page.getByText(/Choose or create a profile first|Nothing on your timeline yet/)).toBeVisible()

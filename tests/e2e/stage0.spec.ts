@@ -29,7 +29,8 @@ test('first run shows the empty screen', async () => {
   const { page } = L
   await expect(page.getByRole('heading', { level: 1 })).toContainText(/No reports/)
   await expect(page.locator('main').getByRole('button', { name: /Import reports/i })).toBeVisible()
-  await expect(page.getByRole('button', { name: /Open the demo profile/i })).toBeVisible()
+  // 1.3.0: no demo profile for users.
+  await expect(page.getByText(/demo profile/i)).toHaveCount(0)
 })
 
 test('demo profile matches the mockup masthead and rows', async () => {

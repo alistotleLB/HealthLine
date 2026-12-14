@@ -583,6 +583,74 @@ export class Store {
     return profile
   }
 
+  /**
+   * Deletes a profile and everything in it (every profile table cascades), and its settings (keys ending ":<id>").
+   * Returns the stored file names it held, for the caller to remove from the files folder after the commit.
+   * When it was the active profile, the first other profile becomes active (or none).
+   */
+  deleteProfile(id: string): string[] {
+    return this.transaction(() => {
+      if (!this.getProfile(id)) throw new Error('That profile does not exist.')
+      const paths = this.db
+        .prepare(
+          `SELECT stored_path AS p FROM source_files WHERE profile_id = ?1
+           UNION SELECT stored_path FROM documents WHERE profile_id = ?1
+           UNION SELECT image_path FROM report_pages WHERE report_id IN (SELECT id FROM reports WHERE profile_id = ?1)
+           UNION SELECT f.stored_path FROM import_batch_files f JOIN import_batches b ON b.id = f.batch_id WHERE b.profile_id = ?1`
+        )
+        .all(id) as Row[]
+      this.db.prepare('DELETE FROM profiles WHERE id = ?').run(id)
+      this.db.prepare("DELETE FROM settings WHERE key LIKE '%:' || ?").run(id)
+      if (this.getSetting(ACTIVE_PROFILE_KEY) === id) {
+        const next = this.listProfiles()[0]
+        if (next) this.setSetting(ACTIVE_PROFILE_KEY, next.id)
+        else this.db.prepare('DELETE FROM settings WHERE key = ?').run(ACTIVE_PROFILE_KEY)
+      }
+      // A file still named by another profile's rows stays (none should be shared; this keeps it safe if one is).
+      const stillUsed = this.db.prepare(
+        `SELECT 1 FROM source_files WHERE stored_path = ?1 UNION SELECT 1 FROM documents WHERE stored_path = ?1
+         UNION SELECT 1 FROM report_pages WHERE image_path = ?1 UNION SELECT 1 FROM import_batch_files WHERE stored_path = ?1`
+      )
+      return paths
+        .map((r) => r.p)
+        .filter((p): p is string => typeof p === 'string' && p.length > 0 && !stillUsed.get(p))
+    })
+  }
+
+  /**
+   * Every row a profile holds, one string per row ("table {column: value, ...}"), without ids, links and the times
+   * a row was written, so two profiles with the same content give the same strings (demo.ts isUntouchedDemo).
+   * Covers every table with a profile_id (found from the schema, so a new table is covered too) and the child
+   * tables below. Left out: ai_outputs (HealthLine's own AI text about the profile's results, nothing typed).
+   */
+  profileFingerprint(id: string): string[] {
+    const SKIP_COLUMNS = new Set(['created_at', 'updated_at', 'added_at', 'set_at', 'stored_path', 'image_path', 'image_id'])
+    const keep = (col: string): boolean => col !== 'id' && !SKIP_COLUMNS.has(col) && (!col.endsWith('_id') || col === 'test_id')
+    const out: string[] = []
+    const add = (label: string, rows: Row[]): void => {
+      for (const r of rows) out.push(`${label} ${JSON.stringify(Object.keys(r).filter(keep).sort().map((k) => [k, r[k]]))}`)
+    }
+    const owned = (this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Row[])
+      .map((r) => String(r.name))
+      .filter((t) => t !== 'ai_outputs' && (this.db.prepare(`PRAGMA table_info(${t})`).all() as Row[]).some((c) => c.name === 'profile_id'))
+    for (const t of owned) add(t, this.db.prepare(`SELECT * FROM ${t} WHERE profile_id = ?`).all(id) as Row[])
+    const children: [string, string, string][] = [
+      ['corrections', 'result_id', 'results'],
+      ['result_readings', 'result_id', 'results'],
+      ['duplicate_answers', 'result_id', 'results'],
+      ['date_questions', 'report_id', 'reports'],
+      ['report_pages', 'report_id', 'reports'],
+      ['report_unread_lines', 'report_id', 'reports'],
+      ['import_batch_files', 'batch_id', 'import_batches'],
+      ['medicine_spans', 'medicine_id', 'medicines'],
+      ['document_pages', 'document_id', 'documents'],
+      ['document_links', 'document_id', 'documents']
+    ]
+    for (const [child, col, parent] of children)
+      add(child, this.db.prepare(`SELECT c.* FROM ${child} c JOIN ${parent} p ON p.id = c.${col} WHERE p.profile_id = ?`).all(id) as Row[])
+    return out.sort()
+  }
+
   getActiveProfile(): Profile | null {
     const id = this.getSetting(ACTIVE_PROFILE_KEY)
     return id ? this.getProfile(id) : null

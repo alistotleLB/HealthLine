@@ -216,6 +216,8 @@ export interface IntroDecision {
   show: 'tour' | 'whats-new' | 'none'
   /** For 'whats-new': the entries since the version last seen, newest first. */
   whatsNew: ChangelogEntry[]
+  /** 1.3.0: no profile yet, so the welcome step asks for the person's name, date of birth and sex (before the tour). */
+  welcome?: boolean
 }
 
 // ---------------------------------------------------------------------------

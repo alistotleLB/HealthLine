@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { dropFiles, launch, openDemo, setContentSize, settleForScreenshot, type Launched } from './helpers'
+import { dropFiles, launch, openDemo, setContentSize, settleForScreenshot, firstScreen, type Launched } from './helpers'
 
 // README screenshots of the built app (demo profile "Karim H." and synthetic samples only), saved into docs/img/.
 // Not part of the normal suite: run with `npm run readme-shots` (sets README_SHOTS=1 and builds first).
@@ -135,7 +135,7 @@ test.describe('README screenshots', () => {
       // The sample report's own (invented) patient, so the review has no "may not be yours" notice. Short name like
       // the demo's "Karim H.": the header has only ~55 px to spare at 1440 and the profile button doesn't shorten
       // long names, so "Rami Haddad" pushes the header actions onto a second row.
-      await page.getByRole('button', { name: /open the demo profile/i }).waitFor()
+      await firstScreen(page)
       await page.evaluate(async () => {
         const p = await window.healthline.profiles.create({ name: 'Rami H.', dateOfBirth: '1984-03-12', sex: 'male' })
         await window.healthline.profiles.setActive(p.id)

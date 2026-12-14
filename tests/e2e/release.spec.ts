@@ -39,6 +39,16 @@ test('first-run tour: once on a fresh install, Back/Next/Done, then never again;
   const { app, page, errors } = await launch('release-tour', INTRO)
   await setContentSize(app, 1440, 1000)
   const card = page.getByRole('dialog', { name: 'Getting around HealthLine' })
+  // 1.3.0: the welcome step asks for the person first; the tour follows it.
+  const welcome = page.getByRole('dialog', { name: 'Welcome to HealthLine' })
+  await expect(welcome).toBeVisible()
+  await expect(card).toHaveCount(0)
+  await expect(welcome.getByRole('textbox', { name: 'Name' })).toBeFocused()
+  await welcome.getByRole('textbox', { name: 'Name' }).fill('Maya K.')
+  await welcome.getByLabel('Date of birth').fill('1990-05-02')
+  await welcome.getByRole('radio', { name: 'Female' }).check()
+  await welcome.getByRole('button', { name: 'Create profile' }).click()
+  await expect(welcome).toBeHidden()
   await expect(card).toBeVisible()
   await expect(card).toContainText('Step 1 of 5')
   await expect(card).toContainText('Start here. Import a PDF lab report')
@@ -80,12 +90,13 @@ test('first-run tour: once on a fresh install, Back/Next/Done, then never again;
 
   // A reload (or the next start) shows nothing.
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'No reports yet' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No reports for Maya K. yet' })).toBeVisible()
   await page.waitForTimeout(600)
   await expect(card).toBeHidden()
+  await expect(welcome).toHaveCount(0)
 
   // About replays it; Escape ends it.
-  await page.getByRole('button', { name: /no profile yet/i }).click()
+  await page.getByRole('button', { name: /Maya K\./ }).click()
   await page.getByRole('menuitem', { name: 'About HealthLine' }).click()
   await page.getByRole('button', { name: 'Take the tour again' }).click()
   await expect(card).toContainText('Step 1 of 5')
@@ -96,7 +107,7 @@ test('first-run tour: once on a fresh install, Back/Next/Done, then never again;
 
   // 200% zoom: the card stays inside the window, every step.
   await zoom(app, 2)
-  await page.getByRole('button', { name: /no profile yet/i }).click()
+  await page.getByRole('button', { name: /Maya K\./ }).click()
   await page.getByRole('menuitem', { name: 'About HealthLine' }).click()
   await insideWindow(page, '.dialog[open]')
   await page.getByRole('button', { name: 'Take the tour again' }).click()
@@ -109,7 +120,7 @@ test('first-run tour: once on a fresh install, Back/Next/Done, then never again;
 
   // Narrow window: the card stays inside the window.
   await setContentSize(app, 800, 700)
-  await page.getByRole('button', { name: /no profile yet/i }).click()
+  await page.getByRole('button', { name: /Maya K\./ }).click()
   await page.getByRole('menuitem', { name: 'About HealthLine' }).click()
   await page.getByRole('button', { name: 'Take the tour again' }).click()
   await insideWindow(page, '.tour-card')
@@ -125,6 +136,8 @@ test('first-run tour: once on a fresh install, Back/Next/Done, then never again;
 test('first-run tour: dropping a report during the tour ends it, and the profile dialog that opens is usable', async () => {
   const { app, page, errors } = await launch('release-tour-drop', INTRO)
   const card = page.getByRole('dialog', { name: 'Getting around HealthLine' })
+  // "Not now" on the welcome step: the app is usable without a profile, and the tour still follows.
+  await page.getByRole('dialog', { name: 'Welcome to HealthLine' }).getByRole('button', { name: 'Not now' }).click()
   await expect(card).toBeVisible()
   await dropFiles(page, [join(ROOT, 'samples', 'tune', 't01-qadisha-en-text.pdf')])
   await expect(card).toBeHidden()

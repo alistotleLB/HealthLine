@@ -405,7 +405,22 @@ export function DropOverlay({ documents = false }: { documents?: boolean }) {
   )
 }
 
-export function NewProfileDialog({ onCreate, onClose }: { onCreate: (input: NewProfile) => Promise<void>; onClose: () => void }) {
+/** Why the profile form is open: an import or hand entry with no profile yet, the welcome step (no profile at all at
+ *  start-up), or "New profile…" in the profile menu. Same form, own title and words. */
+export type ProfileFormMode = 'import' | 'welcome' | 'new'
+
+const PROFILE_FORM: Record<ProfileFormMode, { title: string; lead: string; cancel: string }> = {
+  import: { title: 'Create a profile first', lead: "Reports are imported into a person's profile. Age and sex are used for lab ranges and calculations.", cancel: 'Cancel' },
+  welcome: {
+    title: 'Welcome to HealthLine',
+    lead: "Start with the person whose results you'll keep here. Age and sex are used for lab ranges and calculations. You can add more people later from the profile menu.",
+    cancel: 'Not now'
+  },
+  new: { title: 'New profile', lead: 'Add another person, such as a family member. Age and sex are used for lab ranges and calculations.', cancel: 'Cancel' }
+}
+
+export function NewProfileDialog({ mode = 'import', onCreate, onClose }: { mode?: ProfileFormMode; onCreate: (input: NewProfile) => Promise<void>; onClose: () => void }) {
+  const words = PROFILE_FORM[mode]
   const [name, setName] = useState('')
   const [dob, setDob] = useState('')
   const [sex, setSex] = useState<Sex | ''>('')
@@ -426,12 +441,12 @@ export function NewProfileDialog({ onCreate, onClose }: { onCreate: (input: NewP
   }
   return (
     <Dialog
-      title="Create a profile first"
+      title={words.title}
       onClose={onClose}
       actions={
         <>
-          <button type="button" className="btn btn-secondary" onClick={onClose} autoFocus>
-            Cancel
+          <button type="button" className="btn btn-secondary" onClick={onClose} autoFocus={mode === 'import'}>
+            {words.cancel}
           </button>
           <button type="button" className="btn btn-primary" onClick={() => void submit()} disabled={busy}>
             {busy ? 'Creating…' : 'Create profile'}
@@ -439,7 +454,7 @@ export function NewProfileDialog({ onCreate, onClose }: { onCreate: (input: NewP
         </>
       }
     >
-      <p>Reports are imported into a person's profile. Age and sex are used for lab ranges and calculations.</p>
+      <p>{words.lead}</p>
       <form
         className="form"
         onSubmit={(e) => {
@@ -449,7 +464,7 @@ export function NewProfileDialog({ onCreate, onClose }: { onCreate: (input: NewP
       >
         <label className="field-label">
           Name
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" autoFocus={mode !== 'import'} />
         </label>
         <label className="field-label">
           Date of birth

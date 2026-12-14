@@ -607,6 +607,23 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   1720 px, so the header stays one row. Its popover is placed in JS inside the window. The tour rings controls marked
   `data-tour` (import, latest, all-results + timeline, ask, profile), sets `inert` on `.app` while open, keeps focus
   in its card, Escape or Skip ends it; a missing target gets a centred card.
+- **Profiles and the welcome step (1.3.0, Ali 2026-12-14)**: `decideIntro` adds `welcome: true` while no profile
+  exists (every start until one does); the renderer then opens `NewProfileDialog` in `welcome` mode ("Not now" or
+  Create profile) and shows the tour or What's new after it closes (`App.tsx` `afterWelcome`). The profile menu's
+  "New profile…" opens the same form in `new` mode; creating switches to the new profile and opens nothing else
+  (`then: 'stay'`). The import/hand-entry path keeps `import` mode ("Create a profile first").
+- **Demo profile is test-only (1.3.0)**: `IPC.demoOpen` is registered only with `HEALTHLINE_DEMO=1` (set by
+  tests/e2e/helpers.ts; scrubbed from the packaged app like every test switch); the app shows no demo link. Without
+  the switch, `registerIpc` calls `db/demo.ts` `removeUntouchedDemo` at start-up: a demo made by an older version is
+  deleted (`Store.deleteProfile`: every profile table cascades, settings ending `:<id>` go, stored files are removed
+  after the commit, one by one so a locked file can't stop the rest; the active profile moves to the first other one)
+  only while `isUntouchedDemo` holds: every row of the demo (`Store.profileFingerprint`: every table with a
+  profile_id, found from the schema, plus their child tables; ids, links and write times left out; ai_outputs left
+  out) must be a row of a freshly made demo (built once in a throwaway folder under the OS temp folder). Rows the
+  person deleted don't count; anything added or edited keeps the demo.
+- **Tour behind the welcome step**: while there is no profile and the tour is due, `decideIntro` does not record the
+  version, so closing HealthLine at the welcome step still gives the tour next time; `introToShow` treats "profile,
+  no version, tour done" as a fresh install (nothing to show), not as data from before 0.15.0.
 
 ## Database migrations (`src/main/db/database.ts`)
 

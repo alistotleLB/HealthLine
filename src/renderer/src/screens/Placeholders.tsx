@@ -42,17 +42,13 @@ export function EmptyFirstRun({
   pending,
   onReview,
   onImport,
-  onAddByHand,
-  onOpenDemo,
-  busy
+  onAddByHand
 }: {
   profile: Profile | null
   pending: ReportSummary[]
   onReview: (reportId: string) => void
   onImport: () => void
   onAddByHand: () => void
-  onOpenDemo: () => void
-  busy: boolean
 }) {
   return (
     <div className="page-wide">
@@ -79,11 +75,7 @@ export function EmptyFirstRun({
               <PenLine aria-hidden="true" size={18} />
               Add results by hand
             </button>
-            <button type="button" className="link-button" onClick={onOpenDemo} disabled={busy}>
-              {busy ? 'Opening the demo profile…' : 'Open the demo profile'}
-            </button>
           </div>
-          <p className="caption">The demo profile holds invented sample results, so you can look around first.</p>
         </div>
       </div>
     </div>

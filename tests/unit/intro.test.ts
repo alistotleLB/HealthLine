@@ -29,11 +29,34 @@ const LOG = [
 ]
 
 describe('decideIntro', () => {
-  it('fresh install: the tour once, then nothing', () => {
+  it('1.3.0: profile made in the welcome step, then the tour: the next start shows nothing (not What’s new)', () => {
+    const s = freshStore()
+    expect(decideIntro(s, '1.3.0', LOG)).toMatchObject({ show: 'tour', welcome: true })
+    s.createProfile({ name: 'Test A.', dateOfBirth: '1990-01-01', sex: 'female' })
+    markTourDone(s)
+    expect(decideIntro(s, '1.3.0', LOG)).toEqual({ show: 'none', whatsNew: [] })
+  })
+
+  it('1.3.0: the welcome step on every start until a profile exists, with the tour the first time', () => {
+    const s = freshStore()
+    expect(decideIntro(s, '0.15.0', LOG)).toEqual({ show: 'tour', whatsNew: [], welcome: true })
+    // Closed at the welcome step: the tour is still to come.
+    expect(decideIntro(s, '0.15.0', LOG)).toEqual({ show: 'tour', whatsNew: [], welcome: true })
+    markTourDone(s)
+    expect(decideIntro(s, '0.15.0', LOG)).toEqual({ show: 'none', whatsNew: [], welcome: true })
+    s.createProfile({ name: 'Test A.', dateOfBirth: '1990-01-01', sex: 'female' })
+    expect(decideIntro(s, '0.15.0', LOG)).toEqual({ show: 'none', whatsNew: [] })
+    expect(decideIntro(freshStore(), '0.15.0', LOG, true)).toEqual({ show: 'none', whatsNew: [] }) // tests skip it all
+  })
+
+  it('fresh install: the tour once (ended = done), then nothing', () => {
     const s = freshStore()
     expect(decideIntro(s, '0.15.0', LOG).show).toBe('tour')
-    expect(s.getSetting(LAST_SEEN_KEY)).toBe('0.15.0')
+    // 1.3.0: with no profile the tour waits behind the welcome step, so the version is recorded once it is done.
+    expect(s.getSetting(LAST_SEEN_KEY)).toBeNull()
+    markTourDone(s)
     expect(decideIntro(s, '0.15.0', LOG).show).toBe('none')
+    expect(s.getSetting(LAST_SEEN_KEY)).toBe('0.15.0')
   })
 
   it('a tour skipped before the version was recorded never comes back', () => {
@@ -57,14 +80,14 @@ describe('decideIntro', () => {
   it('after an update: the versions since the one last seen, once', () => {
     const s = freshStore()
     s.setSetting(LAST_SEEN_KEY, '0.14.0')
-    expect(decideIntro(s, '0.16.0', LOG)).toEqual({ show: 'whats-new', whatsNew: [LOG[0], LOG[1]] })
+    expect(decideIntro(s, '0.16.0', LOG)).toEqual({ show: 'whats-new', whatsNew: [LOG[0], LOG[1]], welcome: true })
     expect(decideIntro(s, '0.16.0', LOG).show).toBe('none')
   })
 
   it('an update with no changelog entry shows nothing rather than an empty dialog', () => {
     const s = freshStore()
     s.setSetting(LAST_SEEN_KEY, '0.16.0')
-    expect(decideIntro(s, '0.17.0', LOG)).toEqual({ show: 'none', whatsNew: [] })
+    expect(decideIntro(s, '0.17.0', LOG)).toMatchObject({ show: 'none', whatsNew: [] })
   })
 
   it('skipped for tests: shows nothing and records nothing', () => {

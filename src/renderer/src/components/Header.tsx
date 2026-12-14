@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, Folder, Info, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Upload, User } from 'lucide-react'
+import { Check, ChevronDown, Folder, Info, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Upload, User, UserPlus } from 'lucide-react'
 import type { Profile } from '../../../shared/types'
 import { getApi } from '../api'
 import { UpdatePill } from './Release'
@@ -26,13 +26,13 @@ function Logo() {
 function ProfileMenu({
   profile,
   onSwitch,
-  onOpenDemo,
+  onNewProfile,
   onOpenSettings,
   onOpenAbout
 }: {
   profile: Profile | null
   onSwitch: (id: string) => void
-  onOpenDemo: () => void
+  onNewProfile: () => void
   onOpenSettings: () => void
   onOpenAbout: () => void
 }) {
@@ -85,7 +85,6 @@ function ProfileMenu({
     } else if (e.key === 'Tab') setOpen(false)
   }
 
-  const hasDemo = profiles?.some((p) => p.isDemo) ?? false
   return (
     <div className="profile" ref={wrap}>
       <button
@@ -123,18 +122,20 @@ function ProfileMenu({
               {p.isDemo && <span className="caption"> (demo)</span>}
             </button>
           ))}
-          {profiles && !hasDemo && (
+          {profiles && (
             <button
               type="button"
               role="menuitem"
               className="menu-item"
               onClick={() => {
                 setOpen(false)
-                onOpenDemo()
+                onNewProfile()
               }}
             >
-              <span className="menu-check" />
-              Open the demo profile
+              <span className="menu-check">
+                <UserPlus aria-hidden="true" size={16} />
+              </span>
+              New profile…
             </button>
           )}
           {(profiles || failed) && (
@@ -239,7 +240,7 @@ export function Header({
   onImport,
   onAddByHand,
   onSwitchProfile,
-  onOpenDemo,
+  onNewProfile,
   onOpenSettings,
   onOpenAbout,
   onWhatsNew
@@ -252,7 +253,7 @@ export function Header({
   onImport: () => void
   onAddByHand: () => void
   onSwitchProfile: (id: string) => void
-  onOpenDemo: () => void
+  onNewProfile: () => void
   onOpenSettings: () => void
   onOpenAbout: () => void
   /** The ready update's notes (the header pill's "See what's new"). */
@@ -285,7 +286,7 @@ export function Header({
       {showSearch && <HeaderSearch onSearch={onSearch} />}
       <div className="header-actions">
         <UpdatePill onWhatsNew={onWhatsNew} />
-        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onOpenDemo={onOpenDemo} onOpenSettings={onOpenSettings} onOpenAbout={onOpenAbout} />
+        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onNewProfile={onNewProfile} onOpenSettings={onOpenSettings} onOpenAbout={onOpenAbout} />
         <button type="button" className="btn btn-outline-light" onClick={onAddByHand}>
           <PenLine aria-hidden="true" size={18} />
           Add by hand

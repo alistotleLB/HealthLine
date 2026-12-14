@@ -21,7 +21,8 @@ export async function launch(name: string, extraEnv: Record<string, string> = {}
 /** Launches the built app on an existing data folder (a second start of the same install). */
 export async function launchAt(dataDir: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
   // Tests that are not about the first-run tour or What's new start without them (pass HEALTHLINE_SKIP_INTRO: '0').
-  const env = { ...process.env, HEALTHLINE_SKIP_INTRO: '1', ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
+  // HEALTHLINE_DEMO=1 offers the invented demo profile to tests (users never get it; pass '0' to test that).
+  const env = { ...process.env, HEALTHLINE_SKIP_INTRO: '1', HEALTHLINE_DEMO: '1', ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
   delete env.ELECTRON_RENDERER_URL
   delete env.ELECTRON_RUN_AS_NODE
   // HEALTHLINE_APP_OUT lets parallel work build to its own folder (npx electron-vite build --outDir out-x).
@@ -45,9 +46,20 @@ export async function setContentSize(app: ElectronApplication, width: number, he
   }, [width, height] as const)
 }
 
+/** Opens the invented demo profile (test switch HEALTHLINE_DEMO=1; there is no button for it in the app). */
 export async function openDemo(page: Page): Promise<void> {
-  await page.getByRole('button', { name: /open the demo profile/i }).click()
+  await firstScreen(page)
+  await page.evaluate(async () => {
+    await window.healthline.demo.open()
+    window.location.hash = '#/'
+  })
+  await page.reload()
   await page.locator('table.results tbody tr').first().waitFor()
+}
+
+/** Waits for the first screen of a fresh install (no profile yet): the empty screen's Import reports button. */
+export async function firstScreen(page: Page): Promise<void> {
+  await page.locator('main').getByRole('button', { name: /Import reports/i }).waitFor()
 }
 
 /** Screenshots: the window is real, so ignore the desk mouse and park the test mouse away from the rows. */

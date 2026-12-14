@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-import type { ChangelogEntry, DocumentKind, ImportFile, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
+import type { ChangelogEntry, DocumentKind, ImportFile, IntroDecision, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
 import { getApi } from './api'
 import { Dialog } from './components/Dialog'
 import { Header, type NavKey } from './components/Header'
-import { DropOverlay, ImportDialog, NewProfileDialog, useImports } from './components/ImportFlow'
+import { DropOverlay, ImportDialog, NewProfileDialog, useImports, type ProfileFormMode } from './components/ImportFlow'
 import { AboutDialog, WhatsNewDialog } from './components/Release'
 import { Tour } from './components/Tour'
 import { errorText } from './lib/errors'
@@ -109,17 +109,19 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
-  const [demoBusy, setDemoBusy] = useState(false)
   const [returnFocus, setReturnFocus] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [needProfile, setNeedProfile] = useState<{ files: ImportFile[] | null; then?: 'manual' } | null>(null)
+  // then: what follows creating the profile ('stay' = show the new profile's Latest; otherwise import or hand entry).
+  const [needProfile, setNeedProfile] = useState<{ files: ImportFile[] | null; then?: 'manual' | 'stay'; mode?: ProfileFormMode } | null>(null)
   // Release pieces: About, What's new (changelog entries, or a downloaded update's notes) and the first-run tour.
   const [aboutOpen, setAboutOpen] = useState(false)
   const [whatsNew, setWhatsNew] = useState<{ entries: ChangelogEntry[]; update: { version: string; notes: string[] } | null } | null>(null)
   const [tourOpen, setTourOpen] = useState(false)
   const [homepage, setHomepage] = useState<string | null>(null)
   const introAsked = useRef(false)
+  // The tour or What's new waiting for the welcome step to close (created or "Not now").
+  const afterWelcome = useRef<IntroDecision | null>(null)
   const profileRef = useRef<Profile | null>(null)
   profileRef.current = profile
   // While Documents is open, dropped files are added as documents (with the shelf they were dropped on).
@@ -162,11 +164,25 @@ export function App() {
       .then(async (api) => {
         setHomepage((await api.app.info()).homepage)
         const intro = await api.app.intro()
-        if (intro.show === 'tour') setTourOpen(true)
-        else if (intro.show === 'whats-new') setWhatsNew({ entries: intro.whatsNew, update: null })
+        // No profile yet: the welcome step asks for the person first; the tour (or What's new) follows it.
+        if (intro.welcome && !profileRef.current) {
+          afterWelcome.current = intro
+          setNeedProfile({ files: null, then: 'stay', mode: 'welcome' })
+        } else showIntro(intro)
       })
       .catch(() => undefined)
   }, [load.state])
+
+  const showIntro = (intro: IntroDecision): void => {
+    if (intro.show === 'tour') setTourOpen(true)
+    else if (intro.show === 'whats-new') setWhatsNew({ entries: intro.whatsNew, update: null })
+  }
+  const closeProfileForm = (): void => {
+    setNeedProfile(null)
+    const next = afterWelcome.current
+    afterWelcome.current = null
+    if (next) showIntro(next)
+  }
 
   const endTour = useCallback(() => {
     setTourOpen(false)
@@ -296,6 +312,15 @@ export function App() {
       setProfile(p)
       const pending = needProfile?.files ?? null
       const then = needProfile?.then
+      if (then === 'stay') {
+        setSelectedId(null)
+        go('#/')
+        await reload()
+        closeProfileForm()
+        return
+      }
+      // The welcome form was replaced by an import or hand entry: like a drop during the tour, the tour is dropped.
+      afterWelcome.current = null
       setNeedProfile(null)
       await reload(true)
       if (pending) startImport(pending)
@@ -305,22 +330,7 @@ export function App() {
     [needProfile, reload, startImport, pickAndImport, go]
   )
 
-  // ----- profiles and demo -----
-  const openDemo = useCallback(async () => {
-    setDemoBusy(true)
-    try {
-      const api = await getApi()
-      await api.demo.open()
-      setSelectedId(null)
-      go('#/')
-      await reload()
-    } catch (e) {
-      setMessage({ title: "Couldn't open the demo profile", body: errorText(e) })
-    } finally {
-      setDemoBusy(false)
-    }
-  }, [go, reload])
-
+  // ----- profiles -----
   const switchProfile = useCallback(
     async (id: string) => {
       try {
@@ -457,7 +467,7 @@ export function App() {
       />
     )
   else if (load.data.kind === 'empty')
-    body = <EmptyFirstRun profile={load.data.profile ?? profile} pending={load.data.pending} onReview={openReview} onImport={() => void pickAndImport()} onAddByHand={openManual} onOpenDemo={() => void openDemo()} busy={demoBusy} />
+    body = <EmptyFirstRun profile={load.data.profile ?? profile} pending={load.data.pending} onReview={openReview} onImport={() => void pickAndImport()} onAddByHand={openManual} />
   else {
     const view = load.data.view
     body = (
@@ -497,7 +507,7 @@ export function App() {
         onImport={() => (importRunning ? setImportOpen(true) : void pickAndImport())}
         onAddByHand={openManual}
         onSwitchProfile={(id) => void switchProfile(id)}
-        onOpenDemo={() => void openDemo()}
+        onNewProfile={() => setNeedProfile({ files: null, then: 'stay', mode: 'new' })}
         onOpenSettings={() => go('#/settings')}
         onOpenAbout={() => setAboutOpen(true)}
         onWhatsNew={() => void openWhatsNew(true)}
@@ -536,7 +546,7 @@ export function App() {
           onClose={() => setImportOpen(false)}
         />
       )}
-      {needProfile && <NewProfileDialog onCreate={createProfile} onClose={() => setNeedProfile(null)} />}
+      {needProfile && <NewProfileDialog mode={needProfile.mode} onCreate={createProfile} onClose={closeProfileForm} />}
       {aboutOpen && (
         <AboutDialog
           onClose={() => setAboutOpen(false)}
