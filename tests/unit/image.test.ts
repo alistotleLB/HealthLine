@@ -58,6 +58,22 @@ describe('decode', () => {
     await expect(decodeImage(new Uint8Array([0xff, 0xd8, 0xff, 0, 1]), 'image/jpeg')).rejects.toBeInstanceOf(ImageDecodeError)
   })
 
+  it('refuses an oversized PNG from its header, before decoding it (A28)', async () => {
+    const png = encodePng(makeRaster(1, 1, 1, 255))
+    // IHDR: width and height at bytes 16-23, its CRC over type + data at 29-32. Claim 100000 x 100000 pixels: decoding first would try to allocate 40 GB.
+    const big = new Uint8Array(png)
+    const view = new DataView(big.buffer)
+    view.setUint32(16, 100000)
+    view.setUint32(20, 100000)
+    let c = ~0 >>> 0
+    for (const b of big.subarray(12, 29)) {
+      c ^= b
+      for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1
+    }
+    view.setUint32(29, ~c >>> 0)
+    await expect(decodeImage(big, 'image/png')).rejects.toThrow('This image is too large to read.')
+  })
+
   it('reads the EXIF orientation of a JPEG and turns the picture upright', async () => {
     const src = makeRaster(20, 10, 4, 255)
     src.data.set([0, 0, 0, 255], 0) // black top-left pixel

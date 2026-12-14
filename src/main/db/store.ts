@@ -699,11 +699,20 @@ export class Store {
       const moved = Number(this.db.prepare('UPDATE results SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId).changes)
       this.db.prepare('UPDATE OR IGNORE display_units SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
       this.db.prepare('DELETE FROM display_units WHERE test_id = ? AND profile_id = ?').run(ownId, profileId)
-      // One reminder per test: the joined test's own reminder wins over the own test's.
+      // One reminder and one personal target per test and profile: where the joined test already has one, the
+      // joined test's own wins and the own test's is dropped (OR IGNORE leaves it behind, the DELETE removes it).
       this.db.prepare('UPDATE OR IGNORE retest_reminders SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
       this.db.prepare('DELETE FROM retest_reminders WHERE test_id = ? AND profile_id = ?').run(ownId, profileId)
+      this.db.prepare('UPDATE OR IGNORE personal_targets SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
+      this.db.prepare('DELETE FROM personal_targets WHERE test_id = ? AND profile_id = ?').run(ownId, profileId)
       for (const p of printed) this.addLabAlias(testId, String(p.name), lang, String(p.lab))
-      const othersUseIt = this.db.prepare('SELECT 1 FROM results WHERE test_id = ? LIMIT 1').get(ownId)
+      // The own test stays while another profile still uses it: results, a reminder or a target.
+      const othersUseIt = this.db
+        .prepare(
+          `SELECT 1 FROM results WHERE test_id = ?1 UNION ALL SELECT 1 FROM retest_reminders WHERE test_id = ?1
+           UNION ALL SELECT 1 FROM personal_targets WHERE test_id = ?1 LIMIT 1`
+        )
+        .get(ownId)
       if (!othersUseIt) {
         this.db.prepare('UPDATE OR IGNORE test_aliases SET test_id = ? WHERE test_id = ?').run(testId, ownId)
         this.db.prepare('DELETE FROM test_aliases WHERE test_id = ?').run(ownId)
@@ -1359,6 +1368,38 @@ export class Store {
           storedPath = file.storedPath
         }
       }
+      return { storedPath }
+    })
+  }
+
+  /**
+   * A27: deletes a confirmed report with its results (corrections, readings and answers go with them), its pages,
+   * unread lines and document links, in one transaction. An earlier report this one replaced as an amendment comes
+   * back (to the records if it had been confirmed, else to review). Returns the stored original to remove after
+   * commit when no other report uses it.
+   */
+  deleteConfirmedReport(reportId: string): { storedPath: string | null } {
+    return this.transaction(() => {
+      const report = this.getReport(reportId)
+      if (!report) throw new Error('That report is not in HealthLine.')
+      if (report.status !== 'confirmed') throw new Error('Only a report already in your records can be deleted. Use Discard report instead.')
+      if (report.supersedesReportId)
+        this.db
+          .prepare("UPDATE reports SET status = CASE WHEN confirmed_at IS NULL THEN 'pending_review' ELSE 'confirmed' END WHERE id = ? AND status = 'superseded'")
+          .run(report.supersedesReportId)
+      this.db.prepare("DELETE FROM document_links WHERE target_type = 'report' AND target_id = ?").run(reportId)
+      this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
+      this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)
+      let storedPath: string | null = null
+      if (report.sourceFileId) {
+        const used = this.db.prepare('SELECT COUNT(*) AS n FROM reports WHERE source_file_id = ?').get(report.sourceFileId) as Row
+        const file = this.getSourceFile(report.sourceFileId)
+        if (file && Number(used.n) === 0) {
+          this.deleteSourceFile(file.id)
+          storedPath = file.storedPath
+        }
+      }
+      this.markAiOutdated(report.profileId)
       return { storedPath }
     })
   }

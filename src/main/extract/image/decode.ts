@@ -30,7 +30,19 @@ function decodeJpeg(bytes: Uint8Array): Raster {
   return applyExifOrientation(img, exifOrientation(bytes))
 }
 
+/** Width and height from a PNG's IHDR header (bytes 16-23), or null when the header is not a PNG's. */
+export function pngSize(bytes: Uint8Array): { width: number; height: number } | null {
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  if (bytes.length < 24 || sig.some((b, i) => bytes[i] !== b)) return null
+  if (String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]) !== 'IHDR') return null
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  return { width: v.getUint32(16), height: v.getUint32(20) }
+}
+
 function decodePng(bytes: Uint8Array): Raster {
+  // Refuse an oversized picture from its header: pngjs would otherwise allocate the whole raster first (A28).
+  const size = pngSize(bytes)
+  if (size && size.width * size.height > MAX_PIXELS) throw new ImageDecodeError('This image is too large to read.')
   const png = PNG.sync.read(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
   return { width: png.width, height: png.height, channels: 4, data: new Uint8Array(png.data.buffer, png.data.byteOffset, png.data.byteLength) }
 }

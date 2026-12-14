@@ -802,6 +802,12 @@ export function createDevFixtureApi(): HealthlineApi {
         reports.delete(reportId)
         files.delete(r.fileId)
       },
+      deleteReport: async (reportId) => {
+        await delay()
+        const r = getReport(reportId)
+        reports.delete(reportId)
+        files.delete(r.fileId)
+      },
       removeRow: async (reportId, resultId) => {
         await delay()
         const r = getReport(reportId)

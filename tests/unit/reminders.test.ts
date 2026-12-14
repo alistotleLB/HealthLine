@@ -191,6 +191,31 @@ describe('reminders service', () => {
     store.mergeOwnTest('own-iron', 'ferritin', pid)
     expect(store.listReminders(pid).map((r) => [r.testId, r.everyMonths])).toEqual([['ferritin', 6]])
   })
+
+  it('joining an own test moves personal targets too; the joined test keeps its own target (A26)', () => {
+    const db = (store as unknown as { db: DatabaseSync }).db
+    db.prepare("INSERT INTO tests (id, name, category, specimen, kind, icon, origin) VALUES ('own-iron', 'Iron (own)', 'Other tests', 'blood', 'quantitative', 'flask', 'own')").run()
+    db.prepare("INSERT INTO tests (id, name, category, specimen, kind, icon, origin) VALUES ('own-zinc', 'Zinc (own)', 'Other tests', 'blood', 'quantitative', 'flask', 'own')").run()
+    store.setTarget(pid, 'own-iron', { low: 50, high: 150, unit: 'ng/mL', note: 'moved' })
+    store.mergeOwnTest('own-iron', 'ferritin', pid)
+    expect(store.getTarget(pid, 'ferritin')?.note).toBe('moved')
+    expect(store.getTarget(pid, 'own-iron')).toBeNull()
+    store.setTarget(pid, 'own-zinc', { low: 1, high: 2, unit: 'ng/mL', note: 'dropped' })
+    store.mergeOwnTest('own-zinc', 'ferritin', pid)
+    expect(store.getTarget(pid, 'ferritin')?.note).toBe('moved')
+    expect(store.getTarget(pid, 'own-zinc')).toBeNull()
+  })
+
+  it("joining an own test leaves another profile's reminder and target on it, without a database error (A26)", () => {
+    const db = (store as unknown as { db: DatabaseSync }).db
+    db.prepare("INSERT INTO tests (id, name, category, specimen, kind, icon, origin) VALUES ('own-iron', 'Iron (own)', 'Other tests', 'blood', 'quantitative', 'flask', 'own')").run()
+    const other = store.createProfile({ name: 'Leila Haddad', dateOfBirth: '1986-05-02', sex: 'female' }).id
+    store.setReminder({ profileId: other, testId: 'own-iron', everyMonths: 3, dueOn: null, sinceDay: '2026-12-13', setOn: '2026-12-13' })
+    store.setTarget(other, 'own-iron', { low: 1, high: 2, unit: 'ng/mL', note: null })
+    expect(() => store.mergeOwnTest('own-iron', 'ferritin', pid)).not.toThrow()
+    expect(store.listReminders(other).map((r) => r.testId)).toEqual(['own-iron'])
+    expect(store.getTarget(other, 'own-iron')).not.toBeNull()
+  })
 })
 
 describe('migration 14', () => {

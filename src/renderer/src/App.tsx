@@ -433,9 +433,9 @@ export function App() {
           go('#/')
           void reload(true).then(() => setFlash(`${addedRows ? '' : 'Report confirmed. '}${plural(count, 'result', 'results')} added to your records.`))
         }}
-        onDiscarded={() => {
+        onDiscarded={(deleted) => {
           go('#/')
-          void reload(true).then(() => setFlash('Report discarded.'))
+          void reload(true).then(() => setFlash(deleted ? 'Report deleted.' : 'Report discarded.'))
         }}
       />
     )

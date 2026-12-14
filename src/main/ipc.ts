@@ -1,7 +1,6 @@
 // Registers one ipcMain handler per channel in shared/api.ts IPC. Every argument from the renderer is checked here
 // or in the service it goes to; the renderer is never trusted with ids, sizes or shapes.
-import { readFile, stat } from 'node:fs/promises'
-import { basename } from 'node:path'
+import { stat } from 'node:fs/promises'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { IPC } from '../shared/api'
 import type { AiProvider, AppInfo, ImportFile, NewProfile } from '../shared/types'
@@ -11,6 +10,7 @@ import { CATALOGUE } from './db/catalogue'
 import { ensureDemoProfile } from './db/demo'
 import { Store } from './db/store'
 import { readOriginal } from './files'
+import { PickedFiles } from './picked'
 import { requireProfile, requireReportOf } from './profile-check'
 import { searchEverything } from './services/search'
 import { buildTestHistory, mergeOwnTest, setDisplayUnit, setTarget } from './services/history'
@@ -64,6 +64,7 @@ import { addManual, addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
 import { guardWhileRestarting } from './restart-guard'
 import { recoverInterruptedRestore } from './services/backup'
+import { deleteReport } from './services/delete-report'
 import { appRoot, appVersion, decideIntro, markTourDone, readChangelog } from './intro'
 import { checkForUpdates, restartToUpdate, updateState } from './updater'
 import {
@@ -112,7 +113,7 @@ export function getStore(): Store {
   return store
 }
 
-const MAX_PICKED_BYTES = 100 * 1024 * 1024
+const picked = new PickedFiles()
 const MAX_FILES = 50
 
 function text(v: unknown, what: string, max = 200): string {
@@ -127,6 +128,15 @@ function importFileList(v: unknown): ImportFile[] {
   return v as ImportFile[]
 }
 
+/** Documents to add: each item's picked file is read when its turn comes. */
+function resolveItems(items: unknown): unknown {
+  if (!Array.isArray(items)) return items
+  return items.map((it) => {
+    const file = (it as { file?: unknown } | null)?.file
+    return file && typeof file === 'object' ? { ...(it as object), file: picked.resolve([file])[0] } : it
+  })
+}
+
 async function pickFiles(win: BrowserWindow | null, what: 'reports' | 'documents' = 'reports'): Promise<ImportFile[]> {
   const options: Electron.OpenDialogOptions = {
     title: what === 'reports' ? 'Import lab reports' : 'Add documents',
@@ -138,15 +148,10 @@ async function pickFiles(win: BrowserWindow | null, what: 'reports' | 'documents
   }
   const res = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
   if (res.canceled) return []
-  const out: ImportFile[] = []
-  for (const path of res.filePaths.slice(0, MAX_FILES)) {
-    const info = await stat(path)
-    if (!info.isFile()) continue
-    // Too-large files are passed as empty so the import reports them per file rather than failing the batch.
-    const buf = info.size > MAX_PICKED_BYTES ? Buffer.alloc(0) : await readFile(path)
-    out.push({ name: basename(path), bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer })
-  }
-  return out
+  const paths: string[] = []
+  for (const path of res.filePaths.slice(0, MAX_FILES)) if ((await stat(path)).isFile()) paths.push(path)
+  // Names and ids only: each file is read when the import reaches it (A28), see picked.ts.
+  return picked.register(paths)
 }
 
 export function registerIpc(): void {
@@ -197,7 +202,7 @@ export function registerIpc(): void {
     aiRows: { provider: () => ai.provider() }
   })
   handle(IPC.importFiles, (e, profileId: unknown, files: unknown) =>
-    importFiles(s, requireProfile(s, profileId), importFileList(files), importDeps(e.sender))
+    importFiles(s, requireProfile(s, profileId), picked.resolve(importFileList(files)) as ImportFile[], importDeps(e.sender))
   )
   handle(IPC.importUnfinished, (_e, profileId: unknown) => unfinishedBatches(s, requireProfile(s, profileId)))
   handle(IPC.importRetry, (e, batchId: unknown) => retryBatch(s, text(batchId, 'Import id'), importDeps(e.sender)))
@@ -227,6 +232,7 @@ export function registerIpc(): void {
     return getReview(s, id)
   })
   handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, text(reportId, 'Report id')))
+  handle(IPC.reviewDeleteReport, (_e, reportId: unknown) => deleteReport(s, text(reportId, 'Report id')))
   handle(IPC.reviewRemoveRow, (_e, reportId: unknown, resultId: unknown) => removeRow(s, text(reportId, 'Report id'), text(resultId, 'Row id')))
   handle(IPC.filesOriginal, (_e, sourceFileId: unknown) => readOriginal(s, text(sourceFileId, 'File id')))
   handle(IPC.filesPageImage, (_e, imageId: unknown) => readPageImage(s, text(imageId, 'Image id')))
@@ -312,11 +318,11 @@ export function registerIpc(): void {
   recoverDocuments(s, docDeps)
   handle(IPC.documentsList, (_e, profileId: unknown) => buildDocuments(s, requireProfile(s, profileId)))
   handle(IPC.documentsPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender), 'documents'))
-  handle(IPC.documentsAdd, (_e, profileId: unknown, items: unknown) => addDocuments(s, requireProfile(s, profileId), items, docDeps))
+  handle(IPC.documentsAdd, (_e, profileId: unknown, items: unknown) => addDocuments(s, requireProfile(s, profileId), resolveItems(items), docDeps))
   handle(IPC.documentsUpdate, (_e, id: unknown, input: unknown) => updateDocument(s, id, input))
   handle(IPC.documentsRemove, (_e, id: unknown) => removeDocument(s, id))
   handle(IPC.documentsReadAgain, (_e, id: unknown) => readTextAgain(s, id, docDeps))
-  handle(IPC.documentsSuggestDate, (_e, file: unknown) => suggestDate(file, docDeps))
+  handle(IPC.documentsSuggestDate, (_e, file: unknown) => suggestDate(picked.resolve([file])[0], docDeps))
   handle(IPC.documentsLink, (_e, id: unknown, target: unknown) => linkDocument(s, id, target))
   handle(IPC.documentsUnlink, (_e, id: unknown, target: unknown) => unlinkDocument(s, id, target))
   handle(IPC.documentsText, (_e, id: unknown) => documentText(s, id))

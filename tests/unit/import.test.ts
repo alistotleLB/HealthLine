@@ -10,6 +10,7 @@ import { ExtractError, type ExtractedReport, type ExtractedRow } from '../../src
 import { buildTestHistory } from '../../src/main/services/history'
 import { importFiles, resolveDate } from '../../src/main/services/import'
 import { acceptRows, answerDate, confirmReport, correctRow, getReview } from '../../src/main/services/review'
+import { deleteReport } from '../../src/main/services/delete-report'
 import type { ImportFile, Profile } from '../../src/shared/types'
 
 // ---------- stand-in reader ----------
@@ -390,5 +391,33 @@ describe('dates', () => {
     // The report date in one click, or another date typed in the box.
     expect(answerDate(store, o.reportId, 'collectedAt', reportDay).report.collectedAt).toBe(reportDay)
     expect(answerDate(store, o.reportId, 'collectedAt', '2025-01-02').report.collectedAt).toBe('2025-01-02')
+  })
+})
+
+describe('deleting a confirmed report (A27)', () => {
+  it('removes its results, pages and stored file in one go, after which the same file imports again', async () => {
+    const extract = readerFor({ 't01-qadisha-en-text.pdf': reading('t01-qadisha-en-text') })
+    const id = await importConfirmed(pdf('t01-qadisha-en-text.pdf'), extract)
+    expect(store.confirmedResults(rami.id).length).toBeGreaterThan(0)
+    const stored = store.getSourceFile(store.getReport(id)!.sourceFileId!)!.storedPath
+    expect(existsSync(join(store.filesDir, stored))).toBe(true)
+    const [again] = await importFiles(store, rami.id, [pdf('t01-qadisha-en-text.pdf')], { extract })
+    expect(again.kind).toBe('duplicate_file')
+
+    deleteReport(store, id)
+    expect(store.getReport(id)).toBeNull()
+    expect(store.confirmedResults(rami.id)).toHaveLength(0)
+    expect(store.listReportPages(id)).toHaveLength(0)
+    expect(existsSync(join(store.filesDir, stored))).toBe(false)
+    const [back] = await importFiles(store, rami.id, [pdf('t01-qadisha-en-text.pdf')], { extract })
+    expect(back.kind).toBe('imported')
+  })
+
+  it('refuses a report still waiting for review (that one is discarded) with a plain message', async () => {
+    const extract = readerFor({ 't01-qadisha-en-text.pdf': reading('t01-qadisha-en-text') })
+    const [o] = await importFiles(store, rami.id, [pdf('t01-qadisha-en-text.pdf')], { extract })
+    if (o.kind !== 'imported') throw new Error('expected imported')
+    expect(() => deleteReport(store, o.reportId)).toThrow('Only a report already in your records can be deleted. Use Discard report instead.')
+    expect(() => deleteReport(store, 'nope')).toThrow('That report is not in HealthLine.')
   })
 })
