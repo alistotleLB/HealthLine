@@ -13,9 +13,9 @@ Broken:  nothing failing: typecheck 0, unit 966 (39 opt-in skipped), e2e 47 pass
 Real AI on 1.2.0 (before the last % fix): 33 sentences, 32 kept and right; the 1 wrongly dropped now passes in a unit test built the same way.
 Not checked: an installed older copy offering 1.2.0 and Restart to update (Ali's checklist); the 1.1.1 fixes by a person; restore on a real second computer; installers not code-signed (SmartScreen warns).
 Committed (1d3353a), not released: 1.3.0 profiles (Ali N-031): welcome step (name, date of birth, sex) while no profile exists, then the tour; "New profile…" in the profile menu; demo profile test-only (HEALTHLINE_DEMO=1), an old untouched demo deleted at start-up.
-Built 2026-12-14, NOT committed: 1.3.1 fixes from Claude's checklist run: HEIC photos import (libheif `.js` path), Latest reloads after leaving Review, Alt+Left/Alt+Right back/forward, printed birth date shown right. Tests: typecheck 0, unit 983 (39 skipped), e2e 50 passed (2 skipped).
+Committed 2026-12-14 (acc16a0), not released: 1.3.1 fixes from Claude's checklist run: HEIC photos import (libheif `.js` path), Latest reloads after leaving Review, Alt+Left/Alt+Right back/forward, printed birth date shown right. Tests: typecheck 0, unit 983 (39 skipped), e2e 50 passed (2 skipped).
 Still broken: Windows' Apps list keeps the old version after an update (cause not traced); h12 not added at once with the real AI (units called "hard to read").
-Next:    Ali says commit 1.3.1; Ali checks 1.3.0 + 1.3.1 (Handoff checklist), then commit and release. Then: A30 code signing if Ali wants to pay for it.
+Next:    Ali checks 1.3.0 + 1.3.1 (Handoff checklist), then commit and release. Then: A30 code signing if Ali wants to pay for it.
 Waiting on Ali: older checklists run by Claude 2026-12-14 (results under Ali's checklists); still his: What's new after updating to 1.2.0, restore on a second computer, the AI-off-without-key items, the 1.3.0 checklist.
 
 ## Ali's goals              (his exact words, dated; never reworded)
@@ -370,9 +370,9 @@ CHANGED   db/store.ts (deleteProfile, profileContents), db/demo.ts (removeUntouc
 TESTS     typecheck 0, unit 983 (39 skipped), e2e 49 passed (2 skipped). New screenshots: docs/screenshots/profiles-welcome-1440.png, profiles-menu-1440.png.
 NOTE      `npm.cmd start` and the installed app now delete an untouched demo profile at start. Older checklists that say "demo profile" need HEALTHLINE_DEMO=1 (dev only).
 CHECKLIST for Ali (npm.cmd start, or the installed 1.3.0): 1. With no profile: "Welcome to HealthLine" asks name, date of birth and sex; Create profile -> the tour follows. 2. Profile menu -> New profile… -> add a family member -> HealthLine switches to them; switch back from the menu. 3. No "Open the demo profile" anywhere; a demo you never changed is gone.
-1.3.1     Built on top of 1.3.0, NOT committed: decode.ts (`libheif-js/wasm-bundle.js`), libheif.d.ts, App.tsx (Alt+Left/Right, reload when leaving Review), review.ts + ReviewScreen.tsx (printed birth date), e2e stage1/stage2/stage6-search, CHANGELOG 1.3.1, version 1.3.1.
+1.3.1     Committed acc16a0 (not pushed or released): decode.ts (`libheif-js/wasm-bundle.js`), libheif.d.ts, App.tsx (Alt+Left/Right, reload when leaving Review), review.ts + ReviewScreen.tsx (printed birth date), e2e stage1/stage2/stage6-search, CHANGELOG 1.3.1, version 1.3.1.
 CHECKLIST 1.3.1 (npm.cmd start): 1. Import a HEIC photo of a lab report (e.g. samples\tune\t12-hillside-en-photo-heic.heic) -> it imports. 2. On a report added automatically, Review -> Remove one result -> press Latest -> it is gone at once. 3. Search "vitamin d", open the result, press Alt+Left -> back to the same list. 4. Import samples\tune\t10-hillside-en-family.pdf, confirm -> "Is this report yours?" says born 25 Sep 1987.
-NEXT      Ali: commit 1.3.1; then his 1.3.0 + 1.3.1 checklists, then "commit and release".
+NEXT      Ali: his 1.3.0 + 1.3.1 checklists, then "commit and release".
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -432,3 +432,4 @@ NEXT      Ali: commit 1.3.1; then his 1.3.0 + 1.3.1 checklists, then "commit and
 - 2026-12-14 Ali: "Run my checklists". Claude + 4 Opus helpers ran every waiting checklist on the built app (results under Ali's checklists): about 75 items, 5 real failures (HEIC import, Latest not refreshed after Remove, no Alt+Left, t10 "born 1 Jan 0", Apps list keeps 1.0.0), 1 miss (h12 not added at once), 3 not run (2 need the real key removed, uninstall). 7 real AI actions. Another session was building 1.3.0 in this folder at the same time and rebuilt out/ at 18:44, near the end of the runs; the 5 failures were checked against the committed 1.2.0 code (none touched by the 1.3.0 work). Nothing committed.
 - 2026-12-14 Ali: "Commit the working tree changes with a sensible message." 1.3.0 committed (1d3353a). Not pushed or released.
 - 2026-12-14 Ali: "Fix them after 1.3.0". After 1.3.0 was committed (another session): 1.3.1 fixes 4 of the 5 checklist bugs with e2e tests (HEIC import through the built app; Latest updated after Remove on Review via the header tab; Alt+Left back from a test's history to Search; t10 "born 25 Sep 1987"). Apps-list version not fixed (cause not traced, see Known failures). Tests: typecheck 0, unit 983 (39 skipped), e2e 49 passed + 1 failed (a wrong check in the new test: "2026" ran into "5 lab results"; fixed and the 4 affected tests re-run, 4/4). docs/screenshots restored. Not committed.
+- 2026-12-14 Ali: "yes" (commit 1.3.1). Committed acc16a0 (no-reply author). Not pushed or released.
