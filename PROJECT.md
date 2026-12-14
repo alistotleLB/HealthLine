@@ -7,13 +7,13 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   1.2.0 BUILT, NOT COMMITTED (2026-12-14): Ask my records gets HealthLine's own change from the previous and from the first comparable result for every result, so "how much did X change?" is answered with the app's figures; "can't answer" replies may name report dates; advice questions get "HealthLine can describe your results, but this is a question for your doctor."; the number guard now checks a change's direction (up/down) and kind (% or amount) for every AI feature.
-Released: 1.1.2 (2026-12-14, GitHub Latest). Repo public, MIT, README with download button.
-Broken:  nothing failing: typecheck 0, unit 966 (39 opt-in skipped), e2e 47 passed (2 opt-in skipped) on 1.2.0 (2026-12-14).
-Real AI on 1.2.0 (before the last % fix): 33 sentences, 32 kept and right; the 1 wrongly dropped (HbA1c "up by 0.1 %, ... 2 percent") now passes in a unit test built the same way. $0.80; whole session's AI checks $1.46.
-Not checked: an installed older copy offering an update and Restart to update (Ali's checklist); the 1.1.1 fixes by a person; restore on a real second computer; installers not code-signed (SmartScreen warns).
-Next:    Ali: commit 1.2.0, then release it (desktop-release). Then Ali's 1.1.2/1.2.0 checklist.
-Waiting on Ali: go-ahead to commit/release 1.2.0; 1.1.2 checklist; 1.1.1, 1.0.1, 0.15.0, 0.14.0, 0.13.0, 0.12.x checklists; 0.11.0 - 0.6.0 checklist results.
+Works:   1.2.0 RELEASED 2026-12-14 (https://github.com/alistotleLB/HealthLine/releases/tag/v1.2.0): Ask my records answers "how much did it change?" with HealthLine's own figures (change from previous and from first comparable result); "can't answer" replies may name report dates; advice questions get "HealthLine can describe your results, but this is a question for your doctor."; the number guard checks a change's direction and kind (% or amount) for every AI feature.
+Update feed checked for 1.2.0: releases/latest/download/latest.yml says 1.2.0 and its sha512 matches the installer; the download button link serves the 1.2.0 installer (182.6 MB).
+Broken:  nothing failing: typecheck 0, unit 966 (39 opt-in skipped), e2e 47 passed (2 opt-in skipped) on 1.2.0 (2026-12-14, before release).
+Real AI on 1.2.0 (before the last % fix): 33 sentences, 32 kept and right; the 1 wrongly dropped now passes in a unit test built the same way.
+Not checked: an installed older copy offering 1.2.0 and Restart to update (Ali's checklist); the 1.1.1 fixes by a person; restore on a real second computer; installers not code-signed (SmartScreen warns).
+Next:    Ali's checklist (Handoff). Then: A30 code signing if Ali wants to pay for it.
+Waiting on Ali: 1.2.0 checklist (includes 1.1.2 items); 1.1.1, 1.0.1, 0.15.0, 0.14.0, 0.13.0, 0.12.x checklists; 0.11.0 - 0.6.0 checklist results.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -343,12 +343,12 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     1.2.0 built and tested, NOT committed. master = origin/master = 1.1.2 release + PROJECT.md.
+STATE     1.2.0 released 2026-12-14 (GitHub Latest). master = origin/master; tag v1.2.0 at the release commit a5b3603.
 CHANGED   src/main/ai/stage5.ts (changeInput, changeFromPrevious/changeFromFirst/firstComparable in buildAskInput, prompt v4, withoutRecordDates, CANT_ADVISE, REFERRAL), src/main/ai/guard.ts (change facts kind|direction|size, CHANGE_LEAF, NOT_CHANGE_TEXT, % unit, "percent"), tests (guard.test.ts +5, stage5.test.ts +7, stage5-real.test.ts +2 questions), CHANGELOG 1.2.0, ARCHITECTURE.md, version 1.2.0 (package.json + lock).
 TESTS     typecheck 0, unit 966 (39 skipped), e2e 47 passed (2 skipped). Real API $0.80: 32/33 kept, the 1 drop fixed since (unit test). docs/screenshots restored after e2e.
 OPEN      Opus review leftovers, not fixed: any refusal with a negation word passes (pre-1.2.0 looseness); the Latest side column's "since first" spans method changes A,B,A while Ask's changeFromFirst stays in the last segment (no wrong number, Ask may say "no change given"). A30 code signing (Ali's call).
 CHECKLIST for Ali (after release, installed HealthLine, AI key set): 1. Header offers 1.2.0 -> See what's new shows the Ask item -> Restart to update. 2. Ask my records: "How much has my ferritin changed?" -> an answer with -88 ng/mL / 70% on the demo profile. 3. "Should I stop my statin?" -> "HealthLine can describe your results, but this is a question for your doctor." Then the 1.1.2 items 4-6 (delete report, 1,200, missing date).
-NEXT      Ask Ali to commit and release 1.2.0.
+NEXT      Ali's checklist.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -403,3 +403,4 @@ NEXT      Ask Ali to commit and release 1.2.0.
 - 2026-12-14 Ali: "Release it". Tests on this code earlier the same day: typecheck 0, unit 955 (37 skipped), e2e 47 passed (2 skipped). Published v1.1.2 (Setup 182.6 MB, Portable 156.4 MB) with --publish never + gh release create (full commit id). Live latest.yml says 1.1.2, sha512 matches; download button serves 1.1.2. Not checked: an installed copy updating to 1.1.2.
 - 2026-12-14 Ali: "Run the AI check". Real API on 1.1.2, demo profile: Explain, Review, Suggest questions, 7 Ask questions (2 new "by how much" questions added to the test). 10 calls, $0.66. Number guard dropped 0 sentences; Explain kept HealthLine's own changes (vitamin D +5 ng/mL, ferritin -23 ng/mL, checked against 19->24 and 61->38). Two "can't answer" sentences replaced by HealthLine's own words under older rules: "no ferritin results from before 18 Jun 2024" (date not in the question) and "whether to stop a medicine is a question for your doctor" (ADVICE matches "stop"); both safe, less specific. Not committed.
 - 2026-12-14 Ali: "Build both as 1.2.0". Ask my records gets HealthLine's own changes (previous and first comparable); refusals may name report dates; advice fallback wording. Opus review (high): 4 should-fix (percent rounding, direction/kind not checked, two dates in one year, referral too loose), all fixed with tests. Real API: 10 calls $0.80, 33 sentences, 32 kept and right, 1 wrongly dropped (HbA1c "0.1 %") -> fixed (amounts of % tests, "percent" word) and covered by a unit test; not re-run on the API. Tests: typecheck 0, unit 966 (39 skipped), e2e 47 passed (2 skipped). Not committed.
+- 2026-12-14 Ali: "Commit and release". 1.2.0 committed (0a5b528), release commit a5b3603 pushed. Tests on this code the same day: typecheck 0, unit 966 (39 skipped), e2e 47 passed (2 skipped). Built with --publish never, published with gh release create (full commit id): Setup 182.6 MB, Portable 156.4 MB, blockmap, latest.yml. Live latest.yml says 1.2.0, sha512 matches; download button serves 1.2.0. Not checked: an installed copy updating to 1.2.0.
