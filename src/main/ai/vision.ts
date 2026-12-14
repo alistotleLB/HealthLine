@@ -194,6 +194,8 @@ const ALWAYS = [
   // A title before a capitalised name at the start of a line: "M. Rami HADDAD", "Mrs Nour Haddad".
   /^\s*[Mm](?:r|rs|s|me|lle|iss)?\.?\s+\p{Lu}/u
 ]
+/** A phone number written in international form ("+961 3 123 456"): painted with or without a label. */
+const PHONE = /(?:^|[\s(])\+\s?\d[\d\s().\-]{6,}\d/
 /** Labels that could also be a table header ("Test name"), so they count only next to a colon. */
 const WITH_COLON = /(?:\b(?:name|nom|pr[ée]nom|tel|t[ée]l|phone|mobile|portable)\b)\s*[:：]/i
 /** Arabic labels, matched as words in any order (OCR joins right-to-left words in screen order). */
@@ -239,7 +241,7 @@ function hasBirthDate(text: string, dates: string[]): boolean {
 }
 
 function isLabelLine(text: string): boolean {
-  if (ALWAYS.some((re) => re.test(text)) || WITH_COLON.test(text)) return true
+  if (ALWAYS.some((re) => re.test(text)) || WITH_COLON.test(text) || PHONE.test(text)) return true
   const ws = new Set(text.split(/[\s:：.،]+/u).filter(Boolean))
   return ARABIC_LABELS.some((set) => set.every((w) => ws.has(w)))
 }
@@ -507,30 +509,40 @@ export function personalItems(items: TextItem[], identity?: PatientIdentity): Te
 }
 
 /**
+ * What a fresh reading of the image to send still shows that is personal: every word printing the patient's name or
+ * on a line with the birth date, and every line the first pass would paint (personal labels such as "Patient",
+ * "Date of birth", "Tel:", the value printed under such a label, a phone number). The same rules as the first pass,
+ * so a line it missed (a different OCR reading, a scaled image) is still caught (Sol review, 1.1.2).
+ */
+export function stillPersonal(reading: { width: number; height: number; items: TextItem[] }, identity?: PatientIdentity): Box[] {
+  const words = personalItems(reading.items, identity).map((i) => {
+    const pad = Math.max(2, 0.3 * (i.bottom - i.top))
+    return { x0: i.x0 - pad, y0: i.top - pad, x1: i.x1 + pad, y1: i.bottom + pad }
+  })
+  const lines = redactionBoxes({ page: 1, source: 'ocr', width: reading.width, height: reading.height, items: reading.items }, identity)
+  return [...words, ...lines]
+}
+
+/**
  * The last guard before a page leaves the computer, for both AI readings (visionRead here and vision-rows.ts): the
- * exact PNG to send is read again by local OCR, and any word still printing the patient's name or birth date (a
- * line the first reading missed, e.g. Latin text on a page read as Arabic) is painted white; checked again after
- * painting. Throws VisionError when it cannot be read or made clean, so the page is never sent.
+ * exact PNG to send is read again by local OCR, and anything personal still visible (stillPersonal: the name, the
+ * birth date, a personal label line, a phone number) is painted white; checked again after painting. Runs even
+ * when the profile has no name or birth date, since labels and phone numbers need neither. Throws VisionError when
+ * it cannot be read or made clean, so the page is never sent.
  */
 export async function verifyPngBlanked(png: Uint8Array, identity: PatientIdentity | undefined): Promise<Uint8Array> {
-  if (!identity || (identity.names.length === 0 && identity.birthDates.length === 0)) return png
   const [{ paddleOcrPage }, { decodeImage }, { wordsToItems }] = await Promise.all([import('../extract/paddle'), import('../extract/image/decode'), import('../extract/ocr')])
   for (let round = 0; round < 3; round++) {
-    let left
+    let left: Box[]
     try {
-      left = personalItems(wordsToItems((await paddleOcrPage(await decodeImage(png, 'image/png'))).words), identity)
+      const raster = await decodeImage(png, 'image/png')
+      left = stillPersonal({ width: raster.width, height: raster.height, items: wordsToItems((await paddleOcrPage(raster)).words) }, identity)
     } catch {
       throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
     }
     if (left.length === 0) return png
     if (round === 2) break
-    png = paintPng(
-      png,
-      left.map((i) => {
-        const pad = Math.max(2, 0.3 * (i.bottom - i.top))
-        return { x0: i.x0 - pad, y0: i.top - pad, x1: i.x1 + pad, y1: i.bottom + pad }
-      })
-    )
+    png = paintPng(png, left)
   }
   throw new VisionError({ state: 'unavailable', message: VISION_MESSAGES.badImage })
 }

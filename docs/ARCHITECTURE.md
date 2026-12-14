@@ -202,7 +202,7 @@ opt-in real-API measurement is `tests/unit/ai-rows-real.test.ts` (`HEALTHLINE_RE
 scores with `tests/unit/accuracy-score.ts`, the scorer shared with `extract-accuracy.test.ts`.
 
 Blanking (`vision.ts` `redactionBoxes`): before any page image goes to the model, every line printing the patient's
-name, birth date or a personal label is painted white. OCR words are grouped into phrases (neighbours on one text
+name, birth date, a personal label or an international phone number ("+961 3 123 456", 1.1.2) is painted white. OCR words are grouped into phrases (neighbours on one text
 line, small gaps), then into lines along the page's text slope (`lineSlope`, +-10 degrees) with a band of half a
 line height that never grows, so one line cannot chain down a table. A label may start any phrase of the line
 ("Dossier n° ... M. Rami HADDAD"). Each painted box is about one text line tall: a tilted line is painted in runs
@@ -215,7 +215,10 @@ visible, so the model can read the collection and report dates. Only when the pa
 birth date to tell it apart, the whole line is painted as before. The rest of the line is painted in runs.
 Last guard (`vision.ts` `verifyPngBlanked`, used by both AI readings: `visionReadRows` through `verifyBlanked`, and
 "Check with AI" `visionRead` since audit A14): the exact image to send is read again by local OCR; any word still
-printing the name, or a birth-date line, is painted and the image read again (up to two rounds). If it cannot be
+printing the name, a birth-date line, and (1.1.2, `stillPersonal`) every line the first pass's rules would paint on
+this new reading (personal labels, the value under a label, phone numbers) is painted and the image read again (up
+to two rounds). It runs even when the profile has no name or birth date. `vision-redaction.test.ts` also checks that
+this final pass never makes a result value unreadable that the first pass left readable. If it cannot be
 made clean, or OCR cannot read it, the page is not sent (VisionError, "could not be prepared"; the OCR path takes
 over, or Check with AI fails with that message). It caught Latin "(Nour Haddad)" on the Arabic photo h05.
 Checked on every scanned and photographed sample, h11 sideways and tilted included
@@ -323,7 +326,11 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   the first result beyond the EFLM limit, one unusual result), each with result ids, count and months.
   `src/main/services/findings.ts` builds them per test (display units) with HealthLine's own sentence.
 - `src/main/ai/guard.ts`: number guard. A sentence holding a number not found in the model's input is dropped (0-2
-  always allowed). Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker. Review my
+  always allowed). A number used as a change ("rose by 12", "an increase of 12", "12 higher than", "+12", "(-70%)";
+  `changesIn`) must also be one of the input's changes (1.1.2): numbers under a key naming a change, rate, delta or
+  difference (`changeFromPrevious.abs/pct`, `rate.perYear`), or a change already written that way in the app's own
+  wording. So "up by 12" cannot pass on a month count or another result that happens to be 12. A minus-signed number
+  may also be a negative value the input holds as it is. Counts after a verb ("rose 3 times") are not changes. Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker. Review my
   history and Questions for my doctor check each sentence against its own finding only (that finding's wording,
   counts and evidence, plus today, age and basedOn; `stage5.ts findingScopes`), so a sentence cannot borrow
   another finding's value.

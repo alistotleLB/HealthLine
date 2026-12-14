@@ -1,6 +1,6 @@
 import { PNG } from 'pngjs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { parseVisionJson, redactionBoxes, redactPng, toPageReading, VisionError, visionRead } from '../../src/main/ai/vision'
+import { parseVisionJson, redactionBoxes, redactPng, stillPersonal, toPageReading, VisionError, visionRead } from '../../src/main/ai/vision'
 import type { AiModelProvider, ModelRequest, ModelResponse } from '../../src/main/ai/types'
 import type { PageReading, TextItem } from '../../src/main/extract/page'
 import type { OcrWord } from '../../src/main/extract/ocr'
@@ -218,5 +218,20 @@ describe('visionRead', () => {
     expect(r.source).toBe('vision')
     expect(r.items.map((i) => i.str)).toEqual(personal.items.map((i) => i.str))
     expect(p.requests).toHaveLength(0)
+  })
+})
+
+// Sol review (1.1.2): the final check on the image to send uses every first-pass rule, not only name and birth date.
+describe('stillPersonal: the final check before a page is sent', () => {
+  const wide = (str: string, x0: number, top: number) => item(str, x0, top, 12 * str.length)
+  it('finds label lines and phone numbers with no name or birth date known', () => {
+    const items = [wide('Tel: 03 123 456', 10, 10), wide('Call +961 3 123 456', 10, 50), wide('Patient', 10, 90), wide('Jane Example', 10, 120)]
+    const boxes = stillPersonal({ width: W, height: H, items }, { names: [], birthDates: [] })
+    for (const i of items) expect(boxes.some((b) => b.y0 <= i.top && b.y1 >= i.bottom && b.x0 <= i.x0 && b.x1 >= i.x1)).toBe(true)
+    expect(stillPersonal({ width: W, height: H, items }, undefined).length).toBeGreaterThan(0)
+  })
+  it('leaves a results table alone', () => {
+    const items = [wide('Test', 10, 10), wide('Result', 120, 10), wide('Unit', 220, 10), wide('Glucose', 10, 40), wide('98', 120, 40), wide('mg/dL', 220, 40), wide('LDL', 10, 70), wide('+12', 120, 70)]
+    expect(stillPersonal({ width: W, height: H, items }, { names: ['Rami Haddad'], birthDates: ['1984-03-12'] })).toEqual([])
   })
 })

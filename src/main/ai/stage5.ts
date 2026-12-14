@@ -449,7 +449,7 @@ function citedNumbers(ids: string[], s: Scopes): Set<number> {
     const own = (f.resultIds ?? []).filter((id): id is string => typeof id === 'string')
     if (!own.some((id) => cited.has(id))) continue
     const uncited = recordNumbers(own.filter((id) => !cited.has(id)).map((id) => s.values.get(id)))
-    for (const n of findingNumbers(f, uncited)) allowed.add(n)
+    allowed.addAll(findingNumbers(f, uncited))
   }
   return allowed
 }

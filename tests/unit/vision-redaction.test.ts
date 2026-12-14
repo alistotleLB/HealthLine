@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { describe, expect, it } from 'vitest'
 import { redactionBoxes, type PatientIdentity } from '../../src/main/ai/vision'
-import { prepareSentImage } from '../../src/main/ai/vision-rows'
+import { prepareRowsImage, prepareSentImage } from '../../src/main/ai/vision-rows'
 import { decodeImage, encodePng } from '../../src/main/extract/image/decode'
 import { charHeight } from '../../src/main/extract/image/prepare'
 import { rotateQuarter, toGray, type Raster } from '../../src/main/extract/image/raster'
@@ -137,7 +137,11 @@ function valueItems(page: PageReading, t: Truth): { key: string; box: { x0: numb
 
 async function sentWords(png: Uint8Array, page: PageReading, identity: PatientIdentity): Promise<string[]> {
   const sent = await prepareSentImage(png, page, identity)
-  return (await paddleOcrPage(toGray(await decodeImage(sent.png, 'image/png')))).words.map((w) => w.text)
+  return pngWords(sent.png)
+}
+
+async function pngWords(png: Uint8Array): Promise<string[]> {
+  return (await paddleOcrPage(toGray(await decodeImage(png, 'image/png')))).words.map((w) => w.text)
 }
 
 async function ocrReading(img: Raster): Promise<PageReading> {
@@ -156,7 +160,13 @@ describe('blanking on the scanned and photographed samples', () => {
       const id = identityOf(t)
       const re = personal(t)
       personalSeen += page.items.filter((i) => re.test(i.str)).length
-      for (const w of await sentWords(png, page, id)) if (re.test(w)) leaks.push(`${label}: ${w}`)
+      const sent = await sentWords(png, page, id)
+      for (const w of sent) if (re.test(w)) leaks.push(`${label}: ${w}`)
+      // The final check (stillPersonal) must not paint a value the first pass left readable (1.1.2).
+      const before = await pngWords(prepareRowsImage(png, page, id).png)
+      const count = (ws: string[], v: string) => ws.filter((w) => w.replace(/\s+/g, '').includes(v)).length
+      for (const v of new Set(t.rows.filter((r) => t.pageCount === 1 || r.page === page.page).map((r) => r.value.replace(/\s+/g, ''))))
+        if (count(sent, v) < count(before, v)) hidden.push(`${label}: value ${v} lost in the final check`)
       const share = painted(page, redactionBoxes(page, id))
       valuesSeen += values.length
       for (const v of values) if (share(v.box) > 0.1) hidden.push(`${label}: ${v.key}`)
