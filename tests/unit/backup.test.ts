@@ -362,3 +362,21 @@ describe('restore waits for background work (A13)', () => {
     }
   })
 })
+
+describe('restore notices work that finished during the safety copy (Codex review of 1.1.0)', () => {
+  it('the write count moves when anything is saved, and not when the backup copy is read', async () => {
+    const { databaseWrites } = await import('../../src/main/services/busy')
+    const dataDir = mkdtempSync(join(root, 'writes-'))
+    const store = Store.open(dataDir)
+    try {
+      const before = databaseWrites(store)
+      store.db.exec(`VACUUM INTO '${join(dataDir, 'copy.sqlite').replace(/'/g, "''")}'`)
+      expect(databaseWrites(store)).toBe(before)
+      store.createProfile({ name: 'Rami Haddad', dateOfBirth: '1984-03-12', sex: 'male' })
+      expect(databaseWrites(store)).toBeGreaterThan(before)
+    } finally {
+      store.close()
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+})

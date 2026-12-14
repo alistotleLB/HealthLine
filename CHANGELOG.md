@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 (unreleased)
+
+- General performance and stability improvements.
+
 ## 1.1.0 (unreleased)
 
 - Delete report: remove a whole report you added by mistake, from the Timeline or Search.

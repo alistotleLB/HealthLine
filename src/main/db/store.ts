@@ -911,14 +911,42 @@ export class Store {
   private applyAmendment(report: StoredReport): void {
     if (!report.supersedesReportId) return
     this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
-    const siblings = (
-      this.db.prepare("SELECT * FROM reports WHERE supersedes_report_id = ? AND id <> ? AND status = 'confirmed'").all(report.supersedesReportId, report.id) as Row[]
-    ).map(toReport)
+    // The whole family counts, not only reports amending the same one: a later amendment may amend an amendment
+    // (Codex review of 1.1.0: confirming an older amendment last left two confirmed).
+    const siblings = this.amendmentFamily(report.id)
+      .filter((id) => id !== report.id)
+      .map((id) => this.getReport(id))
+      .filter((r): r is StoredReport => r !== null && r.status === 'confirmed')
     if (siblings.length === 0) return
     let winner = report
-    for (const s of siblings) if (s.reportDate && winner.reportDate && s.reportDate.slice(0, 10) > winner.reportDate.slice(0, 10)) winner = s
+    for (const s of siblings) if (s.supersedesReportId && s.reportDate && winner.reportDate && s.reportDate.slice(0, 10) > winner.reportDate.slice(0, 10)) winner = s
     const supersede = this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?")
     for (const r of [report, ...siblings]) if (r.id !== winner.id) supersede.run(r.id)
+  }
+
+  /**
+   * Every report linked to this one by amendment ("supersedes") links, in either direction, this one included: an
+   * original, its amendments, and amendments of those.
+   */
+  amendmentFamily(reportId: string): string[] {
+    const seen = new Set<string>()
+    let top: string | null = reportId
+    while (top && !seen.has(top)) {
+      seen.add(top)
+      top = this.getReport(top)?.supersedesReportId ?? null
+    }
+    const down = this.db.prepare('SELECT id FROM reports WHERE supersedes_report_id = ?')
+    const queue = [...seen]
+    while (queue.length > 0) {
+      for (const r of down.all(queue.pop()!) as Row[]) {
+        const id = String(r.id)
+        if (!seen.has(id)) {
+          seen.add(id)
+          queue.push(id)
+        }
+      }
+    }
+    return [...seen]
   }
 
   /** Adds waiting rows of a confirmed report (Ali checked them on Review). */
@@ -1378,15 +1406,40 @@ export class Store {
    * back (to the records if it had been confirmed, else to review). Returns the stored original to remove after
    * commit when no other report uses it.
    */
+  /**
+   * Before a confirmed report is deleted: the report that should feed the records instead comes back. Another
+   * amendment that had been confirmed wins over the original (the later-issued one, then the last confirmed);
+   * with none, the original that had been confirmed; with none, the report it replaced waits for review again.
+   */
+  private restoreAfterDelete(report: StoredReport): void {
+    const family = this.amendmentFamily(report.id)
+      .filter((id) => id !== report.id)
+      .map((id) => this.getReport(id))
+      .filter((r): r is StoredReport => r !== null)
+    if (family.some((r) => r.status === 'confirmed')) return
+    const day = (r: StoredReport) => r.reportDate?.slice(0, 10) ?? ''
+    const earlier = family
+      .filter((r) => r.status === 'superseded' && r.confirmedAt)
+      .sort(
+        (a, b) =>
+          Number(!!b.supersedesReportId) - Number(!!a.supersedesReportId) || day(b).localeCompare(day(a)) || (b.confirmedAt ?? '').localeCompare(a.confirmedAt ?? '')
+      )
+    if (earlier.length > 0) {
+      this.db.prepare("UPDATE reports SET status = 'confirmed' WHERE id = ?").run(earlier[0].id)
+      return
+    }
+    if (report.supersedesReportId)
+      this.db.prepare("UPDATE reports SET status = 'pending_review' WHERE id = ? AND status = 'superseded' AND confirmed_at IS NULL").run(report.supersedesReportId)
+  }
+
   deleteConfirmedReport(reportId: string): { storedPath: string | null } {
     return this.transaction(() => {
       const report = this.getReport(reportId)
       if (!report) throw new Error('That report is not in HealthLine.')
       if (report.status !== 'confirmed') throw new Error('Only a report already in your records can be deleted. Use Discard report instead.')
-      if (report.supersedesReportId)
-        this.db
-          .prepare("UPDATE reports SET status = CASE WHEN confirmed_at IS NULL THEN 'pending_review' ELSE 'confirmed' END WHERE id = ? AND status = 'superseded'")
-          .run(report.supersedesReportId)
+      this.restoreAfterDelete(report)
+      // Saved AI explanations of this report hold its values: they go with it, so later backups no longer carry them.
+      this.db.prepare('DELETE FROM ai_outputs WHERE report_id = ?').run(reportId)
       this.db.prepare("DELETE FROM document_links WHERE target_type = 'report' AND target_id = ?").run(reportId)
       this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
       this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)
@@ -1920,6 +1973,15 @@ export class Store {
         ? `SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE r.id = ? AND p.status = 'pending_review'`
         : `SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE p.id = ? AND p.status = 'pending_review'`
     this.db.prepare(`DELETE FROM duplicate_answers WHERE result_id IN (${rows})`).run(id)
+    // The same goes for answers other waiting reports gave about this row (or this report's rows) as the existing
+    // result: a "skip new" about a value that has since changed would leave the new row out silently.
+    const existing = scope === 'result' ? '?' : 'SELECT id FROM results WHERE report_id = ?'
+    this.db
+      .prepare(
+        `DELETE FROM duplicate_answers WHERE existing_result_id IN (${existing})
+           AND result_id IN (SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE p.status = 'pending_review')`
+      )
+      .run(id)
   }
 
   saveDuplicateAnswer(resultId: string, existingResultId: string, answer: 'keep_both' | 'skip_new'): void {

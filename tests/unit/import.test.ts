@@ -332,6 +332,10 @@ describe('dates', () => {
     })
     expect(v.blockers[0]).toMatch(/Choose the collection date/)
     expect(() => answerDate(store, o.reportId, 'collectedAt', '2099-06-01')).toThrow(/not after today/)
+    // A question saved by an older version may still offer a date after today: picking it is refused too (Codex review).
+    const q = store.listDateQuestions(o.reportId).find((x) => x.field === 'collectedAt')!
+    store.saveDateQuestion(o.reportId, { ...q, options: [...q.options, { iso: '2099-06-01', label: '1 June 2099' }] })
+    expect(() => answerDate(store, o.reportId, 'collectedAt', '2099-06-01')).toThrow(/not after today/)
     answerDate(store, o.reportId, 'collectedAt', '2025-05-04')
     expect(store.getLabLayout('T3')?.dateFormat).toBe('dmy')
 
@@ -411,6 +415,15 @@ describe('deleting a confirmed report (A27)', () => {
     expect(existsSync(join(store.filesDir, stored))).toBe(false)
     const [back] = await importFiles(store, rami.id, [pdf('t01-qadisha-en-text.pdf')], { extract })
     expect(back.kind).toBe('imported')
+  })
+
+  it('removes saved AI explanations of the report, so later backups no longer hold its values (Codex review)', async () => {
+    const extract = readerFor({ 't01-qadisha-en-text.pdf': reading('t01-qadisha-en-text') })
+    const id = await importConfirmed(pdf('t01-qadisha-en-text.pdf'), extract)
+    store.saveAiOutput({ profileId: rami.id, reportId: id, kind: 'report_summary', text: 'Explained.', model: 'stand-in', input: { v: 112 }, evidence: [] })
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM ai_outputs WHERE report_id = ?').get(id)).toEqual({ n: 1 })
+    deleteReport(store, id)
+    expect(store.db.prepare('SELECT COUNT(*) AS n FROM ai_outputs').get()).toEqual({ n: 0 })
   })
 
   it('refuses a report still waiting for review (that one is discarded) with a plain message', async () => {

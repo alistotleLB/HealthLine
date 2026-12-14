@@ -9,9 +9,9 @@ A Windows desktop app for Ali's personal medical records, with blood work at the
 ## Current state            (rewritten every session, 15 lines max)
 Works:   1.0.1 RELEASED 2026-12-13 (https://github.com/alistotleLB/HealthLine/releases/tag/v1.0.1); 1.0.0 RELEASED the same day, the first public release. Repo public (Ali: 1.0.0, public, MIT). README with download button, 8 screenshots (`npm run readme-shots`, docs/img), LICENSE, docs/DEVELOPING.md. Download files have no version in the name (HealthLine-Setup.exe, HealthLine-Portable.exe).
 Update feed checked: 1.0.0 installed on Ali's PC (silent install) showed What's new 1.0.0; after 1.0.1 was published it found and downloaded it ("Update ready" in the header). latest.yml sha512 matches the installer for both releases.
-Broken:  nothing failing: typecheck 0, unit 938 (37 opt-in skipped), e2e 47 passed (2 opt-in skipped) on 1.1.0 (2026-12-14).
+Broken:  nothing failing: typecheck 0, unit 947 (37 opt-in skipped), e2e 47 passed (2 opt-in skipped) on 1.1.1 (2026-12-14).
 Not checked: Restart to update on the installed app (left for Ali); everything in 0.15.0 and 0.14.0 by Ali; restore on a real second computer; installers not code-signed (SmartScreen warns).
-Next:    1.1.0 (all audit fixes) merged on master, unreleased: Ali's 1.1.0 checklist (Handoff), then a Codex review of the merge (ask Ali which model).
+Next:    1.1.1 (all audit fixes + 8 Codex review fixes) on master, unreleased: Ali's checklist (Handoff), then release if Ali wants.
 Waiting on Ali: 1.0.1 checklist; 0.15.0 and 0.14.0 checklists; 0.13.0, 0.12.0 + 0.12.1 checklists; 0.11.0 - 0.6.0 checklist results.
 
 ## Ali's goals              (his exact words, dated; never reworded)
@@ -335,12 +335,13 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     1.1.0 on master, not pushed or released: all technical-audit fixes (A1-A29, A31; report in the session scratchpad) merged from 6 branches plus steps 1+5 made here. A30 (code signing) left for Ali: it costs money.
+STATE     1.1.1 on master, not pushed or released (1.1.0 + 8 fixes from the Sol review): all technical-audit fixes (A1-A29, A31; report in the session scratchpad) merged from 6 branches plus steps 1+5 made here. A30 (code signing) left for Ali: it costs money.
 CHANGED   Steps 1+5 (one number/range reader, A10/A11/A15/A18/A20/A21/A32), step 2 (A2/A6/A7/A17, 20-page cap), step 3 (A3/A4/A9/A19, date box in Review), step 4 (A5/A8/A13/A25), step 6 (A12/A14/A16), step 7 (A22-A24/A26-A29/A31, Delete report). ipc.ts conflict: Delete report and picked-file handlers go through the restore guard.
 TESTS     typecheck 0, unit 938 (37 opt-in skipped), e2e 47 passed (2 opt-in skipped) on the built app.
 GUESSES   20-page cap also applies to text PDFs; restore is allowed during an AI check; a later-dated amendment wins; key changes made outside the app are only seen after restart; deleting an amended report brings back the one it replaced; Delete report only from Timeline/Search; backup goes ahead and lists missing files; HEALTHLINE_DATA_DIR still works when packaged.
-OPEN      A30 code signing (Ali's call). Codex review of the merged result: ask Ali which model. Audit branches and worktrees can be cleaned up.
-NEXT      Ali's 1.1.0 checklist, then a Codex review of the merge, then a release if Ali wants one.
+OPEN      A30 code signing (Ali's call). Not fixed from the Sol review: the second privacy check before a page goes to the AI only looks for name and birth date (widening it could blank report dates; test on samples first); the AI number guard can't tell a change amount from a result. Restore's new 'saved during the safety copy' stop is unit-tested for its counter only, not end to end. Audit branches and worktrees can be cleaned up.
+CHECKLIST for Ali (npm start in the HealthLine folder, demo or test profile only): 1. Timeline -> open a report -> Delete report -> the app's own confirm shows; confirm -> the report and its results are gone. 2. Add a result by hand with value 1,200 -> HealthLine asks whether you mean 1200 or 1.2. 3. Import a report with no collection date -> Review asks for it, offering the report date first, with a box to type a date; a date after today is refused. Reply with the numbers that didn't work.
+NEXT      Ali's checklist, then a release if Ali wants one.
 
 ## Log                       (append only, dated, real numbers; always last)
 - 2026-12-11 project file created. Node 24.21, npm 11.19, Electron 45.7, electron-vite 6, React 19.3, TypeScript 7.0, Vitest 5.1, Playwright 1.66.
@@ -388,3 +389,4 @@ NEXT      Ali's 1.1.0 checklist, then a Codex review of the merge, then a releas
 - 2026-12-13 Ali: "Commit 0.15.0". 0.15.0 committed.
 - 2026-12-13 First public release (side session). Ali: 1.0.0, public repo, MIT. README + 8 screenshots, LICENSE, DEVELOPING; fixed download names. Tests: typecheck 0, unit 867 (37 skipped), e2e 41/41 (twice). Published v1.0.0 (Setup 206.8 MB, Portable 180.5 MB) and, with Ali's yes, v1.0.1 (version only) to test updates: installed 1.0.0 found and downloaded 1.0.1. Restart to update not checked. No emails in repo or commits (no-reply only).
 - 2026-12-14 Technical audit (Claude + Fable high + Sol high; A1-A32). Ali: "Start step 1", "run steps 2, 3 and 4 in parallel" (sessions), "Add a date box (Recommended)", "Run the rest of the steps (5, 6, 7)", "Merge everything". Steps 1+5 committed here, 6 branches merged (one ipc.ts conflict), regenerated screenshots left out. Version 1.1.0. Tests: typecheck 0, unit 938 (37 skipped), e2e 47 passed (2 opt-in skipped).
+- 2026-12-14 Ali: "use Sol on high". Codex gpt-6.2-sol high reviewed the merge: 10 findings, 8 confirmed and, with Ali's "Fix all 8", fixed as 1.1.1 with tests (restore stops if anything was saved during the safety copy; one confirmed report per amendment family; delete brings back the other confirmed amendment and removes its AI outputs; "skip new" forgotten when the existing result changes; offered future dates refused; "> <40" refused; tiny chart steps labelled). 2 not fixed (privacy second pass, number guard meaning). Tests: typecheck 0, unit 947 (37 skipped), e2e 47 passed (2 skipped).

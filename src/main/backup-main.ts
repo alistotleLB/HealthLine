@@ -26,7 +26,7 @@ import {
   swapInRestore,
   writeBackup
 } from './services/backup'
-import { backgroundWorkRunning, restoreBlocker } from './services/busy'
+import { backgroundWorkRunning, databaseWrites, restoreBlocker } from './services/busy'
 
 const HOUR = 3_600_000
 let lastSaved: string | null = null
@@ -131,8 +131,10 @@ export async function restoreBackup(store: Store, token: string, closeStore: () 
   if (!pending || pending.token !== token) throw new Error('Choose the backup again.')
   const busy = restoreBlocker()
   if (busy) throw new Error(busy)
+  let writesBefore = 0
   try {
     await exclusive(async () => {
+      writesBefore = databaseWrites(store)
       const folder = safetyFolder(store.dataDir)
       try {
         mkdirSync(folder, { recursive: true })
@@ -150,6 +152,10 @@ export async function restoreBackup(store: Store, token: string, closeStore: () 
   // nothing else can run, so nothing slips in after it.
   const late = restoreBlocker()
   if (late) throw new Error(`Nothing was changed. ${late}`)
+  // Work that started and finished while the copy was being saved is not running any more, but it wrote rows the
+  // copy may not have: stop here too, so nothing is lost (the backup stays chosen; restoring again makes a new copy).
+  if (databaseWrites(store) !== writesBefore)
+    throw new Error('Nothing was changed. HealthLine saved something new while it was making the safety copy. Choose Restore again.')
   // From here the app restarts whatever happens: the database is closed.
   restarting = true
   markRestarting() // screen calls get a plain "restarting" message from here (restart-guard.ts)

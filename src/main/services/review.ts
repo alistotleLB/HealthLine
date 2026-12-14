@@ -484,8 +484,9 @@ export function answerDate(store: Store, reportId: string, field: unknown, iso: 
   const q: DateQuestion | undefined = store.listDateQuestions(report.id).find((x) => x.field === field)
   if (!q) throw new Error('There is no date question for that field.')
   const day = iso.slice(0, 10)
-  // One of the dates offered, or a date typed in the box: a real date, not after today.
-  if (!q.options.some((o) => o.iso.slice(0, 10) === day) && !isRealPastDate(day)) throw new Error('Enter a real date, not after today, such as 2025-05-04.')
+  // One of the dates offered, or a date typed in the box: either way a real date, not after today (a question saved
+  // by an older version may still offer a later one).
+  if (!isRealPastDate(day)) throw new Error('Enter a real date, not after today, such as 2025-05-04.')
 
   // Two readings disagreed: the answer settles which reading was right, not how the lab writes dates.
   const disputed = q.options.some((o) => o.printed)

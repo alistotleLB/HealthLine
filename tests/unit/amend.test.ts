@@ -7,6 +7,7 @@ import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store, type StoredResult } from '../../src/main/db/store'
 import { extractPdf } from '../../src/main/extract'
 import { amendChanges, sameLab } from '../../src/main/services/amend'
+import { deleteReport } from '../../src/main/services/delete-report'
 import { importFiles } from '../../src/main/services/import'
 import { acceptRows, answerDate, confirmReport, discardReport, getReview } from '../../src/main/services/review'
 import type { ImportFile, Profile } from '../../src/shared/types'
@@ -239,6 +240,62 @@ describe('amended reports', () => {
     expect(confirmedReports()).toEqual([b1])
     expect(store.getReport(b2)!.status).toBe('superseded')
     expect(ferritin()).toEqual(['81'])
+  })
+
+  /** A further amendment with Ferritin set to the given value (read from t07b with that value changed). */
+  const amendmentWith = (text: string) => async () => {
+    const r = await extractPdf(sample(T07B), { catalogue: CATALOGUE })
+    const row = r.rows.find((x) => x.reportedName === 'Ferritin')!
+    row.reportedText = text
+    row.value = Number(text)
+    return r
+  }
+  const fakePdf = (tag: string) => new TextEncoder().encode(`%PDF-1.7 ${tag}`)
+
+  it('a chain of amendments never leaves two confirmed: an older amendment confirmed last loses (Codex review)', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const b1 = await importSettled(file(T07B))
+    const b2 = await importSettled(file('t07c.pdf', fakePdf('b2')), secondAmendment)
+    store.setReportDate(b1, 'reportDate', '2025-11-06')
+    store.setReportDate(b2, 'reportDate', '2025-11-09')
+    confirmReport(store, b2, {})
+    // A third amendment arrives: it replaces b2, the confirmed one.
+    const b3 = await importSettled(file('t07d.pdf', fakePdf('b3')), amendmentWith('83'))
+    expect(store.getReport(b3)!.supersedesReportId).toBe(b2)
+    store.setReportDate(b3, 'reportDate', '2025-11-12')
+    confirmReport(store, b3, {})
+    // The oldest amendment, still waiting, is confirmed last: it points at a, not at b2 or b3.
+    confirmReport(store, b1, {})
+    expect(confirmedReports()).toEqual([b3])
+    expect(store.getReport(b1)!.status).toBe('superseded')
+    expect(ferritin()).toEqual(['83'])
+  })
+
+  it('deleting the winning amendment brings back the other confirmed amendment, not the original (Codex review)', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const b1 = await importSettled(file(T07B))
+    const b2 = await importSettled(file('t07c.pdf', fakePdf('b2')), secondAmendment)
+    store.setReportDate(b1, 'reportDate', '2025-11-06')
+    store.setReportDate(b2, 'reportDate', '2025-11-09')
+    confirmReport(store, b1, {})
+    confirmReport(store, b2, {})
+    expect(confirmedReports()).toEqual([b2])
+    deleteReport(store, b2)
+    expect(confirmedReports()).toEqual([b1])
+    expect(store.getReport(a)!.status).toBe('superseded')
+    expect(ferritin()).toEqual(['81'])
+  })
+
+  it('deleting the only amendment still brings back the original', async () => {
+    const a = await importSettled(file(T07A))
+    confirmReport(store, a, {})
+    const b = await importSettled(file(T07B))
+    confirmReport(store, b, {})
+    deleteReport(store, b)
+    expect(confirmedReports()).toEqual([a])
+    expect(ferritin()).toEqual(['18'])
   })
 
   it('t07a still waiting for review when t07b arrives: confirming t07b supersedes it', async () => {

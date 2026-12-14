@@ -112,3 +112,9 @@ describe('axis labels (audit A10)', () => {
     expect(tickText(-5, 5)).toBe('−5')
   })
 })
+
+describe('tickText with a very small step (Codex review of 1.1.0)', () => {
+  it('shows enough decimals to tell the labels apart', () => {
+    expect([0.00001, 0.00002].map((v) => tickText(v, 0.00001))).toEqual(['0.00001', '0.00002'])
+  })
+})

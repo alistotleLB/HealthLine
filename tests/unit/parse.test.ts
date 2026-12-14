@@ -235,3 +235,10 @@ describe('typed limits for personal targets (audit A21)', () => {
     expect(readTypedLimit('abc')).toEqual({ error: null })
   })
 })
+
+describe('a range with two comparators (Codex review of 1.1.0)', () => {
+  it('is refused, never read the opposite way', () => {
+    for (const t of ['> <40', '< >40', '<= <5', 'up to <40', 'above >40', 'below >5']) expect(parseRange(t)).toBeNull()
+    expect(parseRange('< 40')).toMatchObject({ low: null, high: 40 })
+  })
+})

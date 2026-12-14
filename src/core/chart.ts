@@ -133,6 +133,6 @@ export function trendZoneStops(ref: RefRange | null, values: number[], y0: numbe
  */
 export function tickText(v: number, step: number): string {
   let dec = 0
-  while (dec < 4 && Math.abs(step * 10 ** dec - Math.round(step * 10 ** dec)) > 1e-9) dec++
+  while (dec < 10 && Math.abs(step * 10 ** dec - Math.round(step * 10 ** dec)) > 1e-9) dec++
   return v.toFixed(dec).replace('-', '−')
 }

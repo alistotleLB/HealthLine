@@ -198,3 +198,35 @@ describe('matching rules', () => {
     expect(sameMeasure('hba1c', { value: null, comparator: null, unit: null, qualitative: 'Negative' }, { value: null, comparator: null, unit: null, qualitative: 'negative', valueDecimals: null })).toBe(true)
   })
 })
+
+describe('answers about the existing result (Codex review of 1.1.0)', () => {
+  it('a "skip new" answer is forgotten when the existing result it was compared with is corrected', async () => {
+    const a = await importOne(file('t09a-qadisha-en-sameday-am.pdf'))
+    confirmReport(store, a, {})
+    const b = await importOne(file('t09b-qadisha-en-sameday-pm.pdf'))
+    const q = getReview(store, b).duplicates[0]
+    answerDuplicate(store, b, q.resultId, 'skip_new')
+    const existing = store.duplicateAnswers(b).get(q.resultId)!.existingResultId
+    // Ali corrects the earlier, confirmed result: the two no longer match, so the question goes away.
+    store.correctResult(existing, 'value', 130)
+    expect(getReview(store, b).duplicates).toEqual([])
+    expect(store.duplicateAnswers(b).size).toBe(0)
+    confirmReport(store, b, {})
+    expect(glucose()).toEqual([
+      ['2025-12-01T07:40', 130],
+      ['2025-12-01T16:15', 112]
+    ])
+  })
+
+  it('a "skip new" answer is forgotten when the existing result\'s report gets another collection date', async () => {
+    const a = await importOne(file('t09a-qadisha-en-sameday-am.pdf'))
+    confirmReport(store, a, {})
+    const b = await importOne(file('t09b-qadisha-en-sameday-pm.pdf'))
+    const q = getReview(store, b).duplicates[0]
+    answerDuplicate(store, b, q.resultId, 'skip_new')
+    store.setReportDate(a, 'collectedAt', '2025-01-12T07:40')
+    expect(store.duplicateAnswers(b).size).toBe(0)
+    confirmReport(store, b, {})
+    expect(glucose()).toHaveLength(2)
+  })
+})

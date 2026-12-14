@@ -112,16 +112,10 @@ export function findDuplicates(store: Store, profileId: string, reportId: string
   }
 
   const day = report.collectedAt.slice(0, 10)
-  // Rows of another amendment of the same report are meant to repeat too: confirming this one settles which stays.
-  const siblings = new Map<string, boolean>()
-  const amends = (id: string): boolean => {
-    if (!report.supersedesReportId) return false
-    if (!siblings.has(id)) siblings.set(id, store.getReport(id)?.supersedesReportId === report.supersedesReportId)
-    return siblings.get(id)!
-  }
-  const confirmed = store
-    .confirmedResults(profileId)
-    .filter((c) => c.reportId !== report.id && c.reportId !== report.supersedesReportId && c.collectedAt.slice(0, 10) === day && !amends(c.reportId))
+  // Rows of the report it amends, and of any other amendment in its family, are meant to repeat: confirming this
+  // one settles which stays.
+  const family = new Set(report.supersedesReportId ? store.amendmentFamily(report.id) : [report.id])
+  const confirmed = store.confirmedResults(profileId).filter((c) => !family.has(c.reportId) && c.collectedAt.slice(0, 10) === day)
   if (confirmed.length === 0) return []
   const reports = new Map<string, StoredReport | null>()
   const reportOf = (id: string): StoredReport | null => {

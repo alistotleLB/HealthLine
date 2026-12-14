@@ -145,19 +145,20 @@ export function parseRange(text: string, opts: NumberOptions = {}): ParsedRange 
   const open = /^(<=|>=|=<|=>|≤|≥|⩽|⩾|<|>)\s*(.+)$/.exec(s)
   if (open) {
     const n = one(open[2])
-    if (!n) return null
+    // "> <40": two comparators contradict each other; never guess which one was meant.
+    if (!n || n.comparator) return null
     const upper = ['<', '<=', '=<', '≤', '⩽'].includes(open[1])
     return { low: upper ? null : n.value, high: upper ? n.value : null, text: s }
   }
   const upTo = /^(?:up\s*to|jusqu['’]?\s*à|jusqu['’]?\s*a|until|max\.?|maximum|inf(?:\.|érieure?|erieure?)?\s*(?:ou\s+[ée]gale?\s+)?(?:à|a)|less than|lower than|below|under|حتى|أقل من|اقل من)\s*:?\s+(.+)$/i.exec(s)
   if (upTo) {
     const n = one(upTo[1])
-    return n ? { low: null, high: n.value, text: s } : null
+    return n && !n.comparator ? { low: null, high: n.value, text: s } : null
   }
   const above = /^(?:above|over|more than|greater than|at least|sup(?:\.|érieure?|erieure?)?\s*(?:ou\s+[ée]gale?\s+)?(?:à|a)|min\.?|minimum|أكثر من|اكثر من|أعلى من|اعلى من)\s*:?\s+(.+)$/i.exec(s)
   if (above) {
     const n = one(above[1])
-    return n ? { low: n.value, high: null, text: s } : null
+    return n && !n.comparator ? { low: n.value, high: null, text: s } : null
   }
 
   // Closed ranges: prefer a dash with spaces around it (keeps "4 000 - 10 000" intact), then a bare dash.
