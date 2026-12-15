@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 (14 Dec 2026)
+## 1.3.0 (15 Dec 2026)
 
 - Welcome: HealthLine asks your name, date of birth and sex when you first open it.
 - Profiles: add family members with New profile in the profile menu, and switch between them.
