@@ -7,16 +7,13 @@ Full requirements: `BUILD.md` (Ali's build instructions, unchanged copy).
 A Windows desktop app for Ali's personal medical records, with blood work at the centre: import lab reports, check what was extracted, see how results changed, and prepare for doctor's visits with AI help.
 
 ## Current state            (rewritten every session, 15 lines max)
-Works:   1.2.0 RELEASED 2026-12-14 (https://github.com/alistotleLB/HealthLine/releases/tag/v1.2.0): Ask my records answers "how much did it change?" with HealthLine's own figures (change from previous and from first comparable result); "can't answer" replies may name report dates; advice questions get "HealthLine can describe your results, but this is a question for your doctor."; the number guard checks a change's direction and kind (% or amount) for every AI feature.
-Update feed checked for 1.2.0: releases/latest/download/latest.yml says 1.2.0 and its sha512 matches the installer; the download button link serves the 1.2.0 installer (182.6 MB).
-Broken:  nothing failing: typecheck 0, unit 966 (39 opt-in skipped), e2e 47 passed (2 opt-in skipped) on 1.2.0 (2026-12-14, before release).
-Real AI on 1.2.0 (before the last % fix): 33 sentences, 32 kept and right; the 1 wrongly dropped now passes in a unit test built the same way.
-Not checked: an installed older copy offering 1.2.0 and Restart to update (Ali's checklist); the 1.1.1 fixes by a person; restore on a real second computer; installers not code-signed (SmartScreen warns).
-Committed (1d3353a), not released: 1.3.0 profiles (Ali N-031): welcome step (name, date of birth, sex) while no profile exists, then the tour; "New profile…" in the profile menu; demo profile test-only (HEALTHLINE_DEMO=1), an old untouched demo deleted at start-up.
-Committed 2026-12-14 (acc16a0), folded into 1.3.0 (one update, Ali), not released: fixes from Claude's checklist run: HEIC photos import (libheif `.js` path), Latest reloads after leaving Review, Alt+Left/Alt+Right back/forward, printed birth date shown right. Tests: typecheck 0, unit 983 (39 skipped), e2e 50 passed (2 skipped).
+Works:   1.3.0 RELEASED 2026-12-15 (https://github.com/alistotleLB/HealthLine/releases/tag/v1.3.0): welcome step (name, date of birth, sex) then the tour; "New profile…" in the profile menu; demo profile test-only (HEALTHLINE_DEMO=1), an untouched old demo deleted at start-up; HEIC photos import; Latest reloads after leaving Review; Alt+Left/Alt+Right back/forward; printed birth date shown right.
+Update feed checked for 1.3.0: releases/latest/download/latest.yml says 1.3.0 and its sha512 matches the installer; the download button link serves the 1.3.0 installer (182.6 MB).
+Broken:  nothing failing: typecheck 0, unit 983 (39 opt-in skipped), e2e 50 passed (2 opt-in skipped) on 1.3.0 (2026-12-15, before release).
+Not checked: an installed older copy offering 1.3.0 and Restart to update; Ali has not run the 1.3.0 checklist (released at his word before it); restore on a real second computer; installers not code-signed (SmartScreen warns).
 Still broken: Windows' Apps list keeps the old version after an update (cause not traced); h12 not added at once with the real AI (units called "hard to read").
-Next:    Ali checks 1.3.0 (Handoff checklists, both parts), then commit and release. Then: A30 code signing if Ali wants to pay for it.
-Waiting on Ali: older checklists run by Claude 2026-12-14 (results under Ali's checklists); still his: What's new after updating to 1.2.0, restore on a second computer, the AI-off-without-key items, the 1.3.0 checklist.
+Next:    Ali runs the 1.3.0 checklist (Handoff) on the installed update. Then: A30 code signing if Ali wants to pay for it.
+Waiting on Ali: the 1.3.0 checklist; What's new after updating; restore on a second computer; the AI-off-without-key items.
 
 ## Ali's goals              (his exact words, dated; never reworded)
 "Build this pass. Use any appropriate skills. Use the ultracode rules for efficiency. Use the attacked visual mockup, and stay faithful to it. The app will be desktop first, then possibly web and mobile. Ask me about any critical decisions." - Ali, 2026-12-11
@@ -365,7 +362,7 @@ Stage 1 (open with `npm.cmd start`; sample files are in `samples\tune`):
 - 2026-12-12 Adding "Compare" as its own button and a long "Calculated, <formula>" caption pushed the Latest table wider and wrapped the masthead, while all tests passed / cause: tests check content, not width / rule: after adding any word to the Latest table or masthead, look at the 1440 screenshot for a cramped Lab flag column or wrapped chips.
 
 ## Handoff                   (replaced each session)
-STATE     1.3.0 committed (1d3353a), not pushed or released.
+STATE     1.3.0 released 2026-12-15 (release commit 5e1b65c, pushed).
 CHANGED   db/store.ts (deleteProfile, profileContents), db/demo.ts (removeUntouchedDemo, isUntouchedDemo), db/demo-documents.ts (DEMO_DOCUMENT_NAMES), ipc.ts (demo IPC only with HEALTHLINE_DEMO=1, start-up removal), intro.ts + types.ts (welcome flag), renderer App.tsx / Header.tsx / ImportFlow.tsx (NewProfileDialog modes) / Placeholders.tsx (no demo link); tests: unit demo-removal.test.ts (new), intro.test.ts; e2e profiles.spec.ts (new), helpers.ts (HEALTHLINE_DEMO=1, openDemo via API, firstScreen), release/stage0/stage6/readme-shots/stage7 specs; CHANGELOG 1.3.0, README (install step 4, FAQ), ARCHITECTURE.md, version 1.3.0.
 TESTS     typecheck 0, unit 983 (39 skipped), e2e 49 passed (2 skipped). New screenshots: docs/screenshots/profiles-welcome-1440.png, profiles-menu-1440.png.
 NOTE      `npm.cmd start` and the installed app now delete an untouched demo profile at start. Older checklists that say "demo profile" need HEALTHLINE_DEMO=1 (dev only).
@@ -435,3 +432,4 @@ NEXT      Ali: both 1.3.0 checklists, then "commit and release".
 - 2026-12-14 Ali: "yes" (commit 1.3.1). Committed acc16a0 (no-reply author). Not pushed or released.
 - 2026-12-14 Ali: "can't you make 1.3.0 and 1.3.1 just one update?" Neither was released, so 1.3.1 is folded into 1.3.0: version back to 1.3.0, one CHANGELOG entry (5 lines, the app's limit; Alt+Left/Right left to "General performance…"), notes and test comments say 1.3.0.
 - 2026-12-15 Ali: "Commit it". The fold into one 1.3.0 update committed. Not pushed or released.
+- 2026-12-15 Ali: "Release 1.3.0 now". Tests the same day: typecheck 0, unit 983 (39 skipped), e2e 50 passed (2 skipped). Release commit 5e1b65c pushed; built with --publish never, published with gh release create (full commit id): Setup 182.6 MB, Portable 156.4 MB, blockmap, latest.yml. Live latest.yml says 1.3.0, sha512 matches; download button serves 1.3.0. app.asar holds only library authors' public emails. e2e left changed docs/screenshots/*.png uncommitted (test output). Not checked: an installed copy updating to 1.3.0; Ali's 1.3.0 checklist.
