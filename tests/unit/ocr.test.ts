@@ -11,7 +11,8 @@ import type { PageReading } from '../../src/main/extract/page'
 import { readPdfPages } from '../../src/main/extract/pdf'
 import { readDocument, type ReadDocumentResult } from '../../src/main/extract/scan'
 import { CATALOGUE } from '../../src/main/db/catalogue'
-import { deletePageImages, listPages, pageImagePng, pageReadings, readPageImage, savePages } from '../../src/main/services/pages'
+import { discardReport } from '../../src/main/services/review'
+import { listPages, pageImagePng, pageReadings, readPageImage, savePages } from '../../src/main/services/pages'
 
 const SAMPLES = join(__dirname, '..', '..', 'samples', 'tune')
 const root = join(process.cwd(), '.test-data')
@@ -172,8 +173,7 @@ describe('stored pages', () => {
       // Discarding removes the pictures; the rows go with the report.
       const files = after.filter((x) => x.imageId).map((x) => join(store.filesDir, `page-${x.imageId}.png`))
       for (const f of files) expect(existsSync(f)).toBe(true)
-      deletePageImages(store, reportId)
-      store.deletePendingReport(reportId)
+      discardReport(store, reportId)
       for (const f of files) expect(existsSync(f)).toBe(false)
       expect(listPages(store, reportId)).toEqual([])
     } finally {

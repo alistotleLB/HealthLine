@@ -11,6 +11,7 @@ import { ExtractError, readReport, readReportDetails } from '../extract'
 import type { ExtractedReport, ExtractedRow } from '../extract/types'
 import type { PageReading } from '../extract/page'
 import { rowIssues, storedUnit } from './import'
+import { identityOf } from './airead'
 import { refreshUnread } from './unread'
 
 const READER_KINDS = new Set(['readers_disagree', 'read_by_one'])
@@ -113,12 +114,11 @@ async function runAiCheckOnce(store: Store, ai: AiCheckAi, reportId: string, dep
   // Everything known about who the report is for, so every line printing it is painted white before sending.
   const profile = store.getProfile(report.profileId)
   const printed = report.extract?.printedPatient
+  const read = identityOf(profile, ocrReport)
   const identity: PatientIdentity = {
-    names: [profile?.name, ocrReport.patient.name, printed?.name].filter((n): n is string => !!n),
+    names: [...read.names, printed?.name].filter((n): n is string => !!n),
     birthDates: [
-      profile?.dateOfBirth,
-      ocrReport.patient.dateOfBirth?.iso,
-      ...(ocrReport.patient.dateOfBirth?.candidates ?? []),
+      ...read.birthDates,
       printed?.dobIso,
       ...(printed?.dobCandidates ?? [])
     ].filter((n): n is string => !!n)

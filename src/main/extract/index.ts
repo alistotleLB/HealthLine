@@ -1,7 +1,8 @@
 // Text-PDF reader for Stage 1: pdf.js text items with positions -> ExtractedReport.
 // Rows are found geometrically (header words in English, French or Arabic name the columns), so no
 // lab's coordinates are hard-coded. Printed text is kept exactly as printed; parsing sits beside it.
-import type { Lang, ReviewField, ReviewIssue, Sex, SourceBox, TestDef } from '../../shared/types'
+import type { Comparator, Lang, RefRange, ReviewField, ReviewIssue, Sex, SourceBox, TestDef } from '../../shared/types'
+import { rangeStatus } from '../../core/calc'
 import { canLearnLabAlias, matchTest, normalizeLabel, type LabAlias } from '../../core/match'
 import {
   DATE_PATTERN,
@@ -15,10 +16,14 @@ import {
   type NumberOptions
 } from '../../core/parse'
 import { checkPlausibility, checkUnit, isKnownUnit, plausibleBounds } from '../../core/plausibility'
+import { reportSamplesOf, type ReportSamples } from '../../core/sample'
+import { isUnitlessUnit } from '../../core/units'
+import { chooseNormalTier, continuesTiers, parseTierLine, type Tier } from '../../core/tiers'
+import { isPerFieldUnit, readInterval } from '../../core/interval'
 import { readPdf } from './pdf'
 import type { PageReading as PdfPage, TextItem } from './page'
 import { columnOf, detectHeader, headerKind, inPanel, joinItems, splitPanels, toLines, toPhrases, type ColumnKind, type Line, type TableHeader } from './layout'
-import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from './types'
+import { ExtractError, type ExtractedReport, type ExtractedRow, type PagePatient, type PrintedDate } from './types'
 
 export { ExtractError } from './types'
 export type { ExtractedReport, ExtractedRow, PrintedDate } from './types'
@@ -154,15 +159,75 @@ function unreadLine(tl: TableLine, pageAnchors: TableLine[]): boolean {
   return true
 }
 
+/**
+ * Safety net for text pages: a line inside a table with a test name and something printed in its result cell
+ * that became no row (a word or mark HealthLine does not know). It is kept as a row to check, so a printed result
+ * never silently disappears. Numbers alone are not required: "Clear Amber" or "Trace ++" count too.
+ */
+function unreadTextLine(tl: TableLine, pageAnchors: TableLine[]): boolean {
+  const text = lineText(tl.line)
+  if (COMMENT_START.test(text) || FOOTERISH.test(text)) return false
+  const label = joinItems(tl.cells.test ?? [])
+  if (!/\p{L}{2}/u.test(label) || label.split(' ').length > 8) return false
+  const result = joinItems(tl.cells.result ?? []).trim()
+  if (!result || isPlaceholder(result)) return false
+  // A clock time ("Collection Time 8:50") is a detail of the sample, not a result.
+  if (/^\d{1,2}\s*[:h]\s*\d{2}(?:\s*[.·\-–—]+)?$/.test(result)) return false
+  const own = pageAnchors.filter((a) => a.header === tl.header)
+  if (!own.length) return false
+  const first = own[0].line
+  const last = own[own.length - 1].line
+  if (tl.line.yc < first.yc - 2.5 * Math.max(first.h, tl.line.h)) return false
+  if (tl.line.yc > last.yc + 2.5 * Math.max(last.h, tl.line.h)) return false
+  return true
+}
+
+/**
+ * A result printed as a note in the name column, under the table's rows ("Progressive Motility: 10%"): the line is
+ * split into its name, number and unit, so it becomes an ordinary row. Only a whole line of that exact shape.
+ */
+function noteResult(cells: Cells): void {
+  const keys = Object.keys(cells)
+  if (keys.length !== 1 || keys[0] !== 'test') return
+  const items = cells.test!
+  const text = joinItems(items).trim()
+  const m = /^(\p{L}[\p{L}\s.,'’()/-]{1,40}?)\s*:\s*([<>≤≥]?\s*\d+(?:[.,]\d+)?)\s*(%|[\p{L}µ/]+(?:\/[\p{L}]+)?)?$/u.exec(text)
+  if (!m || COMMENT_START.test(m[1])) return
+  const first = items[0]
+  const last = items[items.length - 1]
+  const x0 = first.x0
+  const per = (last.x1 - x0) / Math.max(text.length, 1)
+  const piece = (str: string, from: number): TextItem => ({ ...first, str, x0: x0 + from * per, x1: x0 + (from + str.length) * per })
+  const valueAt = text.indexOf(m[2], m[1].length)
+  cells.test = [piece(m[1].trim(), 0)]
+  cells.result = [piece(m[2].replace(/\s+/g, ''), valueAt)]
+  if (m[3]) cells.unit = [piece(m[3], text.lastIndexOf(m[3]))]
+}
+
+/** A unit cell without a flag printed in front of it ("L ml" -> "ml"). */
+function unitPart(text: string): string {
+  const m = /^(\S+)\s+(.+)$/.exec(text.trim())
+  return m && isFlagText(m[1]) && !DETECTION_FLAGS.test(m[1]) ? m[2] : text
+}
+
+/** Why a row's test was not decided, in one plain sentence. One candidate: its unit (or a word result) did not fit. */
+function unknownTestMessage(name: string, candidates: { testId: string }[], unit: string | null, catalogue: TestDef[]): string {
+  if (!candidates.length) return `"${name || 'This row'}" is not a test HealthLine knows yet.`
+  if (candidates.length > 1) return `"${name}" could be more than one test; choose the right one.`
+  const t = catalogue.find((x) => x.id === candidates[0].testId)
+  const test = t?.name ?? 'the closest test'
+  return unit ? `Probably ${test}, but the unit "${unit}" does not fit it; choose the test.` : `Probably ${test}; choose the test to be sure.`
+}
+
 /** The row kept for an unread table line: its label and printed text, nothing parsed, always checked. */
-function unreadRow(a: Anchor, page: PdfPage, position: number, opts: ExtractOptions, labName: string | null): ExtractedRow {
+function unreadRow(a: Anchor, page: PdfPage, position: number, opts: ExtractOptions, labName: string | null, report: ReportSamples): ExtractedRow {
   const cells = a.tl.cells
   const labelItems = cells.test ?? []
   const pair = splitBilingual(labelItems)
   const nameItems = pair ? pair.latin : labelItems
   const reportedName = joinItems(nameItems)
   const rest = a.tl.line.items.filter((i) => !labelItems.includes(i))
-  const match = reportedName ? matchTest(reportedName, opts.catalogue, opts.labAliases ?? [], { labName, section: a.section }) : { testId: null, candidates: [] }
+  const match = reportedName ? matchTest(reportedName, opts.catalogue, opts.labAliases ?? [], { labName, section: a.section, report }) : { testId: null, candidates: [] }
   const confs = a.tl.line.items.map((i) => i.conf).filter((c): c is number => c !== undefined)
   const fieldBoxes: ExtractedRow['fieldBoxes'] = {}
   const tb = boxOf(nameItems, page)
@@ -212,15 +277,35 @@ function headerBandLine(line: Line): boolean {
   return namesColumn || !/\d/.test(rest)
 }
 
+/**
+ * A mark some labs print in an empty unit cell ("." or "-"): it means "no unit", never a unit or part of a value.
+ * Only ever applied to a whole cell or a separate trailing item, never inside a number.
+ */
+const PLACEHOLDER = /^[.·\-–—]+$/
+export function isPlaceholder(text: string | null | undefined): boolean {
+  return !!text && PLACEHOLDER.test(text.trim())
+}
+
+/** Every word is a result word ("Clear Amber", "Pale yellow"): a word result, not prose. */
+function allQualitativeWords(text: string): boolean {
+  const words = text.trim().split(/\s+/)
+  return words.length > 0 && words.length <= 3 && words.every((w) => isQualitativeWord(w))
+}
+
 /** Does a result-column text look like a value (and not prose, a date or a heading)? */
-function looksLikeValue(resultText: string, wholeLine: string, hasLabelOrUnit: boolean): boolean {
-  const t = resultText.trim()
+function looksLikeValue(resultText: string, wholeLine: string, hasLabelOrUnit: boolean, textPage = false): boolean {
+  // A "no unit" mark that fell into the result column ("Negative .") is not part of the value.
+  const t = resultText.trim().replace(/\s+[.·\-–—]+$/, '')
   if (!t) return false
   if (DATE_PATTERN.test(t) || /\b\d{1,2}[:h]\d{2}\b/.test(t)) return false
   if (splitLeadingNumber(t)) return true
   const words = t.split(/\s+/)
   const flagless = words.filter((w, i) => i === 0 || !isFlagText(w)).join(' ')
   if (isQualitativeWord(t) || isQualitativeWord(flagless)) return true
+  if (hasLabelOrUnit && allQualitativeWords(t)) return true
+  // A short description in the result cell ("White, opaque", "Grey, opalescent"): a word result.
+  // Text pages only (a scan's words may be a misread), never a comment line.
+  if (textPage && hasLabelOrUnit && /^\p{L}[\p{L}\s,'’/-]*$/u.test(t) && t.split(/\s+/).length <= 4 && !COMMENT_START.test(wholeLine.trim())) return true
   // Something unreadable in a value cell of a real table row: keep it so it reaches review.
   const prose = wholeLine.split(/\s+/).length > 8
   return /\d/.test(t) && hasLabelOrUnit && !prose
@@ -233,7 +318,7 @@ const DETECTION_FLAGS = /^(<=|>=|≤|≥|<|>)$/
 
 const LABELS: { field: 'collected' | 'reported' | 'dob' | 'patient' | 'sex' | 'accession'; re: RegExp }[] = [
   { field: 'collected', re: /^(?:sample\s+collected|specimen\s+collected|collected(?:\s+on)?|collection(?:\s+date)?|date\s+of\s+collection|sample\s+date|sampling\s+date|specimen\s+date|date\s+sampled|date\s+of\s+sampling|drawn(?:\s+on)?|prélevé\s+le|preleve\s+le|prélèvement(?:\s+du)?|prelevement(?:\s+du)?|date\s+de\s+prélèvement|تاريخ\s+سحب\s+العين[ةه]|تاريخ\s+السحب)(?![A-Za-z])\s*[:.]*\s*/i },
-  { field: 'reported', re: /^(?:report\s+date|reported(?:\s+on)?|released(?:\s+on)?|issued(?:\s+on)?|issue\s+date|date\s+issued|date\s+of\s+report|édité\s+le|edite\s+le|compte\s+rendu\s+du|date\s+du\s+compte\s+rendu|date\s+d['’]édition|تاريخ\s+التقرير)\s*[:.]*\s*/i },
+  { field: 'reported', re: /^(?:date(?=\s*:)|print(?:ed)?\s+date|printed\s+on|report\s+date|reported(?:\s+on)?|released(?:\s+on)?|issued(?:\s+on)?|issue\s+date|date\s+issued|date\s+of\s+report|édité\s+le|edite\s+le|compte\s+rendu\s+du|date\s+du\s+compte\s+rendu|date\s+d['’]édition|تاريخ\s+التقرير)\s*[:.]*\s*/i },
   { field: 'dob', re: /^(?:date\s+of\s+birth|dob|d\.o\.b\.?|birth\s+date|born(?:\s+on)?|né\(e\)\s+le|née?\s+le|date\s+de\s+naissance|تاريخ\s+الولادة|تاريخ\s+الميلاد)\s*[:.]*\s*/i },
   { field: 'sex', re: /^(?:sex\s*\/\s*age|sex|gender|sexe|الجنس)(?![A-Za-z])\s*[:.]*\s*/i },
   { field: 'accession', re: /^(?:accession(?:\s+no\.?|\s+number)?|lab\s+no\.?|lab\s+number|(?:lab\s+)?ref(?:erence)?\.?(?:\s+no\.?)?(?![A-Za-z])|order(?:\s+no\.?)?|sample\s+id|specimen\s+id|request(?:\s+no\.?)?|dossier\s+n[°o]\.?|demande\s+n[°o]|n[°o]\s+de\s+dossier|رقم\s+الطلب|رقم\s+العينة)\s*[:.]*\s*/i },
@@ -304,7 +389,15 @@ function printedDate(text: string): PrintedDate | null {
   return { printed, iso: d.iso, candidates: d.candidates }
 }
 
-function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean): Meta {
+/** A person's name printed beside a patient label: two words or more (one may be an initial), never "Patient information" or "Patient ID". */
+function personName(v: string): string | null {
+  const name = cleanName(v)
+  if (!name || !/\p{L}{2,}/u.test(name) || (name.match(/\p{L}+/gu)?.length ?? 0) < 2) return null
+  return /\b(?:id|information|details|data|copy|signature|sex|age|report|type|number|address|status|instructions?)\b/i.test(name) ? null : name
+}
+
+/** The report details above the table. `labelled`: only what stands beside a label, no guesses from loose text. */
+function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean, labelled = false): Meta {
   const meta: Meta = { labName: null, labLocation: null, accession: null, patientName: null, dob: null, sex: null, collected: null, reported: null }
   const top = lines.filter((l) => l.yc < headerTop)
 
@@ -391,7 +484,10 @@ function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean)
           meta.accession ??= firstOf(values, accessionFrom)
           break
         case 'patient':
-          if (!meta.patientName) {
+          if (labelled) {
+            // "Name" alone can be a table's column title.
+            if (!/^(?:name|nom)(?!\s+du\s+patient)(?![^:]*:)/i.test(p.text)) meta.patientName ??= firstOf(values, personName)
+          } else if (!meta.patientName) {
             const value = values.find((v) => cleanName(v)) ?? null
             if (!value) break
             meta.patientName = cleanName(value)
@@ -407,6 +503,7 @@ function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean)
     })
   })
 
+  if (labelled) return meta
   const all = top.map(lineText).join('\n')
   if (!meta.patientName) {
     const m = /(?:^|\s)((?:M\.|Mme|Mlle|Mr\.?|Mrs\.?|Ms\.?|Monsieur|Madame)\s+[\p{L}' -]+)/u.exec(all)
@@ -421,6 +518,14 @@ function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean)
     if (m) meta.sex = sexFrom(m[0])
   }
   return meta
+}
+
+/** The patient each page prints beside a label. `tops` is where each page's table starts (Infinity: no table). */
+function readPagePatients(pages: PdfPage[], pageLines: Line[][], tops: number[]): PagePatient[] {
+  return pages.flatMap((p, i) => {
+    const m = readMeta(p, pageLines[i], tops[i], arabicShare(joinItems(p.items)) >= 0.3, true)
+    return m.patientName || m.dob ? [{ page: p.page, name: m.patientName, dateOfBirth: m.dob }] : []
+  })
 }
 
 function detectLanguage(text: string): Lang | 'mixed' {
@@ -446,6 +551,88 @@ function detectLanguage(text: string): Lang | 'mixed' {
 
 // ---------------------------------------------------------------------------
 // Table rows
+
+/**
+ * The visual lines of a reference cell. Two lines can land in one page line when a lab prints a range as levels
+ * and the last level sits at the height of the next row: items at (almost) the same height that overlap
+ * sideways are separate lines, not one.
+ */
+function refLines(items: TextItem[]): TextItem[][] {
+  const out: TextItem[][] = []
+  for (const it of [...items].sort((a, b) => a.top - b.top || a.x0 - b.x0)) {
+    const overlaps = (o: TextItem) => Math.min(o.x1, it.x1) - Math.max(o.x0, it.x0) > 0.3 * Math.min(o.x1 - o.x0, it.x1 - it.x0)
+    const ln = out.find((l) => Math.abs(l[0].top - it.top) < 0.3 * it.h && !l.some(overlaps))
+    if (ln) ln.push(it)
+    else out.push([it])
+  }
+  return out.map((l) => l.sort((a, b) => a.x0 - b.x0))
+}
+
+/**
+ * Ranges printed as levels ("Desirable: < 200" / "Borderline: 200 - 239" / "High: >= 240"), one per line under
+ * the row's own range. Their lines can run past the next row's height, so they are gathered by the reference
+ * column, not by the nearest row: a level line goes to the open block above when it sits within one and a half
+ * lines of it, and, when it shares a line with another row (a heading or the next test), only when it carries on
+ * the ladder of levels (239 then >= 240). A row's own single range line is never taken from it.
+ * Returns the extra lines per row; the lines given away are removed from their own line's reference cell.
+ */
+function levelLines(tls: TableLine[], numOpts: NumberOptions): Map<TableLine, TextItem[][]> {
+  const extra = new Map<TableLine, TextItem[][]>()
+  let open: { tl: TableLine; last: Tier; lastTop: number } | null = null
+  const tierOf = (items: TextItem[]) => parseTierLine(joinItems(items), numOpts)
+  for (const tl of [...tls].sort((a, b) => (a.header === b.header ? a.line.yc - b.line.yc : 0))) {
+    if (open && open.tl.header !== tl.header) open = null
+    const refs = tl.cells.reference ?? []
+    const lines = refLines(refs)
+    const labelled = !!joinItems(tl.cells.test ?? []).trim() || !!(tl.cells.result ?? []).length
+    // An anchor keeps its own single range line; with two overlapping lines, one may belong to the block above.
+    const movable = tl.anchor && lines.length < 2 ? [] : lines
+    const moved: TextItem[][] = []
+    for (const ln of movable) {
+      if (!open) break
+      const t = tierOf(ln)
+      const top = Math.min(...ln.map((i) => i.top))
+      if (!t || top <= open.lastTop || top - open.lastTop > 1.6 * open.tl.line.h) continue
+      if (labelled && !continuesTiers(open.last, t)) continue
+      moved.push(ln)
+      open.last = t
+      open.lastTop = top
+    }
+    if (moved.length && open) {
+      const list = extra.get(open.tl) ?? []
+      list.push(...moved)
+      extra.set(open.tl, list)
+      const gone = new Set(moved.flat())
+      const left = refs.filter((i) => !gone.has(i))
+      if (left.length) tl.cells.reference = left
+      else delete tl.cells.reference
+    }
+    if (tl.anchor) {
+      const own = refLines(tl.cells.reference ?? [])
+      const tiers = own.map(tierOf)
+      const last = [...tiers].reverse().find((t) => t)
+      open = tiers[0] && last ? { tl, last, lastTop: Math.max(...own[own.length - 1].map((i) => i.top)) } : null
+    } else if (labelled && !moved.length && open) {
+      // Another row's line that takes nothing from the block ends it.
+      if (Math.min(...tl.line.items.map((i) => i.top)) - open.lastTop > 0.5 * tl.line.h) open = null
+    }
+  }
+  return extra
+}
+
+const HIGH_FLAG = /^(?:hh|hi|high|h|\+|↑+|▲+)(?![a-z])/i
+const LOW_FLAG = /^(?:ll|lo|low|l|-|↓+|▼+)(?![a-z])/i
+/** Does the lab's printed flag agree with where the value sits in a range? No value or no flag on a report without flags: yes. */
+function flagAgrees(value: number | null, comparator: Comparator | null, ref: RefRange, flag: string | null, reportFlags: boolean): boolean {
+  if (value === null) return true
+  const status = rangeStatus(value, comparator, ref)
+  if (status === 'unknown') return true
+  const f = (flag ?? '').trim()
+  if (!f) return status === 'normal' || !reportFlags
+  if (HIGH_FLAG.test(f)) return status === 'high'
+  if (LOW_FLAG.test(f)) return status === 'low'
+  return true
+}
 
 function splitCells(line: Line, header: TableHeader): Cells {
   const cells: Cells = {}
@@ -475,6 +662,8 @@ function readValue(items: TextItem[], opts: NumberOptions): ValueRead {
   // Separate trailing flag items (a separate printed mark like "HH" or "▲ High").
   const flagItems: TextItem[] = []
   const valueItems = [...sorted]
+  // A separate "no unit" mark after the value ("Negative" ".") is dropped; a lone mark is kept so Review asks.
+  while (valueItems.length > 1 && isPlaceholder(valueItems[valueItems.length - 1].str)) valueItems.pop()
   while (valueItems.length > 1 && isFlagText(valueItems[valueItems.length - 1].str)) flagItems.unshift(valueItems.pop()!)
   const text = joinItems(valueItems)
   const empty: ValueRead = { reportedText: text, value: null, comparator: null, decimals: null, qualitative: null, flag: null, extraUnit: null, valueItems, flagItems, unparsed: false }
@@ -507,7 +696,7 @@ function readValue(items: TextItem[], opts: NumberOptions): ValueRead {
       else {
         // A unit printed in the value cell, maybe followed by a flag: "226 mg/dL H", "5.4 mmol/L Above range".
         const parts = splitUnitFlag(split.rest)
-        extraUnit = parts.unit
+        extraUnit = isPlaceholder(parts.unit) ? null : parts.unit
         if (parts.flag) flagText = [parts.flag, flagText].filter(Boolean).join(' ')
       }
     }
@@ -529,7 +718,8 @@ function readValue(items: TextItem[], opts: NumberOptions): ValueRead {
     const tail = words.slice(cut).join(' ')
     if (isQualitativeWord(head) && isFlagText(tail)) return { ...empty, reportedText: head, qualitative: head, flag: [tail, flagText].filter(Boolean).join(' ') }
   }
-  if (/^[\p{L}][\p{L} -]*$/u.test(text) && text.split(' ').length <= 3) return { ...empty, qualitative: text, flag: flagText || null }
+  // A short description: "Moderate", "White, opaque", "Grey/white".
+  if (/^[\p{L}][\p{L}\s,'’/-]*$/u.test(text) && text.split(' ').length <= 4) return { ...empty, qualitative: text, flag: flagText || null }
   return { ...empty, flag: flagText || null, unparsed: true }
 }
 
@@ -592,6 +782,9 @@ export async function extractPdf(bytes: Uint8Array, opts: { catalogue: TestDef[]
 export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAliases?: LabAlias[] }): ExtractedReport {
   const allText = pages.map((p) => joinItems(p.items)).join('\n')
   const pageLines = pages.map((p) => toLines(p))
+  // N-033: the urine, semen or stool examination the report's title or headings name, for rows under no telling heading.
+  // Read line by line: allText runs the page's columns together ("SEMEN ANALYSISCedar").
+  const samples = reportSamplesOf(pageLines.flatMap((ls) => ls.map((l) => joinItems(l.items))).join('\n'))
   const rtlPage = pages.map((p) => arabicShare(joinItems(p.items)) >= 0.3)
 
   // 1. Headers on every page.
@@ -611,6 +804,8 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
         for (const panel of splitPanels(h, lines[i].h)) {
           // OCR can miss a small or light column name: name such columns from what is printed under them.
           if (pages[pi].source !== 'text') completeHeader(panel, lines)
+          // Text pages: a unit or flag column printed with no name of its own (only "Test Result Range" named).
+          else completeHeader(panel, lines, ['unit', 'flag'])
           found.push(panel)
         }
         i++ // the next line may be part of the header band
@@ -648,13 +843,14 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
         if (ended.has(header)) continue
         lastY.set(header, own.yc)
         const cells = splitCells(own, header)
+        if (pages[pi].source === 'text') noteResult(cells)
         const resultText = joinItems(cells.result ?? [])
         const hasLabelOrUnit = !!(cells.test?.length || cells.unit?.length)
         let list = byHeader.get(header)
         if (!list) byHeader.set(header, (list = []))
         // The header band's second line (the dates over Previous and Current columns, sub-headings) is not a row.
         if (!list.some((t) => t.anchor) && own.yc - header.yc < 3 * Math.max(own.h, lines[header.lineIndex].h) && headerBandLine(own)) continue
-        const anchor = looksLikeValue(resultText, lineText(own), hasLabelOrUnit)
+        const anchor = looksLikeValue(resultText, lineText(own), hasLabelOrUnit, pages[pi].source === 'text')
         list.push({ line: own, src: line, header, cells, anchor })
       }
     })
@@ -690,12 +886,15 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
       return ds
     }
     const made = new Map<TableLine, Anchor>()
+    const extraRef = levelLines(tls, numOpts)
     // Fragments first, so headings can be told apart from wrapped labels.
     const pendingFragments: { tl: TableLine; kind: ColumnKind; items: TextItem[] }[] = []
     const headingLines = new Set<TableLine>()
     const fragmentLines = new Set<TableLine>()
     for (const tl of tls) {
       if (tl.anchor) continue
+      // A line whose only content was a level handed to the range above it.
+      if (!Object.keys(tl.cells).length) continue
       const onlyLabel = Object.keys(tl.cells).every((k) => k === 'test')
       const ds = nearest(tl)
       if (onlyLabel) {
@@ -716,7 +915,8 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
       }
     }
     for (const f of pendingFragments) fragmentLines.add(f.tl)
-    const unread = (tl: TableLine) => pages[pi].source !== 'text' && !fragmentLines.has(tl) && unreadLine(tl, pageAnchors)
+    const unread = (tl: TableLine) =>
+      !fragmentLines.has(tl) && (pages[pi].source !== 'text' ? unreadLine(tl, pageAnchors) : unreadTextLine(tl, pageAnchors))
     for (const tl of tls) {
       // Section headings come from header-adjacent lines too.
       for (const h of headers[pi]) {
@@ -726,11 +926,14 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
       if (headingLines.has(tl)) {
         const t = joinItems(tl.cells.test ?? [])
         // A heading is short; footers, signatures and disclaimers are not.
-        if (t && t.split(' ').length <= 8 && !/[.:]$/.test(t) && !/validated|validé|signed|synthetic|synthétique|page\s*\d/i.test(t)) section = cleanSection(t)
+        // A note ("Spermatids: Around 20,000,000") is not a heading; "Motility, Third Hour:" is.
+        const note = /:\s*\S/.test(t) || /\d[\d,.]{3,}/.test(t) || COMMENT_START.test(t)
+        if (t && !note && t.split(' ').length <= 8 && !/\.$/.test(t) && !/validated|validé|signed|synthetic|synthétique|page\s*\d/i.test(t)) section = cleanSection(t.replace(/\s*:$/, ''))
         continue
       }
       if (!tl.anchor && !unread(tl)) continue
-      const a: Anchor = { tl, section, labelItems: tl.cells.test ?? [], labelFragments: [], fragments: {}, ...(tl.anchor ? {} : { unread: true }) }
+      const levels = extraRef.get(tl)
+      const a: Anchor = { tl, section, labelItems: tl.cells.test ?? [], labelFragments: [], fragments: levels ? { reference: levels } : {}, ...(tl.anchor ? {} : { unread: true }) }
       made.set(tl, a)
       anchors.push(a)
     }
@@ -764,13 +967,15 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
 
   // 6. Rows.
   const rows: ExtractedRow[] = []
+  // Does this report print H/L flags at all? Then a value outside a chosen level with no flag is a disagreement.
+  const reportFlags = anchors.some((a) => (a.tl.cells.flag ?? []).length > 0)
   const labAliases = opts.labAliases ?? []
   for (const a of anchors) {
     const page = pages[indexOfPage.get(a.tl.line.page)!]
     const cells = a.tl.cells
     const issues: ReviewIssue[] = []
     if (a.unread) {
-      rows.push(unreadRow(a, page, rows.length, opts, meta.labName))
+      rows.push(unreadRow(a, page, rows.length, opts, meta.labName, samples))
       continue
     }
 
@@ -804,19 +1009,57 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
 
     // Value, flag and unit.
     const v = readValue(cells.result ?? [], numOpts)
-    const flagCell = cells.flag ?? []
+    const flagCell = [...(cells.flag ?? [])]
     const flagParts = [flagCell.length ? joinItems(flagCell) : '', v.flag ?? ''].filter(Boolean)
     let oddAfterValue: string | null = null
-    const unitItems = cells.unit ?? []
+    let unitItems = cells.unit ?? []
+    // A flag printed as its own item just before the unit ("H" "%"), when the two columns read as one.
+    if (unitItems.length > 1) {
+      const sortedUnit = [...unitItems].sort((x, y) => x.x0 - y.x0)
+      const rest = joinItems(sortedUnit.slice(1))
+      if (isFlagText(sortedUnit[0].str) && !DETECTION_FLAGS.test(sortedUnit[0].str) && (isKnownUnit(rest) || isPlaceholder(rest))) {
+        flagCell.push(sortedUnit[0])
+        flagParts.unshift(sortedUnit[0].str)
+        unitItems = sortedUnit.slice(1)
+      }
+    }
     let unit: string | null = unitItems.length ? joinItems(unitItems) : null
+    // "." or "-" in the unit column means no unit.
+    if (isPlaceholder(unit)) unit = null
     if (!unit && v.extraUnit) unit = v.extraUnit
-    else if (v.extraUnit) {
+    else if (v.extraUnit && unit && v.extraUnit.toLowerCase() === unit.toLowerCase()) {
+      // The unit printed after the value and again in the unit column ("3 days" | "Days"): one unit.
+    } else if (v.extraUnit) {
       flagParts.push(v.extraUnit)
       if (!isKnownUnit(v.extraUnit) && !isFlagText(v.extraUnit)) oddAfterValue = v.extraUnit
     }
     // A detection sign printed apart from its number ("<" in the flag column) belongs to the value.
     let comparator = v.comparator
     let reportedText = v.reportedText
+    // A range of counts per microscope field ("0 - 2" /HPF): both printed ends are kept as the result's text,
+    // never one number (core/interval.ts). Only with a per-field unit; any other "10 - 15" keeps asking.
+    let qualitative = v.qualitative
+    let valueUnread = v.unparsed
+    // The unit column's unit when the result carries its own per-field unit ("10-12 / HPF" beside "million/ml").
+    let unitColumnApart: string | null = null
+    if (v.unparsed) {
+      let text = v.reportedText.trim()
+      let perField = unit
+      const tail = /^(.*\d)\s*((?:\/|per\s+)\s*\[?\s*[A-Za-z]+(?:\s+field)?\s*\]?)$/i.exec(text)
+      if (!isPerFieldUnit(perField) && tail && isPerFieldUnit(tail[2])) {
+        if (perField && readInterval(tail[1].trim())) unitColumnApart = perField
+        text = tail[1].trim()
+        perField = tail[2].trim()
+      }
+      if (readInterval(text) && isPerFieldUnit(perField)) {
+        qualitative = text
+        reportedText = text
+        unit = perField
+        valueUnread = false
+        // A scan or photo can misread a digit: both numbers are checked against the page.
+        if (page.source !== 'text') issues.push(issueFor('value', 'unparsed', 'check', `"${text}" was read as a range of counts; check both numbers against the page.`))
+      }
+    }
     const flagJoined = flagParts.join(' ').trim()
     let labFlag: string | null = flagJoined || null
     if (labFlag && DETECTION_FLAGS.test(labFlag) && v.value !== null && !comparator) {
@@ -828,15 +1071,29 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
     const refFrags = a.fragments.reference ?? []
     const refItems = [...refItemsMain, ...refFrags.flat()]
     let refText: string | null = null
+    let refPieces: string[] = []
     if (refItems.length) {
-      const pieces = [refItemsMain, ...refFrags]
+      refPieces = [...refLines(refItemsMain), ...refFrags]
         .filter((g) => g.length)
         .sort((x, y) => Math.min(...x.map((i) => i.top)) - Math.min(...y.map((i) => i.top)))
         .map((g) => joinItems(g))
-      refText = stripRangeBrackets(pieces.join(' ')) || null
+      refText = stripRangeBrackets(refPieces.join(' ')) || null
     }
-    let range = refText ? parseRange(refText, numOpts) : null
-    if (refText && !range) {
+    // A range printed as levels, one per line: the whole list is kept as printed; the working range is chosen
+    // below, once the test is known.
+    const tierList = refPieces.map((p) => parseTierLine(p, numOpts))
+    const tiers = tierList.length && tierList.every((t) => t) ? (tierList as Tier[]) : null
+    let refPrinted = tiers ? refPieces.join('\n') : null
+    if (refPrinted) refText = refPrinted
+    if (unitColumnApart && refText && parseRange(refText, numOpts)) {
+      // The result is counted per field but the unit column and its range are per millilitre: never compared.
+      // The printed range stays visible in Review; no range is used.
+      refPrinted = `${refText} ${unitColumnApart}`
+      refText = null
+      issues.push(issueFor('ref', 'other_unit', 'check', `The result is counted per field, but the lab's range is in ${unitColumnApart}; HealthLine does not compare them.`))
+    }
+    let range = refText && !tiers ? parseRange(refText, numOpts) : null
+    if (refText && !range && !tiers) {
       // A unit printed in the range cell ("13.0 - 17.0 g/dL", "Up to 200 mg/dL"): the range and the unit apart.
       const split = splitRangeUnit(refText, numOpts)
       if (split && (!unit || normalizeLabel(unit) === normalizeLabel(split.unit))) {
@@ -851,25 +1108,35 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
 
     // Test identity.
     const match = reportedName
-      ? matchTest(reportedName, opts.catalogue, labAliases, { labName: meta.labName, unit, fasting: fastingMarker, section: a.section })
+      ? matchTest(reportedName, opts.catalogue, labAliases, { labName: meta.labName, unit, fasting: fastingMarker, section: a.section, report: samples })
       : { testId: null, candidates: [], via: 'none' as const }
     if (!match.testId) {
-      const msg = match.candidates.length
-        ? `"${reportedName}" could be more than one test; choose the right one.`
-        : `"${reportedName || 'This row'}" is not a test HealthLine knows yet.`
+      const msg = unknownTestMessage(reportedName, match.candidates, unit, opts.catalogue)
       issues.push(issueFor('test', 'unknown_test', 'check', msg))
     } else if (match.via === 'qualifier' && fastingMarker !== null && !canLearnLabAlias(reportedName, match.testId)) {
       // The label itself does not say fasting or random: the report-wide fasting note chose. Ask Ali to check.
       const chosen = opts.catalogue.find((t) => t.id === match.testId)?.name ?? match.testId
       issues.push(issueFor('test', 'unknown_test', 'check', `The label does not say fasting or random; HealthLine chose ${chosen} from the report's fasting note. Check it.`))
     }
-    if (v.unparsed) issues.push(issueFor('value', 'unparsed', 'meaning', `The value "${v.reportedText}" could not be read as a number.`))
+    if (valueUnread) issues.push(issueFor('value', 'unparsed', 'meaning', `The value "${v.reportedText}" could not be read as a number.`))
     issues.push(...checkUnit(unit))
     const def = match.testId ? opts.catalogue.find((t) => t.id === match.testId) : null
-    if (!unit && v.value !== null && def?.kind === 'quantitative' && def.defaultUnit && !['1', '[pH]', '{INR}'].includes(def.defaultUnit)) {
+    if (!unit && v.value !== null && def?.kind === 'quantitative' && def.defaultUnit && !isUnitlessUnit(def.defaultUnit)) {
       issues.push(issueFor('unit', 'unknown_unit', 'check', 'No unit was read for this value; check the unit on the page.'))
     }
-    if (refText && !range && !isQualitativeWord(refText)) {
+    if (tiers) {
+      const i = chooseNormalTier(tiers, match.testId)
+      const chosen = i !== null ? tiers[i] : null
+      const r: RefRange | null = chosen ? { text: chosen.rangeText, low: chosen.range.low, high: chosen.range.high } : null
+      // The lab's own H/L must agree with the level chosen; if not, the lab meant another level: ask.
+      if (chosen && r && flagAgrees(v.value, comparator, r, labFlag, reportFlags)) {
+        refText = chosen.rangeText
+        range = chosen.range
+        issues.push(issueFor('ref', 'levels', 'check', `The range was printed as levels; HealthLine used "${chosen.label}".`))
+      } else {
+        issues.push(issueFor('ref', 'levels', 'check', 'The range was printed as levels; type the normal range.'))
+      }
+    } else if (refText && !range && !isQualitativeWord(refText) && !/^[\p{L}][\p{L}\s,'’/-]*$/u.test(refText)) {
       issues.push(issueFor('ref', 'unparsed', 'check', `The reference range "${refText}" could not be read.`))
     }
     if (v.value !== null) {
@@ -895,10 +1162,17 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
       confidence = confs.length ? Math.round(Math.min(...confs) * 1000) / 1000 : null
       issues.push(...readerChecks({ fieldItems, v, unit, refText, range, labFlag, testId: match.testId, defaultUnit: def?.defaultUnit ?? null, numOpts }))
       issues.push(...rereadChecks(page, [['value', v.valueItems], ['unit', unitItems]]))
-    } else if (oddAfterValue) {
-      // Text after the number that is neither a unit nor a flag. Read pages already ask about it (an unreadable
-      // flag); text pages skip those checks, so ask here.
-      issues.push(issueFor('value', 'unparsed', 'check', `Text "${oddAfterValue}" was printed after the value; check the value against the page.`))
+    } else {
+      if (oddAfterValue) {
+        // Text after the number that is neither a unit nor a flag. Read pages already ask about it (an unreadable
+        // flag); text pages skip those checks, so ask here.
+        issues.push(issueFor('value', 'unparsed', 'check', `Text "${oddAfterValue}" was printed after the value; check the value against the page.`))
+      }
+      // A text page whose lab prints H/L: the lab's own flag must agree with the value and the range read. When it
+      // does not, a cell was read into the wrong column or the range belongs to another row: ask.
+      if (reportFlags && !tiers && range && !oddAfterValue && !flagAgrees(v.value, comparator, { ...range, text: refText ?? '' }, labFlag, true)) {
+        issues.push(issueFor('labFlag', 'low_confidence', 'check', labFlag ? `The lab marked this "${labFlag}", which does not fit the value and range read; check them against the page.` : 'The value is outside the range read but the lab printed no flag; check the value and range against the page.'))
+      }
     }
 
     const fieldBoxes: ExtractedRow['fieldBoxes'] = {}
@@ -922,11 +1196,12 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
       value: v.value,
       comparator,
       decimals: v.value !== null ? v.decimals : null,
-      qualitative: v.qualitative,
+      qualitative,
       unit,
       refText,
       refLow: range?.low ?? null,
       refHigh: range?.high ?? null,
+      ...(refPrinted ? { refPrinted } : {}),
       labFlag,
       current: true,
       testId: match.testId,
@@ -980,6 +1255,11 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
     accession: meta.accession,
     amended,
     patient: { name: meta.patientName, dateOfBirth: meta.dob, sex: meta.sex },
+    pagePatients: readPagePatients(
+      pages,
+      pageLines,
+      headers.map((hs, i) => (hs.length ? Math.min(...hs.map((h) => h.yc - 0.5 * pageLines[i][h.lineIndex].h)) : Infinity))
+    ),
     collected: meta.collected,
     reported: meta.reported,
     fasting: fastingMarker,
@@ -1006,7 +1286,7 @@ export function fastingNoteOf(allText: string): boolean | null {
 export function checkReadRows(
   rows: ExtractedRow[],
   opts: { catalogue: TestDef[]; labAliases?: LabAlias[] },
-  ctx: { labName: string | null; fasting: boolean | null; decimalComma: boolean | null }
+  ctx: { labName: string | null; fasting: boolean | null; decimalComma: boolean | null; report?: ReportSamples | null }
 ): ExtractedRow[] {
   const numOpts: NumberOptions = { decimalComma: ctx.decimalComma }
   const labAliases = opts.labAliases ?? []
@@ -1017,7 +1297,7 @@ export function checkReadRows(
   for (const r of [...rows.filter((x) => x.current), ...rows.filter((x) => !x.current)]) {
     const issues: ReviewIssue[] = []
     const match = r.reportedName && !/^\?+$/.test(r.reportedName.trim())
-      ? matchTest(r.reportedName, opts.catalogue, labAliases, { labName: ctx.labName, unit: r.unit, fasting: ctx.fasting, section: r.section })
+      ? matchTest(r.reportedName, opts.catalogue, labAliases, { labName: ctx.labName, unit: r.unit, fasting: ctx.fasting, section: r.section, report: ctx.report })
       : { testId: null, candidates: [], via: 'none' as const }
     if (!r.current) {
       // A Previous-column value: context only, never a result. Its row's checks apply to it.
@@ -1033,9 +1313,7 @@ export function checkReadRows(
     }
     if (/\?/.test(r.reportedName)) issues.push(issueFor('test', 'low_confidence', 'check', 'Part of the test name could not be read; check it against the page.'))
     if (!match.testId) {
-      const msg = match.candidates.length
-        ? `"${r.reportedName}" could be more than one test; choose the right one.`
-        : `"${r.reportedName || 'This row'}" is not a test HealthLine knows yet.`
+      const msg = unknownTestMessage(r.reportedName, match.candidates, r.unit, opts.catalogue)
       issues.push(issueFor('test', 'unknown_test', 'check', msg))
     } else if (match.via === 'qualifier' && ctx.fasting !== null && !canLearnLabAlias(r.reportedName, match.testId)) {
       const chosen = opts.catalogue.find((t) => t.id === match.testId)?.name ?? match.testId
@@ -1048,7 +1326,7 @@ export function checkReadRows(
     if (r.refText && /\?/.test(r.refText)) issues.push(issueFor('ref', 'low_confidence', 'check', 'Part of the range could not be read; check it against the page.'))
     issues.push(...checkUnit(r.unit))
     const def = match.testId ? opts.catalogue.find((t) => t.id === match.testId) : null
-    if (!r.unit && r.value !== null && def?.kind === 'quantitative' && def.defaultUnit && !['1', '[pH]', '{INR}'].includes(def.defaultUnit)) {
+    if (!r.unit && r.value !== null && def?.kind === 'quantitative' && def.defaultUnit && !isUnitlessUnit(def.defaultUnit)) {
       issues.push(issueFor('unit', 'unknown_unit', 'check', 'No unit was read for this value; check the unit on the page.'))
     }
     const range = r.refText ? parseRange(r.refText, numOpts) : null
@@ -1096,6 +1374,7 @@ export function readReportDetails(pages: PdfPage[]): ExtractedReport {
     accession: meta.accession,
     amended: /amended|amendé|rectificatif|compterenducorrigé|correctedreport|تقريرمعدل|تقريرمصحح/i.test(compact(allText)),
     patient: { name: meta.patientName, dateOfBirth: meta.dob, sex: meta.sex },
+    pagePatients: readPagePatients(pages, pages.map((p) => toLines(p)), pages.map(() => Infinity)),
     collected: meta.collected,
     reported: meta.reported,
     fasting: null,
@@ -1111,8 +1390,8 @@ export function readReportDetails(pages: PdfPage[]): ExtractedReport {
  * Only kinds the header lacks are added; the label column stays implied. A second column of numbers beside
  * the result column, with a date printed over it in the header, is a Previous column.
  */
-function completeHeader(header: TableHeader, allLines: Line[]): void {
-  const missing = (['result', 'reference', 'unit', 'flag', 'previous'] as ColumnKind[]).filter((k) => !header.columns.some((c) => c.kind === k && !c.implicit))
+function completeHeader(header: TableHeader, allLines: Line[], only?: ColumnKind[]): void {
+  const missing = ((only ?? ['result', 'reference', 'unit', 'flag', 'previous']) as ColumnKind[]).filter((k) => !header.columns.some((c) => c.kind === k && !c.implicit))
   if (!missing.length) return
   // Side-by-side tables: only this table's part of each line.
   const lines = allLines.map((l) => (header.xMin === undefined ? l : { ...l, items: l.items.filter((it) => inPanel(header, it)) }))
@@ -1141,8 +1420,11 @@ function completeHeader(header: TableHeader, allLines: Line[]): void {
     body.push(l)
   }
   if (body.length < 2) return
-  // Cells only: prose and long headings running across the columns are left out.
-  const items = body.flatMap((l) => toPhrases(l.items).filter((p) => p.x1 - p.x0 < 0.45 * span).flatMap((p) => p.items.map((it) => ({ it, line: l }))))
+  // Cells only: prose and long headings running across the columns are left out. On text pages (exact
+  // positions, so a label is never missed) only result rows count: a line with a label and something beside it.
+  // A centred section title over the columns would otherwise join every column into one.
+  const rowLines = only ? body.filter((l) => l.items.some((it) => columnOf(header, it) === 'test') && l.items.some((it) => columnOf(header, it) !== 'test')) : body
+  const items = rowLines.flatMap((l) => toPhrases(l.items).filter((p) => p.x1 - p.x0 < 0.45 * span).flatMap((p) => p.items.map((it) => ({ it, line: l }))))
   if (!items.length) return
   const h = [...items.map((x) => x.it.h)].sort((a, b) => a - b)[Math.floor(items.length / 2)] || 10
   // Clusters of overlapping x-extents (gaps under one character height join).
@@ -1174,7 +1456,9 @@ function completeHeader(header: TableHeader, allLines: Line[]): void {
     let kind: ColumnKind | null = null
     if (share(isRange) >= 0.6) kind = 'reference'
     else if (share(isNumber) >= 0.6) kind = 'result'
-    else if (share((t) => isKnownUnit(t)) >= 0.6) kind = 'unit'
+    // A unit column: known units, or "." where a row has none (at least one real unit among them). A flag printed
+    // just before the unit ("L ml", "H %") joins its cell when the two columns sit close; the unit still counts.
+    else if (share((t) => isKnownUnit(unitPart(t)) || isPlaceholder(unitPart(t))) >= 0.6 && share((t) => isKnownUnit(unitPart(t))) > 0) kind = 'unit'
     else if (share(isFlagText) >= 0.6) kind = 'flag'
     else if (share((t) => isQualitativeWord(t) || isNumber(t)) >= 0.6 && share(isQualitativeWord) > 0) kind = 'result'
     // A second value column: a Previous column when a date is printed over it in the header band.

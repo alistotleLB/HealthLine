@@ -24,7 +24,7 @@ import { addMeasurement, AI_KINDS_USING_TIMELINE, buildTimeline } from '../../sr
 import { historyReview } from '../../src/main/ai/stage5-service'
 import type { AiModelProvider, ModelRequest, ModelResponse } from '../../src/main/ai/types'
 import { CATALOGUE } from '../../src/main/db/catalogue'
-import { ensureDemoProfile } from '../../src/main/db/demo'
+import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
 import { buildFindings } from '../../src/main/services/findings'
 import { addQuestion, listQuestions, moveQuestion, removeQuestion, updateQuestion } from '../../src/main/services/questions'

@@ -2,6 +2,7 @@
 // (side by side, N-022 direction C). Only confirmed results on confirmed reports; calculated values (N-021) are
 // their own rows ("calc:<testId>"). Units come from the profile's display choices and verified rules only.
 import { changeBetween } from '../../core/calc'
+import { fmtValue } from '../../core/format'
 import type {
   AllResultsCell,
   AllResultsRow,
@@ -15,7 +16,7 @@ import type {
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, Store } from '../db/store'
 import { deriveAll, type DerivedResult } from './derived'
-import { displayUnitOf, exactValue, measureOf, refOf, reportedStatus, toDisplay } from './history'
+import { displayUnitOf, exactValue, measureOf, refOf, reportedStatus, resultInterval, toDisplay } from './history'
 import { unusualOf, verdictInfo } from './insight'
 import { requireReportOf } from '../profile-check'
 
@@ -116,7 +117,8 @@ export function buildAllResults(store: Store, profileId: string): AllResultsView
         resultId: r.id,
         measure,
         qualitative: r.qualitative,
-        status: measure ? reportedStatus(r) : 'unknown',
+        interval: measure ? null : resultInterval(r),
+        status: reportedStatus(r),
         ownUnit: d ? d.ownUnit : false,
         unusual: d && !d.ownUnit ? unusualOf({ id: r.id, measure }, exact) : null,
         more: 0
@@ -138,9 +140,11 @@ function side(r: ConfirmedResult | undefined, unit: string | null): CompareSide 
     resultId: r.id,
     measure,
     qualitative: r.qualitative,
+    interval: measure ? null : resultInterval(r),
     ref,
-    status: measure ? reportedStatus(r) : 'unknown',
-    convertedFrom: d && d.conversion && own ? `converted from ${r.reportedText.trim()} ${own.unit}`.trim() : null
+    status: reportedStatus(r),
+    // The working value (a correction included), the one the conversion used.
+    convertedFrom: d && d.conversion && own ? `converted from ${fmtValue(own)} ${own.unit}`.trim() : null
   }
 }
 

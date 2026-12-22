@@ -7,7 +7,8 @@ import type { HistoryFinding, VisitData, VisitFinding, VisitMedicineChange, Visi
 import type { Store } from '../db/store'
 import { historyReview } from '../ai/stage5-service'
 import { allowedNumbers, numbersAllowed } from '../ai/guard'
-import { reportedStatus } from './history'
+import { unitLabel } from '../../core/format'
+import { reportedStatus, resultInterval } from './history'
 import { listQuestions } from './questions'
 import { seriesOf, shown } from './sheets'
 import { buildTimeline, today } from './timeline'
@@ -44,11 +45,12 @@ export function buildVisitData(store: Store, profileId: string, day: string = to
           day: dayOf(r.collectedAt),
           measure,
           qualitative: r.qualitative,
+          interval: measure ? null : resultInterval(r),
           ref,
-          status: measure ? reportedStatus(r) : 'unknown', // as reported, never from the rounded conversion
+          status: reportedStatus(r), // as reported, never from the rounded conversion
           ownUnit: d ? d.ownUnit : false,
           labFlag: r.labFlag?.trim() || null,
-          printedRange: !ref && r.refText?.trim() ? [r.refText.trim(), r.unit ?? ''].join(' ').trim() : null
+          printedRange: !ref && r.refText?.trim() ? [r.refText.trim(), unitLabel(r.unit ?? '')].join(' ').trim() : null
         }
       })
       .sort((a, b) => (a.collectedAt < b.collectedAt ? -1 : a.collectedAt > b.collectedAt ? 1 : 0))

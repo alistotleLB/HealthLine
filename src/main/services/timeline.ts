@@ -14,9 +14,9 @@ import type {
   TimelineView
 } from '../../shared/types'
 import { rangeStatus } from '../../core/calc'
+import { sampleLabel } from '../../core/sample'
 import { addDays, dayOf, fmtDay, fmtDayRange, isDay, localToday, monthEnd, monthStart } from '../../core/days'
 import { checkMeasurement, isMeasurementKind, MEASUREMENTS, measurementText } from '../../core/measurements'
-import { addDemoTimeline } from '../db/demo'
 import type { Store } from '../db/store'
 import { measureOf, refOf } from './history'
 
@@ -43,7 +43,7 @@ function reportsOf(store: Store, profileId: string): TimelineReport[] {
   }
   return store
     .listReports(profileId, 'confirmed')
-    .map((rep) => ({ reportId: rep.id, date: dayOf(rep.collectedAt), labName: rep.labName, ...(byReport.get(rep.id) ?? { results: 0, high: 0, low: 0 }) }))
+    .map((rep) => ({ reportId: rep.id, date: dayOf(rep.collectedAt), labName: rep.labName, samples: store.reportSamples(rep.id), ...(byReport.get(rep.id) ?? { results: 0, high: 0, low: 0 }) }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
 }
 
@@ -61,12 +61,11 @@ function doseText(dose: string, frequency: string | null): string {
 // Same-day order in the list (newest first overall): reports, medicines, measurements, illnesses, symptoms, notes.
 const KIND_ORDER: Record<TimelineEntry['kind'], number> = { lab_report: 0, medicine: 1, supplement: 2, measurement: 3, illness: 4, symptom: 5, note: 6, document: 7 }
 
-const DOC_KIND_WORDS: Record<DocumentKind, string> = { blood_test: 'Blood test', prescription: 'Prescription', imaging: 'Imaging report', visit_note: 'Visit note', other: 'Document' }
+const DOC_KIND_WORDS: Record<DocumentKind, string> = { blood_test: 'Lab test', prescription: 'Prescription', imaging: 'Imaging report', visit_note: 'Visit note', other: 'Document' }
 
 export function buildTimeline(store: Store, profileId: string, day: string = today()): TimelineView {
   const profile = store.getProfile(profileId)
   if (!profile) throw new Error('That profile does not exist.')
-  if (profile.isDemo) addDemoTimeline(store, profileId) // demo profiles made before Stage 6
   const reports = reportsOf(store, profileId)
   const medicines = store.listMedicines(profileId)
   const measurements = store.listMeasurements(profileId)
@@ -80,7 +79,7 @@ export function buildTimeline(store: Store, profileId: string, day: string = tod
       kind: 'lab_report',
       date: r.date,
       title: r.labName,
-      detail: `${r.results} ${r.results === 1 ? 'result' : 'results'}`,
+      detail: [sampleLabel(r.samples), `${r.results} ${r.results === 1 ? 'result' : 'results'}`].filter(Boolean).join(' · '),
       alarm: alarmWords(r),
       ref: { type: 'report', reportId: r.reportId }
     })

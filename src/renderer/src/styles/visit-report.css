@@ -319,6 +319,13 @@
   padding: var(--s3) var(--s6) var(--s6);
 }
 
+/* Every page in one column with a gap, like a word processor. */
+.vr-pages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s5);
+}
+
 .vr-paper {
   display: block;
   background: #fff;
@@ -352,6 +359,18 @@
   }
   .vr-paper-area {
     overflow: visible;
+  }
+  /* The window scrolls here: the page counter and arrows stay on screen above the pages, and a page jumped to
+     sits just below them. */
+  .vr-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--track);
+    border-radius: var(--radius) var(--radius) 0 0;
+  }
+  .vr-paper {
+    scroll-margin-top: 88px;
   }
 }
 

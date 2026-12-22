@@ -15,7 +15,7 @@ import type {
   TestDef
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
-import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, reportedStatus, toDisplay } from './history'
+import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, reportedStatus, resultInterval, toDisplay } from './history'
 import { withLab } from './labs'
 import { deriveAll, type DerivedResult } from './derived'
 import { baselineChange, unusualOf, verdictInfo } from './insight'
@@ -109,7 +109,7 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
   }
   const measure = shown && !('error' in shown) ? shown.measure : null
   const ref = shown && !('error' in shown) ? shown.ref : refOf(current)
-  const status: RangeStatus = measure ? reportedStatus(current) : 'unknown'
+  const status: RangeStatus = measure || resultInterval(current) ? reportedStatus(current) : 'unknown'
 
   // Comparable history: confirmed results of the same test that can be shown in this unit by a verified rule,
   // and the same assay method when both results record one.
@@ -151,6 +151,7 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
     reportedName: current.reportedName,
     measure,
     qualitative: current.qualitative,
+    interval: measure ? null : resultInterval(current),
     ref,
     status,
     labFlag: current.labFlag,
@@ -246,7 +247,7 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
     kind: 'report',
     view: {
       profile,
-      report: withLab(store, summary(latest), latest),
+      report: { ...withLab(store, summary(latest), latest), samples: store.reportSamples(latest.id) },
       previousReport: previousReport ? summary(previousReport) : null,
       counts: {
         labResults: labRows.length,

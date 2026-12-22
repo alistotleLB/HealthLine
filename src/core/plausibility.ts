@@ -2,7 +2,7 @@
 // Bounds are deliberately wide: they catch reading errors (a lost decimal point, a value from the
 // wrong row, a dropped < sign), never clinical abnormality. A value outside them goes to review.
 import type { Comparator, ReviewIssue } from '../shared/types'
-import { convertMeasure } from './units'
+import { convertMeasure, normaliseUnit } from './units'
 
 /** Local unit-spelling normaliser (the conversion table lives in units.ts; this only recognises spellings). */
 const SUPERSCRIPT_DIGITS: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9' }
@@ -28,17 +28,21 @@ const KNOWN_UNITS = new Set(
     'mmol/L', 'umol/L', 'µmol/L', 'nmol/L', 'pmol/L', 'mmol/mol', 'mEq/L', 'meq/l',
     'ng/mL', 'pg/mL', 'ug/mL', 'µg/mL', 'ug/dL', 'µg/dL', 'ng/dL', 'mg/mL', 'mg/g', 'mg/mmol',
     'U/L', 'IU/L', 'UI/L', 'mU/L', 'mUI/L', 'mIU/L', 'uIU/mL', 'µIU/mL', 'µUI/mL', 'uUI/mL', 'mIU/mL', 'mUI/mL', 'IU/mL', 'UI/mL', 'U/mL', 'kU/L',
-    '%', 'fL', 'fl', 'µm3', 'pg', 's', 'sec', 'seconds', 'min', 'mm/h', 'mm/hr', 'mm/1h', 'mm/1st h', 'ratio', 'INR',
+    '%', 'fL', 'fl', 'µm3', 'pg', 's', 'sec', 'seconds', 'min', 'd', 'day', 'days', 'Days', 'cells/mL', 'cells/ml', 'mm/h', 'mm/hr', 'mm/1h', 'mm/1st h', 'ratio', 'INR',
     '/uL', '/µL', '/mm3', '/mm³', '/L', '10^3/uL', '10^3/µL', '10^6/uL', '10^6/µL', 'x10^3/uL', 'x10^3/µL', 'x10^6/uL', 'x10^6/µL',
     '10^9/L', '10^12/L', 'x10^9/L', 'x10^12/L', 'G/L', 'T/L', 'K/uL', 'K/µL', 'M/uL', 'M/µL', 'M/mm3', 'M/mm³', 'K/mm3', 'K/mm³',
     'mL/min/1.73m2', 'mL/min/1.73m²', 'mL/min/1.73 m²', 'mL/min', 'mL/min/{1.73_m2}',
     'g/24h', 'mg/24h', 'mmol/24h', 'pH', '[pH]', '1', 'mOsm/kg', 'cells/uL', 'cells/µL', '/HPF', '/hpf', '/LPF',
-    'µkat/L', 'ukat/L', 'nkat/L', 'mm', 'mm/1st hour', 'mm/1sth', 'mm/1hr', 'mg/g creat', 'mg/mmol creat', 'g/(24.h)', 'mg/(24.h)', 'meq/L', 'cells/mm3'
+    'µkat/L', 'ukat/L', 'nkat/L', 'mm', 'mm/1st hour', 'mm/1sth', 'mm/1hr', 'mg/g creat', 'mg/mmol creat', 'g/(24.h)', 'mg/(24.h)', 'meq/L', 'cells/mm3',
+    // Semen analysis (N-033)
+    'mL', 'million/mL', 'millions/mL', 'mil/mL', 'mill/mL', 'M/mL', 'mio/mL', '10^6/mL', 'x10^6/mL',
+    'million', 'millions', 'mio', '10^6', 'x10^6', 'million/ejaculate', 'millions/ejaculate', 'millions/éjaculat', '10^6/ejaculate', 'x10^6/ejaculate'
   ].map(normalizeUnitSpelling)
 )
 
+/** A unit HealthLine knows: one of the spellings above, or any unit the converter recognises (units.ts). */
 export function isKnownUnit(unit: string): boolean {
-  return KNOWN_UNITS.has(normalizeUnitSpelling(unit))
+  return KNOWN_UNITS.has(normalizeUnitSpelling(unit)) || normaliseUnit(unit) !== null
 }
 
 /** Physically plausible bounds per test, per unit spelling (normalised). Wide on purpose. */
@@ -47,6 +51,9 @@ const B: Record<string, Record<string, Bounds>> = {
   'glucose-fasting': { 'mg/dl': [10, 1500], 'mmol/l': [0.5, 85], 'g/l': [0.1, 15] },
   'glucose-random': { 'mg/dl': [10, 1500], 'mmol/l': [0.5, 85], 'g/l': [0.1, 15] },
   hba1c: { '%': [3, 20], 'mmol/mol': [9, 195] },
+  // Semen counts in millions: a count printed in full ("4,800,000") beside "million" is a million times too high.
+  'sperm-concentration': { '10*6/ml': [0, 1000], 'million/ml': [0, 1000], 'millions/ml': [0, 1000], '10^6/ml': [0, 1000], 'million': [0, 1000] },
+  'sperm-total-number': { '10*6': [0, 5000], 'million': [0, 5000], 'millions': [0, 5000], '10^6': [0, 5000] },
   creatinine: { 'mg/dl': [0.1, 25], 'umol/l': [8, 2200], 'mg/l': [1, 250] },
   urea: { 'mg/dl': [2, 500], 'mmol/l': [0.5, 85], 'g/l': [0.02, 5] },
   bun: { 'mg/dl': [1, 250], 'mmol/l': [0.3, 90] },

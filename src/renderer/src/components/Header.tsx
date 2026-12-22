@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Check, ChevronDown, Folder, Info, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Upload, User, UserPlus } from 'lucide-react'
+import { Check, ChevronDown, Folder, Info, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Trash2, Upload, User, UserPlus } from 'lucide-react'
 import type { Profile } from '../../../shared/types'
 import { getApi } from '../api'
 import { UpdatePill } from './Release'
@@ -27,12 +27,14 @@ function ProfileMenu({
   profile,
   onSwitch,
   onNewProfile,
+  onDeleteProfile,
   onOpenSettings,
   onOpenAbout
 }: {
   profile: Profile | null
   onSwitch: (id: string) => void
   onNewProfile: () => void
+  onDeleteProfile: (profile: Profile) => void
   onOpenSettings: () => void
   onOpenAbout: () => void
 }) {
@@ -138,6 +140,22 @@ function ProfileMenu({
               New profile…
             </button>
           )}
+          {profiles && profile && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              onClick={() => {
+                setOpen(false)
+                onDeleteProfile(profile)
+              }}
+            >
+              <span className="menu-check">
+                <Trash2 aria-hidden="true" size={16} />
+              </span>
+              Delete profile…
+            </button>
+          )}
           {(profiles || failed) && (
             <>
               <div className="menu-sep" role="separator" />
@@ -241,6 +259,7 @@ export function Header({
   onAddByHand,
   onSwitchProfile,
   onNewProfile,
+  onDeleteProfile,
   onOpenSettings,
   onOpenAbout,
   onWhatsNew
@@ -254,6 +273,7 @@ export function Header({
   onAddByHand: () => void
   onSwitchProfile: (id: string) => void
   onNewProfile: () => void
+  onDeleteProfile: (profile: Profile) => void
   onOpenSettings: () => void
   onOpenAbout: () => void
   /** The ready update's notes (the header pill's "See what's new"). */
@@ -286,7 +306,7 @@ export function Header({
       {showSearch && <HeaderSearch onSearch={onSearch} />}
       <div className="header-actions">
         <UpdatePill onWhatsNew={onWhatsNew} />
-        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onNewProfile={onNewProfile} onOpenSettings={onOpenSettings} onOpenAbout={onOpenAbout} />
+        <ProfileMenu profile={profile} onSwitch={onSwitchProfile} onNewProfile={onNewProfile} onDeleteProfile={onDeleteProfile} onOpenSettings={onOpenSettings} onOpenAbout={onOpenAbout} />
         <button type="button" className="btn btn-outline-light" onClick={onAddByHand}>
           <PenLine aria-hidden="true" size={18} />
           Add by hand

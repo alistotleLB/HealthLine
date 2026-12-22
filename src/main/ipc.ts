@@ -7,11 +7,10 @@ import type { AiProvider, AppInfo, ImportFile, NewProfile } from '../shared/type
 
 import { createAiService } from './ai'
 import { CATALOGUE } from './db/catalogue'
-import { ensureDemoProfile, removeUntouchedDemo } from './db/demo'
 import { Store } from './db/store'
 import { readOriginal } from './files'
 import { PickedFiles } from './picked'
-import { requireProfile, requireReportOf } from './profile-check'
+import { requireActiveReport, requireProfile, requireReportOf } from './profile-check'
 import { searchEverything } from './services/search'
 import { buildTestHistory, mergeOwnTest, setDisplayUnit, setTarget } from './services/history'
 import { buildAllResults, buildCompare } from './services/sheets'
@@ -65,6 +64,7 @@ import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getRe
 import { guardWhileRestarting } from './restart-guard'
 import { recoverInterruptedRestore } from './services/backup'
 import { deleteReport } from './services/delete-report'
+import { deleteProfileAndFiles } from './services/delete-profile'
 import { appRoot, appVersion, decideIntro, markTourDone, readChangelog } from './intro'
 import { checkForUpdates, restartToUpdate, updateState } from './updater'
 import {
@@ -181,21 +181,7 @@ export function registerIpc(): void {
   handle(IPC.profilesSetActive, (_e, id: unknown) => s.setActiveProfile(requireProfile(s, id)))
   handle(IPC.testsCatalogue, () => s.listTests())
   handle(IPC.homeLatest, (_e, profileId: unknown) => buildLatest(s, requireProfile(s, profileId)))
-  // 1.3.0: the demo profile is for tests and the README screenshots only (HEALTHLINE_DEMO=1, removed in the packaged
-  // app by test-switches.ts). Otherwise an old demo that holds only invented data is deleted at start-up.
-  if (process.env.HEALTHLINE_DEMO === '1') {
-    handle(IPC.demoOpen, () => {
-      const profile = ensureDemoProfile(s)
-      s.setActiveProfile(profile.id)
-      return profile
-    })
-  } else {
-    try {
-      removeUntouchedDemo(s)
-    } catch (err) {
-      console.error('Could not remove the old demo profile:', err) // tried again at the next start
-    }
-  }
+  handle(IPC.profilesDelete, (_e, id: unknown) => deleteProfileAndFiles(s, requireProfile(s, id)))
 
   // Import and review
   handle(IPC.importPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender)))
@@ -224,26 +210,30 @@ export function registerIpc(): void {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('A hand-entered report needs a date and its lines.')
     return addManualReport(s, input, confirmed)
   })
-  handle(IPC.reviewGet, (_e, reportId: unknown) => getReview(s, text(reportId, 'Report id')))
-  handle(IPC.reviewAccept, (_e, reportId: unknown, resultIds: unknown) => acceptRows(s, text(reportId, 'Report id'), resultIds))
-  handle(IPC.reviewCorrect, (_e, input: unknown) => correctRow(s, input))
-  handle(IPC.reviewAnswerDate, (_e, reportId: unknown, field: unknown, iso: unknown) => answerDate(s, text(reportId, 'Report id'), field, iso))
-  handle(IPC.reviewConfirm, (_e, reportId: unknown, opts: unknown) => confirmReport(s, text(reportId, 'Report id'), opts))
+  handle(IPC.reviewGet, (_e, reportId: unknown) => getReview(s, requireActiveReport(s, reportId)))
+  handle(IPC.reviewAccept, (_e, reportId: unknown, resultIds: unknown) => acceptRows(s, requireActiveReport(s, reportId), resultIds))
+  handle(IPC.reviewCorrect, (_e, input: unknown) => {
+    const row = s.getResult(String((input as { resultId?: unknown } | null)?.resultId ?? ''))
+    if (row) requireActiveReport(s, row.reportId)
+    return correctRow(s, input)
+  })
+  handle(IPC.reviewAnswerDate, (_e, reportId: unknown, field: unknown, iso: unknown) => answerDate(s, requireActiveReport(s, reportId), field, iso))
+  handle(IPC.reviewConfirm, (_e, reportId: unknown, opts: unknown) => confirmReport(s, requireActiveReport(s, reportId), opts))
   handle(IPC.reviewAnswerDuplicate, (_e, reportId: unknown, resultId: unknown, answer: unknown) =>
-    answerDuplicate(s, text(reportId, 'Report id'), text(resultId, 'Row id'), answer)
+    answerDuplicate(s, requireActiveReport(s, reportId), text(resultId, 'Row id'), answer)
   )
   handle(IPC.reviewAnswerUnread, (_e, reportId: unknown, id: unknown, answer: unknown) => {
     if (answer !== 'dismissed' && answer !== 'add') throw new Error('The answer must be dismissed or add.')
-    return answerUnread(s, text(reportId, 'Report id'), text(id, 'Line id'), answer)
+    return answerUnread(s, requireActiveReport(s, reportId), text(id, 'Line id'), answer)
   })
   handle(IPC.reviewCheckWithAi, async (_e, reportId: unknown) => {
-    const id = text(reportId, 'Report id')
+    const id = requireActiveReport(s, reportId)
     await (await import('./services/aicheck')).runAiCheck(s, ai, id)
     return getReview(s, id)
   })
-  handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, text(reportId, 'Report id')))
-  handle(IPC.reviewDeleteReport, (_e, reportId: unknown) => deleteReport(s, text(reportId, 'Report id')))
-  handle(IPC.reviewRemoveRow, (_e, reportId: unknown, resultId: unknown) => removeRow(s, text(reportId, 'Report id'), text(resultId, 'Row id')))
+  handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, requireActiveReport(s, reportId)))
+  handle(IPC.reviewDeleteReport, (_e, reportId: unknown) => deleteReport(s, requireActiveReport(s, reportId)))
+  handle(IPC.reviewRemoveRow, (_e, reportId: unknown, resultId: unknown) => removeRow(s, requireActiveReport(s, reportId), text(resultId, 'Row id')))
   handle(IPC.filesOriginal, (_e, sourceFileId: unknown) => readOriginal(s, text(sourceFileId, 'File id')))
   handle(IPC.filesPageImage, (_e, imageId: unknown) => readPageImage(s, text(imageId, 'Image id')))
 
@@ -263,8 +253,8 @@ export function registerIpc(): void {
   )
 
   // Lab names (N-020)
-  handle(IPC.labsRename, (_e, reportId: unknown, name: unknown) => renameLab(s, reportId, name))
-  handle(IPC.labsAnswer, (_e, reportId: unknown, same: unknown) => answerLab(s, reportId, same))
+  handle(IPC.labsRename, (_e, reportId: unknown, name: unknown) => renameLab(s, requireActiveReport(s, reportId), name))
+  handle(IPC.labsAnswer, (_e, reportId: unknown, same: unknown) => answerLab(s, requireActiveReport(s, reportId), same))
 
   // AI (the service checks its own inputs too)
   handle(IPC.aiStatus, () => ai.status())

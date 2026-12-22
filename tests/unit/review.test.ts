@@ -243,6 +243,32 @@ describe('corrections', () => {
     expect(getReview(store, reportId).blockers).toEqual([])
   })
 
+  it('a unit corrected to % on an absolute count is asked about, and correcting it back clears the question', () => {
+    const { reportId, ids } = pendingReport()
+    acceptRows(store, reportId, ids)
+    const id = row(reportId, 3, 'Lymphocytes', '1.9', { testId: 'lymphocytes-abs', unit: '10*3/uL', refText: '1.0 - 4.0', refLow: 1, refHigh: 4 })
+    const get = (v: ReturnType<typeof getReview>) => v.rows.find((r) => r.resultId === id)!
+    let v = correctRow(store, { resultId: id, field: 'unit', value: '%' })
+    expect(get(v).issues.map((i) => [i.field, i.kind, i.severity])).toContainEqual(['test', 'unknown_test', 'meaning'])
+    expect(() => confirmReport(store, reportId, {})).toThrow(/checking/)
+    v = correctRow(store, { resultId: id, field: 'unit', value: '10*3/uL' })
+    expect(get(v).issues).toEqual([])
+    // A row already accepted is asked about too, never confirmed with the question hidden.
+    acceptRows(store, reportId, [id])
+    v = correctRow(store, { resultId: id, field: 'unit', value: '%' })
+    expect(get(v).accepted).toBe(false)
+    expect(() => confirmReport(store, reportId, {})).toThrow(/checking/)
+  })
+
+  it('a unit correction keeps the other questions about which test a row is', () => {
+    const { reportId } = pendingReport()
+    const asked: ReviewIssue = { field: 'test', kind: 'unknown_test', severity: 'check', message: "The label does not say fasting or random; HealthLine chose fasting from the report's fasting note. Check it." }
+    const between: ReviewIssue = { field: 'test', kind: 'adjacent_row', severity: 'meaning', message: 'This label sits between two rows; check that it belongs to this value.' }
+    const id = row(reportId, 3, 'Glucose', '5.4', { testId: 'glucose-fasting', unit: 'mg/dL' }, [asked, between])
+    const v = correctRow(store, { resultId: id, field: 'unit', value: 'mmol/L' })
+    expect(v.rows.find((r) => r.resultId === id)!.issues.map((i) => i.message)).toEqual(expect.arrayContaining([asked.message, between.message]))
+  })
+
   it('typed numbers follow the report decimal style; an ambiguous "6,800" is refused', () => {
     expect(parseTypedValue('6,800', false)).toEqual({ value: 6800, comparator: null, decimals: 0 })
     expect(parseTypedValue('6,8', true)).toEqual({ value: 6.8, comparator: null, decimals: 1 })
@@ -343,6 +369,21 @@ describe('discard', () => {
     expect(store.getReport(reportId)).toBeNull()
     expect(store.getResult(ids[0])).toBeNull()
     expect(store.getSourceFile(fileId)).toBeNull()
+    expect(existsSync(join(store.filesDir, 'r.pdf'))).toBe(false)
+  })
+
+  it('a discard the database refuses keeps the report and its page pictures; one that works removes them', () => {
+    const { reportId } = pendingReport({ withFile: true })
+    writeFileSync(join(store.filesDir, 'page-1.png'), 'picture')
+    store.saveReportPage({ reportId, page: 1, view: 'image', reader: 'ocr', imageId: 'img-1', imagePath: 'page-1.png', failed: null, readingJson: null })
+    store.db.exec("CREATE TRIGGER boom BEFORE DELETE ON reports BEGIN SELECT RAISE(ABORT, 'disk'); END")
+    expect(() => discardReport(store, reportId)).toThrow(/disk/)
+    expect(store.getReport(reportId)).toBeTruthy()
+    expect(existsSync(join(store.filesDir, 'page-1.png'))).toBe(true)
+    expect(existsSync(join(store.filesDir, 'r.pdf'))).toBe(true)
+    store.db.exec('DROP TRIGGER boom')
+    discardReport(store, reportId)
+    expect(existsSync(join(store.filesDir, 'page-1.png'))).toBe(false)
     expect(existsSync(join(store.filesDir, 'r.pdf'))).toBe(false)
   })
 

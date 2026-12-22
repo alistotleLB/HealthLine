@@ -38,7 +38,9 @@ export function holdReason(store: Store, reportId: string, failedPages: number[]
   // Nothing read to say whose report it is (audit A7): Ali checks it is his before anything is added.
   const printed = report.extract?.printedPatient
   if (!printed?.name?.trim() && !printed?.dateOfBirth?.trim() && !printed?.dobIso) return 'patient to check'
-  // Printed lines the AI reading did not cover (audit A6): a missed row is never silently left out.
+  // Printed lines the AI reading did not cover (audit A6): a missed row is never silently left out. A check that
+  // could not finish (a full disk) counts the same.
+  if (report.extract?.linesUnchecked) return 'lines to check'
   if (store.listUnreadLines(reportId).some((l) => l.answer === null)) return 'lines to check'
   if (findDuplicates(store, report.profileId, reportId).length > 0) return 'possible duplicate'
   return null

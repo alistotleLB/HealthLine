@@ -299,7 +299,7 @@ export function StyleTile({ onBack }: { onBack: () => void }) {
               Review
             </button>
             <button type="button" className="link-button">
-              Open the demo profile
+              See all results
             </button>
             <button type="button" className="btn btn-secondary" disabled>
               Not available

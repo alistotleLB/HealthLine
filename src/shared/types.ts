@@ -21,13 +21,16 @@ export interface NewProfile {
   sex: Sex
 }
 
+/** What a sample is (N-033): blood (serum, plasma or whole blood), urine, semen, stool or anything else. */
+export type SampleKind = 'blood' | 'urine' | 'semen' | 'stool' | 'other'
+
 /** One biomarker identity in the catalogue. */
 export interface TestDef {
   id: string // stable slug, e.g. "glucose-fasting"
   name: string // display name, e.g. "Glucose, fasting"
   description: string | null // one plain line, e.g. "Iron storage protein"
   category: string // e.g. "Lipids", "Iron", "Kidney"
-  specimen: 'serum' | 'plasma' | 'whole-blood' | 'urine' | 'other'
+  specimen: 'serum' | 'plasma' | 'whole-blood' | 'urine' | 'semen' | 'stool' | 'other'
   kind: 'quantitative' | 'qualitative'
   defaultUnit: string | null // UCUM-compatible, e.g. "mg/dL"
   loinc: string | null
@@ -77,6 +80,8 @@ export interface ReportSummary {
   pendingNote: string | null // e.g. "3 fields uncertain", "possible duplicate"
   /** N-018: added automatically at import (a scan or photo read by the AI with nothing to answer). */
   addedAutomatically?: boolean
+  /** N-033: the kinds of sample its matched tests were measured in, blood first (e.g. ['blood', 'urine']). */
+  samples?: SampleKind[]
 }
 
 export interface RateBasis {
@@ -98,12 +103,25 @@ export interface HistoryPoint {
 }
 
 /** One row of the Latest table, fully computed by the main process. */
+/**
+ * A result printed as a range of counts ("0 - 2" /HPF, core/interval.ts): both printed ends, the unit, and whether
+ * it crosses an edge of the lab range ("partly above"). The printed text stays in `qualitative`.
+ */
+export interface ResultInterval {
+  low: number
+  high: number
+  unit: string | null
+  partly: 'above' | 'below' | null
+}
+
 export interface ResultRow {
   rowId: string // resultId, or "calc:<testId>" for calculated rows
   test: Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind'>
   reportedName: string // the lab's own label
   measure: Measure | null // null for qualitative
-  qualitative: string | null // e.g. "Negative", kept exactly as printed
+  qualitative: string | null // e.g. "Negative", kept exactly as printed ("0 - 2" for a range of counts)
+  /** A range of counts ("0 - 2" /HPF): its two ends; status then compares both ends with the lab range. */
+  interval?: ResultInterval | null
   ref: RefRange | null
   status: RangeStatus
   labFlag: string | null // flag text exactly as printed, e.g. "H"
@@ -264,6 +282,8 @@ export type IssueKind =
   | 'readers_disagree' // OCR and the AI vision reading give different text for this field (meaning)
   | 'read_by_one' // only one of OCR / AI vision found this row (meaning)
   | 'low_confidence' // OCR is unsure of these characters (check)
+  | 'other_unit' // the range is in another unit than the result (per field vs per millilitre): never compared (check)
+  | 'levels' // the range was printed as labelled levels (Desirable / Borderline / High); which one is the working range (check)
 
 export interface ReviewIssue {
   field: ReviewField
@@ -299,6 +319,8 @@ export interface ReviewRow {
   qualitative: string | null
   ref: RefRange | null
   status: RangeStatus
+  /** A range of counts ("0 - 2" /HPF): its two ends against the lab range. */
+  interval?: ResultInterval | null
   box: SourceBox | null // the whole printed row
   fieldBoxes: Partial<Record<ReviewField, SourceBox>>
   issues: ReviewIssue[] // empty = clear row
@@ -370,6 +392,10 @@ export interface ReviewView {
   printedPatient: { name: string | null; dateOfBirth: string | null; sex: Sex | null }
   /** Plain sentence when the printed patient may not be this profile's person; confirming then needs an explicit yes. */
   patientWarning: string | null
+  /** Pages of this file that print someone else (part of patientWarning), for the question before confirming. */
+  otherPatients?: { page: number; name: string | null; dateOfBirth: string | null }[]
+  /** The check for printed lines HealthLine did not read failed: the rows must be compared with the page by eye. */
+  linesUnchecked?: boolean
   dateQuestions: DateQuestion[]
   rows: ReviewRow[] // meaning issues first, then check issues, then clear rows in printed order
   /** Plain sentences for whatever still blocks confirming (unanswered dates, unaccepted rows). Empty = can confirm. */
@@ -529,6 +555,10 @@ export interface HistoryPointDetail {
   labName: string
   /** In the display unit. null when no verified conversion exists (see excluded). */
   measure: Measure | null
+  /** A range of counts ("0 - 2" /HPF): shown as printed, never drawn as a point. */
+  interval?: ResultInterval | null
+  /** The words of a result that is not one number, corrections included ("Negative", "0 - 2"). */
+  qualitative?: string | null
   ref: RefRange | null // the range that applied on that date, in the display unit
   status: RangeStatus
   original: { text: string; unit: string | null; refText: string | null } // exactly as printed
@@ -632,6 +662,7 @@ export interface AllResultsCell {
   resultId: string
   measure: Measure | null // in the row's unit; in its own unit when it cannot be converted (ownUnit true)
   qualitative: string | null
+  interval?: ResultInterval | null // a range of counts ("0 - 2" /HPF)
   status: RangeStatus
   ownUnit: boolean
   unusual: UnusualInfo | null
@@ -659,6 +690,7 @@ export interface CompareSide {
   resultId: string
   measure: Measure | null // in the row's unit
   qualitative: string | null
+  interval?: ResultInterval | null // a range of counts ("0 - 2" /HPF)
   ref: RefRange | null
   status: RangeStatus
   /** Set when the value was converted, e.g. "converted from 101 mg/dL". */
@@ -850,6 +882,8 @@ export interface TimelineReport {
   reportId: string
   date: string
   labName: string
+  /** N-033: the kinds of sample its tests were measured in. */
+  samples?: SampleKind[]
   results: number
   high: number
   low: number
@@ -1006,6 +1040,8 @@ export interface SearchResultLine {
   measure: Measure | null
   /** Text result ("Negative") or, for a non-number, the reported text. */
   text: string | null
+  /** A range of counts ("0 - 2" /HPF): its unit, and whether it is partly outside the lab range. */
+  interval?: ResultInterval | null
   status: RangeStatus
 }
 
@@ -1060,6 +1096,8 @@ export interface VisitValue {
   /** In the series' display unit, or in its own unit when no verified rule converts it (ownUnit). */
   measure: Measure | null
   qualitative: string | null
+  /** A range of counts ("0 - 2" /HPF). */
+  interval?: ResultInterval | null
   /** The range that applied, in the same unit as measure. */
   ref: RefRange | null
   /** From the result as reported, in its own unit and unrounded, so a converted, rounded value can't change it. */

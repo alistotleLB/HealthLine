@@ -1,6 +1,7 @@
 import { Calculator, CircleExclamationPoint, Clock, Columns2, MapPin, TestTube } from 'lucide-react'
 import type { LatestView } from '../../../shared/types'
 import { fmtDate, fmtShortDate, isoParts, plural } from '../lib/format'
+import { sampleLabel } from '../../../core/sample'
 import { LabNameEditor, LabQuestion } from './LabName'
 
 const MONTHS_UPPER = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
@@ -26,6 +27,9 @@ export function Masthead({ view, onChanged }: { view: LatestView; onChanged: () 
   const r = view.report
   const time = isoParts(r.collectedAt).time
   const meta: string[] = []
+  // N-033: what kind of sample the report is about ("Blood test", "Urine test", "Semen analysis").
+  const sample = sampleLabel(r.samples)
+  if (sample) meta.push(sample)
   if (time) meta.push(`Collected ${time}`)
   if (r.fasting !== null) meta.push(`Fasting: ${r.fasting ? 'Yes' : 'No'}`)
   meta.push(plural(r.pages, 'page', 'pages'))
@@ -45,7 +49,8 @@ export function Masthead({ view, onChanged }: { view: LatestView; onChanged: () 
           </h1>
         </LabNameEditor>
         <p className="masthead-meta">
-          <MapPin aria-hidden="true" size={16} />
+          {/* N-033: the line leads with the kind of sample when known, so its icon is a test tube, not a place pin. */}
+          {sample ? <TestTube aria-hidden="true" size={16} /> : <MapPin aria-hidden="true" size={16} />}
           {meta.map((m, i) => (
             <span key={m}>
               {i > 0 && (

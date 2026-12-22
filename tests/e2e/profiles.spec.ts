@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test'
 import { readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { launch, launchAt, openDemo, setContentSize, settleForScreenshot } from './helpers'
+import { dropFiles, firstScreen, launch, launchAt, openDemo, setContentSize, settleForScreenshot } from './helpers'
 
-// 1.3.0 profiles on the built app: the welcome step on a fresh install, "New profile…" in the profile menu, and the
-// demo profile gone for users (an old untouched demo is deleted at start-up; one holding the person's own entries stays).
+// Profiles on the built app: the welcome step on a fresh install, "New profile…" (1.3.0) and "Delete profile…" (1.4.0)
+// in the profile menu. Users never get a demo profile; tests write it into the data folder (helpers.ts openDemo).
 const ROOT = resolve(__dirname, '../..')
 const SHOTS = join(ROOT, 'docs', 'screenshots')
-const USER = { HEALTHLINE_SKIP_INTRO: '0', HEALTHLINE_DEMO: '0' }
+const USER = { HEALTHLINE_SKIP_INTRO: '0' }
 
 test('welcome step on every start until a profile exists; New profile… adds a second person and switches to them', async () => {
   const first = await launch('profiles-welcome', USER)
@@ -82,34 +82,100 @@ test('welcome step on every start until a profile exists; New profile… adds a 
   await app.close()
 })
 
-test('an old demo holding only invented data is deleted at start-up, with its files; one with the person’s own entry stays', async () => {
-  // Made by "an older version" (the test switch offers the demo).
-  const old = await launch('profiles-old-demo')
-  await openDemo(old.page)
-  const dataDir = await old.page.evaluate(async () => (await window.healthline.app.info()).dataDir)
-  expect(readdirSync(join(dataDir, 'files')).length).toBeGreaterThan(0) // the demo's four documents
-  await old.app.close()
-
-  const now = await launchAt(dataDir, { HEALTHLINE_DEMO: '0' })
-  await expect(now.page.getByRole('heading', { name: 'No reports yet' })).toBeVisible()
-  expect(await now.page.evaluate(async () => (await window.healthline.profiles.list()).length)).toBe(0)
-  expect(await now.page.evaluate(async () => await window.healthline.profiles.getActive())).toBeNull()
-  expect(readdirSync(join(dataDir, 'files'))).toEqual([])
-  expect(now.errors).toEqual([])
-  await now.app.close()
-
-  // A demo someone wrote their own note into is kept.
-  const kept = await launch('profiles-kept-demo')
-  await openDemo(kept.page)
-  const keptDir = await kept.page.evaluate(async () => {
-    const p = (await window.healthline.profiles.getActive())!
+test('Delete profile…: asks first, Cancel keeps it, Delete removes the person and their files only; the last one brings the welcome step', async () => {
+  const { app, page, errors } = await launch('profiles-delete')
+  await setContentSize(app, 1440, 1000)
+  // Maya with one entry of her own, then a profile left by an older version (the demo, labelled "(demo)") made active.
+  await firstScreen(page)
+  const dataDir = await page.evaluate(async () => {
+    const p = await window.healthline.profiles.create({ name: 'Maya K.', dateOfBirth: '1990-05-02', sex: 'female' })
     await window.healthline.timeline.addEvent(p.id, { kind: 'note', title: 'Dr Haddad', startsOn: '2026-12-01', endsOn: null, details: 'My own note.' })
     return (await window.healthline.app.info()).dataDir
   })
-  await kept.app.close()
-  const after = await launchAt(keptDir, { HEALTHLINE_DEMO: '0' })
-  await after.page.locator('table.results tbody tr').first().waitFor()
-  expect(await after.page.evaluate(async () => (await window.healthline.profiles.list()).map((p) => p.name))).toEqual(['Karim H.'])
-  expect(after.errors).toEqual([])
-  await after.app.close()
+  await openDemo(page)
+  expect(readdirSync(join(dataDir, 'files')).length).toBe(4) // the demo's four documents
+
+  await page.getByRole('button', { name: /Karim H\./ }).click()
+  await expect(page.getByRole('menuitemradio', { name: /Karim H\. \(demo\)/ })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Delete profile…' }).click()
+  const dlg = page.getByRole('alertdialog', { name: 'Delete Karim H.?' })
+  await expect(dlg).toBeVisible()
+  await expect(dlg).toContainText("This can't be undone.")
+  await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await settleForScreenshot(app, page)
+  await page.screenshot({ path: join(SHOTS, 'profiles-delete-1440.png') })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(false))
+  await dlg.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dlg).toBeHidden()
+  expect(await page.evaluate(async () => (await window.healthline.profiles.list()).length)).toBe(2)
+
+  await page.getByRole('button', { name: /Karim H\./ }).click()
+  await page.getByRole('menuitem', { name: 'Delete profile…' }).click()
+  await dlg.getByRole('button', { name: 'Delete profile' }).click()
+  await expect(dlg).toBeHidden()
+  await expect(page.getByText('Karim H. deleted.')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'No reports for Maya K. yet' })).toBeVisible()
+  expect(readdirSync(join(dataDir, 'files'))).toEqual([])
+  const maya = await page.evaluate(async () => {
+    const list = await window.healthline.profiles.list()
+    const tl = await window.healthline.timeline.get(list[0].id)
+    return { names: list.map((p) => p.name), notes: tl.entries.filter((e) => e.kind === 'note').length }
+  })
+  expect(maya).toEqual({ names: ['Maya K.'], notes: 1 })
+
+  // The last profile: the welcome step asks for the person again.
+  await page.getByRole('button', { name: /Maya K\./ }).click()
+  await page.getByRole('menuitem', { name: 'Delete profile…' }).click()
+  await page.getByRole('alertdialog', { name: 'Delete Maya K.?' }).getByRole('button', { name: 'Delete profile' }).click()
+  await expect(page.getByRole('dialog', { name: 'Welcome to HealthLine' })).toBeVisible()
+  expect(await page.evaluate(async () => (await window.healthline.profiles.list()).length)).toBe(0)
+  expect(errors).toEqual([])
+  await app.close()
+})
+
+test("going back to a report after switching profile never opens it as the other person's", async () => {
+  const { app, page, errors } = await launch('profiles-review-back', { HEALTHLINE_AI_STANDIN: '1' })
+  await setContentSize(app, 1440, 1000)
+  await firstScreen(page)
+  await page.evaluate(async () => {
+    const p = window.healthline.profiles
+    await p.create({ name: 'Maya Khalil', dateOfBirth: '1991-09-05', sex: 'female' })
+    const rami = await p.create({ name: 'Rami Haddad', dateOfBirth: '1984-03-12', sex: 'male' })
+    await p.setActive(rami.id)
+  })
+  await page.reload()
+  await page.getByRole('button', { name: /Rami Haddad/ }).waitFor()
+  await dropFiles(page, [join(ROOT, 'samples/tune/t01-qadisha-en-text.pdf')])
+  await page.getByRole('button', { name: 'Review t01-qadisha-en-text.pdf' }).click({ timeout: 90_000 })
+  await expect(page.locator('.review h1')).toBeVisible()
+  const reportId = await page.evaluate(() => decodeURIComponent(window.location.hash.replace('#/review/', '')))
+
+  await page.evaluate(() => (window.location.hash = '#/'))
+  await page.getByRole('button', { name: /Rami Haddad/ }).click()
+  await page.getByRole('menuitemradio', { name: /Maya Khalil/ }).click()
+  await expect(page.getByRole('heading', { name: 'No reports for Maya Khalil yet' })).toBeVisible()
+  await page.evaluate((id) => (window.location.hash = `#/review/${id}`), reportId)
+
+  const message = "This report is Rami Haddad's. Switch to that profile to open it."
+  await expect(page.locator('main')).toContainText(message)
+  await expect(page.locator('table.review-table')).toHaveCount(0)
+  await expect(page.locator('main').getByRole('button', { name: /Delete|Discard|Confirm/ })).toHaveCount(0)
+  await settleForScreenshot(app, page)
+  await page.screenshot({ path: join(SHOTS, 'review-other-profile-1440.png') })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(false))
+  // No screen call gets through either.
+  const refused = await page.evaluate(async (id) => {
+    const r = window.healthline.review
+    const tries = [() => r.get(id), () => r.confirm(id, { patientConfirmed: true }), () => r.discard(id)]
+    return Promise.all(tries.map((t) => t().then(() => 'allowed', (e: Error) => String(e.message))))
+  }, reportId)
+  for (const m of refused) expect(m).toContain(message)
+
+  // Back on Rami's profile the report is still there, whole.
+  await page.getByRole('button', { name: /Maya Khalil/ }).click()
+  await page.getByRole('menuitemradio', { name: /Rami Haddad/ }).click()
+  await page.evaluate((id) => (window.location.hash = `#/review/${id}`), reportId)
+  await expect(page.locator('table.review-table')).toBeVisible()
+  expect(errors.filter((e) => !e.includes(message))).toEqual([])
+  await app.close()
 })

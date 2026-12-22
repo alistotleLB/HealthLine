@@ -72,9 +72,14 @@ const LOGO =
   '<svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#1f8a86"/><path d="M6 17h5l2.5-6 4 11 2.8-7H26" fill="none" stroke="#fff" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 
 function valueHtml(v: VisitValue): string {
+  const side = v.status === 'high' || v.interval?.partly === 'above' ? '▲' : v.status === 'low' || v.interval?.partly === 'below' ? '▼' : ''
+  const arrow = side ? ` <span class="out">${side}</span>` : ''
+  if (v.interval) {
+    const per = unitLabel(v.interval.unit)
+    return `<span class="v"><b>${esc(v.qualitative ?? '')}</b>${per ? ` <span class="u">${esc(per)}</span>` : ''}${arrow}</span>`
+  }
   if (!v.measure) return `<span class="v">${esc(v.qualitative ?? '—')}</span>`
   const unit = unitLabel(v.measure.unit)
-  const arrow = v.status === 'high' ? ' <span class="out">▲</span>' : v.status === 'low' ? ' <span class="out">▼</span>' : ''
   return `<span class="v"><b>${esc(fmtValue(v.measure))}</b>${unit ? ` <span class="u">${esc(unit)}</span>` : ''}${arrow}</span>`
 }
 
@@ -85,6 +90,7 @@ function rangeHtml(v: VisitValue): string {
 }
 
 function flagHtml(v: VisitValue): string {
+  if (v.interval?.partly) return `<span class="pill bad">${v.interval.partly === 'above' ? '▲ Partly high' : '▼ Partly low'}</span>`
   if (v.status === 'high') return '<span class="pill bad">▲ High</span>'
   if (v.status === 'low') return '<span class="pill bad">▼ Low</span>'
   if (v.status === 'normal') return '<span class="pill ok">In range</span>'

@@ -1,6 +1,7 @@
 // The app's own message when HealthLine cannot start (never Electron's native error box): a small locked-down window
 // with plain words, in the app's colours. No preload, no script, no navigation.
 import { app, BrowserWindow } from 'electron'
+import { showWindow, testBehind } from './test-window'
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
 
@@ -12,8 +13,10 @@ export function showStartupProblem(title: string, lines: string[]): void {
     title: 'HealthLine',
     backgroundColor: '#F4F5F7',
     autoHideMenuBar: true,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, ...(testBehind ? { backgroundThrottling: false } : {}) }
   })
+  win.once('ready-to-show', () => showWindow(win))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.on('closed', () => app.quit())

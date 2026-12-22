@@ -331,7 +331,7 @@ export function buildAskInput(store: Store, profileId: string, question: string,
     const calculated = id.startsWith(CALC_PREFIX)
     const name = calculated ? `${view.test.name} (calculated)` : view.test.name
     const results = view.points.map((p) => {
-      const text = p.measure ? valueText(p.measure) : p.original.text
+      const text = p.measure ? valueText(p.measure) : (p.qualitative ?? p.original.text)
       rows.set(p.resultId, { resultId: p.resultId, testName: name, collectedAt: p.collectedAt, labName: p.labName, measure: p.measure, text, ref: p.ref, status: p.status })
       // HealthLine's own changes, the same sums the history screen shows: only between exact values of one segment
       // (no change across a known change of method or sample type). The model never works one out itself.
@@ -348,7 +348,7 @@ export function buildAskInput(store: Store, profileId: string, question: string,
         value: text,
         unit: p.measure?.unit ?? p.original.unit,
         labRange: p.ref?.text ?? null,
-        status: p.status,
+        status: p.interval?.partly ? (p.interval.partly === 'above' ? 'partly high' : 'partly low') : p.status,
         labFlag: flags.get(p.resultId) ?? null,
         ...(p.change ? { changeFromPrevious: changeInput(p.change) } : {}),
         ...(first && firstPoint

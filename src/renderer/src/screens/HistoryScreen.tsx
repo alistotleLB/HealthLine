@@ -264,10 +264,14 @@ function Inspector({ point, unit, onOpenSource }: { point: HistoryPointDetail; u
             <span className={point.status === 'high' || point.status === 'low' ? 'big-value is-out' : 'big-value'}>
               {fmtValue(point.measure)} <span className="big-unit">{unitLabel(point.measure.unit)}</span>
             </span>
+          ) : point.interval ? (
+            <span className={point.status === 'high' || point.status === 'low' || point.interval.partly ? 'big-value is-out' : 'big-value'}>
+              {point.qualitative} <span className="big-unit">{unitLabel(point.interval.unit)}</span>
+            </span>
           ) : (
-            <span className="big-value">—</span>
+            <span className="big-value">{point.qualitative ?? '—'}</span>
           )}
-          <StatusPill status={point.status} check />
+          <StatusPill status={point.status} check partly={point.interval?.partly ?? null} />
         </div>
         <p className="caption">{point.ref ? `Lab range that day: ${rangeText(point.ref)} ${unit}` : 'The lab gave no range that day.'}</p>
       </div>
@@ -505,11 +509,13 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
   const visible = view.points.filter((p) => activeFilters.every((f) => filterValue(p, f.key) === filters[f.key]))
   const point = view.points.find((p) => p.resultId === selectedId) ?? null
   const newestFirst = [...visible].reverse()
+  // Ranges of counts ("0 - 2") and words have no single number to draw or to work a rate out of.
+  const drawable = view.points.some((p) => p.measure)
   const target = view.target ?? null
   const targetDrawn = target && target.unit === shownUnit ? target : null
   const dec = Math.max(0, ...view.points.filter((p) => p.measure).map((p) => measureDecimals(p.measure!)))
   const chartEvents = timeline && wantEvents ? timelineChartEvents(timeline, eventChoice) : undefined
-  const rateText = view.rate.status === 'ok' ? `${fmtRate(view.rate.perYear, dec)} ${unit} per year` : 'Too few results for a rate per year'
+  const rateText = view.rate.status === 'ok' ? `${fmtRate(view.rate.perYear, dec)} ${unit} per year` : drawable ? 'Too few results for a rate per year' : ''
 
   return (
     <div className="latest history">
@@ -525,7 +531,7 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
                 {view.test.name}
               </h1>
               <p className="caption">
-                {[view.test.description, plural(view.points.length, 'result', 'results'), `${rateText} (${rateBasis(view.rate)})`].filter(Boolean).join(' · ')}
+                {[view.test.description, plural(view.points.length, 'result', 'results'), rateText && `${rateText} (${rateBasis(view.rate)})`].filter(Boolean).join(' · ')}
               </p>
               {view.calculated && (
                 <p className="calc-line">
@@ -616,7 +622,9 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
         )}
 
         <div className="panel history-chart-panel">
-          {visible.length ? (
+          {!drawable && view.points.length > 0 ? (
+            <p className="panel-note">These results are ranges or words, not single numbers, so there is nothing to draw on a chart. They are listed below.</p>
+          ) : visible.length ? (
             <HistoryChart
               points={visible}
               target={targetDrawn}
@@ -633,39 +641,43 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
           ) : (
             <p className="panel-note">No confirmed results can be charted in {unit} yet.</p>
           )}
-          <p className="caption chart-key">
-            Shaded bands show the lab range that applied on each date; a dashed vertical line marks where it changed. Results printed with &lt; or &gt; are drawn as brackets and never joined by the line.
-            {targetDrawn && ' The dashed outlined band is your own target range.'}
-          </p>
-          <div className="chart-events-choice" role="group" aria-labelledby="chart-events-label">
-            <span id="chart-events-label" className="caption">
-              Show events:
-            </span>
-            <label className="check-label">
-              <input type="checkbox" checked={eventChoice.medicines} onChange={(e) => chooseEvents({ ...eventChoice, medicines: e.target.checked })} />
-              Medicines
-            </label>
-            <label className="check-label">
-              <input type="checkbox" checked={eventChoice.illnesses} onChange={(e) => chooseEvents({ ...eventChoice, illnesses: e.target.checked })} />
-              Illnesses and symptoms
-            </label>
-            {wantEvents && timelineBusy && !timeline && (
-              <span className="caption" role="status">
-                Loading your timeline…
-              </span>
-            )}
-            {wantEvents && timelineError && (
-              <span className="chart-events-error" role="alert">
-                <span className="field-error" title={timelineError}>
-                  Couldn't load your timeline events.
+          {drawable && (
+            <>
+              <p className="caption chart-key">
+                Shaded bands show the lab range that applied on each date; a dashed vertical line marks where it changed. Results printed with &lt; or &gt; are drawn as brackets and never joined by the line.
+                {targetDrawn && ' The dashed outlined band is your own target range.'}
+              </p>
+              <div className="chart-events-choice" role="group" aria-labelledby="chart-events-label">
+                <span id="chart-events-label" className="caption">
+                  Show events:
                 </span>
-                <button type="button" className="btn btn-secondary btn-small" onClick={() => void loadTimeline()} disabled={timelineBusy}>
-                  <RefreshCw aria-hidden="true" size={16} />
-                  Retry
-                </button>
-              </span>
-            )}
-          </div>
+                <label className="check-label">
+                  <input type="checkbox" checked={eventChoice.medicines} onChange={(e) => chooseEvents({ ...eventChoice, medicines: e.target.checked })} />
+                  Medicines
+                </label>
+                <label className="check-label">
+                  <input type="checkbox" checked={eventChoice.illnesses} onChange={(e) => chooseEvents({ ...eventChoice, illnesses: e.target.checked })} />
+                  Illnesses and symptoms
+                </label>
+                {wantEvents && timelineBusy && !timeline && (
+                  <span className="caption" role="status">
+                    Loading your timeline…
+                  </span>
+                )}
+                {wantEvents && timelineError && (
+                  <span className="chart-events-error" role="alert">
+                    <span className="field-error" title={timelineError}>
+                      Couldn't load your timeline events.
+                    </span>
+                    <button type="button" className="btn btn-secondary btn-small" onClick={() => void loadTimeline()} disabled={timelineBusy}>
+                      <RefreshCw aria-hidden="true" size={16} />
+                      Retry
+                    </button>
+                  </span>
+                )}
+              </div>
+            </>
+          )}
           {(view.comparability ?? []).map((n) => (
             <p key={n} className="chart-note">
               <Info aria-hidden="true" size={16} />
@@ -744,7 +756,7 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
               >
                 {newestFirst.map((p, idx) => {
                   const sel = p.resultId === selectedId
-                  const out = p.status === 'high' || p.status === 'low'
+                  const out = p.status === 'high' || p.status === 'low' || !!p.interval?.partly
                   return (
                     <tr
                       key={p.resultId}
@@ -758,11 +770,11 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
                         {fmtDate(p.collectedAt)}
                       </th>
                       <td className="c-result num">
-                        <span className="value">{p.measure ? fmtValue(p.measure) : '—'}</span>
+                        <span className="value">{p.measure ? fmtValue(p.measure) : (p.qualitative ?? '—')}</span>
                         {p.unusual && <UnusualMark unusual={p.unusual} />}
                       </td>
                       <td className="c-unit">
-                        <span className="unit">{unitLabel(p.measure?.unit ?? '')}</span>
+                        <span className="unit">{unitLabel(p.measure?.unit ?? p.interval?.unit ?? '')}</span>
                       </td>
                       <td className="c-change num">
                         {p.change ? (
@@ -791,7 +803,7 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
                       </td>
                       <td>{p.labName}</td>
                       <td>
-                        <StatusPill status={p.status} />
+                        <StatusPill status={p.status} partly={p.interval?.partly ?? null} />
                       </td>
                     </tr>
                   )

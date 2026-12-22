@@ -22,7 +22,9 @@ function Cell({ cell, rowUnit }: { cell: AllResultsCell | null; rowUnit: string 
         <span className="sr-only">Not measured</span>
       </td>
     )
-  const out = cell.status === 'high' || cell.status === 'low'
+  const partly = cell.interval?.partly ?? null
+  const high = cell.status === 'high' || partly === 'above'
+  const out = high || cell.status === 'low' || partly === 'below'
   const text = cell.measure ? fmtValue(cell.measure) : (cell.qualitative ?? '')
   const ownUnit = cell.ownUnit && cell.measure && cell.measure.unit !== rowUnit ? unitLabel(cell.measure.unit) : null
   const tips = [cell.unusual?.text, cell.more > 0 ? `${cell.more} more ${cell.more === 1 ? 'result' : 'results'} of this test on the same report` : null]
@@ -38,11 +40,11 @@ function Cell({ cell, rowUnit }: { cell: AllResultsCell | null; rowUnit: string 
         )}
         {out && (
           <span className="ar-arrow" aria-hidden="true">
-            {cell.status === 'high' ? '▲' : '▼'}
+            {high ? '▲' : '▼'}
           </span>
         )}
-        <span className={cell.measure ? 'ar-value' : 'ar-value ar-qual'}>{text || '?'}</span>
-        {out && <span className="sr-only"> {statusWords(cell.status)}</span>}
+        <span className={cell.measure || cell.interval ? 'ar-value' : 'ar-value ar-qual'}>{text || '?'}</span>
+        {out && <span className="sr-only"> {partly ? `partly ${high ? 'high' : 'low'}` : statusWords(cell.status)}</span>}
         {ownUnit && <span className="unit ar-own-unit">{ownUnit}</span>}
         {cell.more > 0 && (
           <span className="ar-more">

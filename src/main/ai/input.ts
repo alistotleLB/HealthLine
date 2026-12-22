@@ -4,11 +4,11 @@
 // Every number in here comes from the lab or from src/core; the model is never asked to calculate.
 // Values are in the profile's display units, converted exactly as Latest and History convert them
 // (services/history toDisplay), so the summary, the eGFR and the screen always show the same numbers.
-import { ageOn, changeBetween, monthsBetween, rangeStatus, robustTrend } from '../../core/calc'
+import { ageOn, changeBetween, monthsBetween, robustTrend } from '../../core/calc'
 import { changeVerdict } from '../../core/variation'
 import type { Comparator, ConversionInfo, RangeStatus, RateResult, Sex } from '../../shared/types'
 import type { ConfirmedResult, Store, StoredResult } from '../db/store'
-import { displayUnitOf, refOf, toDisplay } from '../services/history'
+import { displayUnitOf, refOf, reportedStatus, resultInterval, toDisplay } from '../services/history'
 import { deriveAll } from '../services/derived'
 
 export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
@@ -36,6 +36,8 @@ export interface InputResult {
   refLow: number | null
   refHigh: number | null
   status: RangeStatus // app-calculated against the lab's printed range
+  /** A range of counts ("2 - 4" /HPF) that crosses an edge of the lab range; status is then "unknown". */
+  partlyOutside?: 'above the lab range' | 'below the lab range'
   labFlag: string | null // exactly as printed
   criticalFlag: boolean
   /** Set when value, unit and range were converted to the display unit with a verified rule. */
@@ -121,7 +123,7 @@ export function isCriticalFlag(flag: string | null): boolean {
 const day = (iso: string): string => iso.slice(0, 10)
 
 function statusOf(r: StoredResult): RangeStatus {
-  return r.value === null || !Number.isFinite(r.value) ? 'unknown' : rangeStatus(r.value, r.comparator, refOf(r))
+  return reportedStatus(r)
 }
 
 function places(n: number): number {
@@ -249,6 +251,7 @@ export function buildSummaryInput(store: Store, profileId: string, reportId: str
     const ok = d && !('error' in d) ? d : null
     const ref = ok ? ok.ref : refOf(r)
     const conv = ok ? convertedInfo(r, ok.conversion) : null
+    const partly = resultInterval(r)?.partly
     return {
       resultId: r.id,
       testId: r.testId,
@@ -262,6 +265,7 @@ export function buildSummaryInput(store: Store, profileId: string, reportId: str
       refLow: conv ? (ref?.low ?? null) : r.refLow,
       refHigh: conv ? (ref?.high ?? null) : r.refHigh,
       status: statusOf(r),
+      ...(partly ? { partlyOutside: partly === 'above' ? ('above the lab range' as const) : ('below the lab range' as const) } : {}),
       labFlag: r.labFlag,
       criticalFlag: isCriticalFlag(r.labFlag),
       converted: conv ? { ...conv, printedRefText: r.refText } : null

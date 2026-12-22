@@ -19,14 +19,24 @@ file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or 
   original as it registers it and reads the stored copy back when that file's turn comes, so a batch holds one
   file at a time. PNGs larger than 80 million pixels are refused from their header (`pngSize`) before decoding;
   JPEGs are limited by jpeg-js and HEIC by libheif's size before the picture is drawn. In the renderer, report
-  PDFs (`lib/pdf.ts`, 4) and page pictures (`SourcePage.tsx`, 12) sit in small LRU caches (`lib/lru.ts`); an
+  PDFs (`lib/pdf.ts`, 4) and page pictures (`SourcePage.tsx`, 24: a whole 20-page report) sit in small LRU caches (`lib/lru.ts`); an
   evicted PDF is destroyed and an evicted picture's object URL revoked.
+- Page viewer (`components/SourcePage.tsx`, Review, History's source page, Documents' drawer and full view; the
+  visit report preview scrolls the same way with its own small code in `VisitReportScreen.tsx`): every
+  page of a report stacked in one scrolling column, like a word processor. Page sizes are read first (pdf.js
+  viewports, image natural sizes) so the column has its final height before drawing; an IntersectionObserver
+  draws only pages within 1.5 screens of the view and frees a canvas when its page leaves. The counter shows the
+  page under a line a third of the way down (first at the top, last at the bottom); arrows and page numbers
+  scroll to a page; zoom and resizing keep the same spot in view; a new outline is scrolled to once the pages
+  above it have their size. `documentId` opens a Documents original through `lib/docs.ts`; `compact` is the
+  drawer's preview (page count only).
 - Deleting a confirmed report (A27, `services/delete-report.ts`, Review's "Delete report" in the app's own dialog):
   `store.deleteConfirmedReport` removes the report, its results (corrections, readings, duplicate answers, unread
   lines and pages go with them) and its document links in one transaction, marks AI outputs outdated and brings
   back an earlier report it replaced as an amendment (to the records if it had been confirmed, else to review).
   Its page pictures and stored original (when no other report uses it) are removed after commit, so the same file
-  imports again. A pending report is still discarded with "Discard report".
+  imports again. A pending report is still discarded with "Discard report"; its files go only after the database has
+  let the report go, so a refusal leaves everything as it was.
 - `src/main/extract/scan.ts` `readDocument(bytes, mime)` turns any supported file into page readings
   (`PageReading`, `src/main/extract/page.ts`): one per page, positioned text items in the page's own units.
   - Text PDFs (`pdf.ts`, pdf.js): the PDF's own text, coordinates in PDF points, no confidence (printed text is certain).
@@ -116,6 +126,63 @@ Review asks; a unit that starts with a digit ("10^9/L"), a lone "-" mark and OCR
 (audit A4). On text pages, other text after the value that is neither a unit nor a flag raises a value check (OCR
 and vision pages already ask through the unreadable-flag check).
 
+### A report that imported badly (2026-12-16; invented copy in `tests/support/overprint-lab.ts`)
+
+A Lebanese lab's text PDF showed every fix below; `tests/unit/overprint-lab.test.ts` and
+`tests/e2e/overprint-lab.spec.ts` read the invented copy.
+
+- **Doubled text** (`extract/pdf.ts` `dropOverprints`): some labs draw text twice a fraction of a point apart (faux
+  bold). A second item with the same text, size and position (within 0.12 of its height, at most 0.75 pt) is dropped
+  before anything else reads the page, so a range is never read as "40 - 6540 - 65".
+- **No silent missing rows**: on text pages too, a line with a name and a result cell that becomes no row is kept as
+  an unread row (`unreadTextLine`), between the first and last row of its page, never a comment or footer.
+- **Placeholders**: "." (or "-", "·") in a unit cell means no unit; after a word result it is dropped ("Negative .").
+  A word result of up to three result words ("Clear Amber") is a value.
+- **Unnamed columns**: a header naming only Test, Result and Range leaves the flag and unit columns unnamed. On text
+  pages `completeHeader` now names those two only (from what is printed under them: known units or placeholders,
+  H/L flags), clustering only lines that have a name, so a centred section title does not merge columns. A flag
+  item caught at the front of a unit cell ("H %") moves to the flag.
+- **Flags on text pages**: when a report prints H/L, each row's flag must agree with its value and range; when it
+  does not, Review asks (`labFlag` check). Rows on a report with no flag column are not asked.
+- **Short names**: printed abbreviations are aliases (`EXTRA_ALIASES`: "Mon.", "Chol. T", "Ep. Cells"…). A joint
+  name ("SGOT - AST", "Fe = Iron") is decided when every part names the same test.
+- **The same lab's semen analysis** (invented copy `SEMEN_PAGES`): a clock time in the result column ("Examination
+  Time 9:20") is a sample detail, never a row or an unread line; a short description with a comma ("White,
+  opaque") is a word result on text pages (never a comment line); a unit printed after the value and again in the
+  unit column ("3 days" | "Days") is one unit; a flag printed just before a unit ("L ml") does not stop the unit
+  column being named. A result printed as a note in the name column ("Progressive Motility: 10%") becomes a row
+  (`noteResult`); a note such as "Spermatids: Around 20,000,000" is never a section heading (it is offered as an
+  unread line), while "Motility, Third Hour:" is. A count per field in the result cell ("10-12 / HPF") beside a
+  per-millilitre unit column and range keeps its own unit; the range is shown as printed but never compared
+  (`other_unit` check). A bold copy of a word may end a point later than the plain one; it is still a copy.
+- **Dates**: a bare "Date:" and "Print Date:" are report dates; the collection date is then asked, with them offered.
+- **One candidate**: when the only test close to a name does not fit its unit, Review says "Probably X, but the
+  unit … does not fit it" instead of "could be more than one test". Sperm counts printed in full beside "million"
+  ("4,800,000 million") are outside the plausible bounds and asked.
+
+### Ranges printed as levels (`core/tiers.ts`)
+
+Some ranges are a ladder of levels, one per line ("Desirable: < 200", "Borderline: 200 - 239", "High: >= 240").
+`levelLines` moves level lines below a row into that row (a level continues the ladder: it starts where the last
+ended or one printed step on; a row's own single range line is never taken). The whole list is kept as printed
+(`refPrinted`, saved as Review's `printedRef`, shown line by line in Review). The working range is the one healthy
+level, chosen by its name (normal, desirable, optimal, sufficiency…; a condition such as "Fasting" only for its own
+test; sex or age levels never; with two conditions printed, both must hold), and only when the lab's H/L agrees with it. Otherwise no range is used and Review
+asks for the normal range. Every row with levels gets a `levels` check, so Ali sees which level was used.
+
+### Results printed as a range (`core/interval.ts`)
+
+Microscopy counts are often printed as a range per field ("0 - 2" /HPF). Such a result is never one number: it is
+saved as its printed text in `qualitative` (value empty), with its per-field unit. Nothing new is stored, so older
+builds still open the data. On read (`services/history.ts` `resultInterval`) a text that is two numbers, low below
+high, with a per-field unit (/HPF, /LPF, per field), becomes an interval: inside the lab range is "In range", past
+it is High or Low, and crossing an end is "Partly high" or "Partly low" (an alarm, as High). The range bar draws a
+bracket from end to end (`ruler.ts` `intervalRulerGeometry`). Review accepts a typed range of counts as text. On a
+scan, the reading is checked against the page. No trend chart is drawn for intervals: History says so and lists
+them. Every screen takes the status from `reportedStatus` and the printed ends from `interval` (`HistoryPointDetail`,
+`AllResultsCell`, `CompareSide`, `VisitValue`, `SearchResultLine`), so Latest, History, All results, Compare, search, the visit report and
+the AI's input can never disagree; no midpoint is ever made up.
+
 ### Dates (`services/import.ts` `resolveDate`, `services/review.ts` `answerDate`)
 
 A printed date is kept as read, settled by the layout's remembered day/month order, or asked as a date question.
@@ -134,6 +201,30 @@ scan or photo, the file is still imported: a report with no rows, its details re
 number-holding line offered as an unread line, and Review says "HealthLine could not find the results table on
 this page. Add each result line below, or dismiss it." A text PDF with no table still fails, as does a picture
 with no line holding a number ("No results table was found in this photo.").
+
+The check can fail (a full disk). `setLinesUnchecked` marks the report before the check starts and `refreshUnread`
+clears the mark only once the lines are stored, so a failure or a stop halfway leaves it: nothing is added
+automatically, Review says "HealthLine couldn't check this report for lines it missed", and Retry of an interrupted
+import runs the check again.
+
+A line Ali adds is matched like a read row (`matchLine`): the nearest heading above it (`core/sample.ts`
+`headingSample`), the samples the whole report names and the unit on the line. When the report names urine, semen or
+stool and no heading says which sample the line is, a blood test is offered, never decided.
+
+### Pages of one file (whose they are, and which sample)
+
+- **Two people in one file** (`core/patient.ts`, `extract/index.ts` `readPagePatients`): each page's patient is read
+  only from beside a label ("Patient:", "Date of birth:"), so a doctor's name never counts, and kept in
+  `ReportExtract.pagePatients`. `services/review.ts` `otherPeople` lists the pages printed for someone who is neither
+  page 1's patient nor the profile (different birth dates, or a different name; a scan's one-letter slip counts as the
+  same person only when the birth dates agree). Review warns with the page and the name, confirming asks, and nothing is
+  added automatically.
+- **Pages read later by Retry** get the facts printed on the whole report (title, sample, fasting note, patient, dates):
+  `aiFirstReport(..., whole)`. Page 2 of a urine report is filed the same whether it was read at once or later. When
+  the page that names the sample is the one recovered, `rematchSamples` (`services/review.ts`) matches the blood tests
+  saved before it again, never one Ali chose; a row that changes has to be accepted again.
+- **Stopping halfway:** the batch file's report id and remaining failed pages are saved in the same transaction as the
+  report and its pages, so Retry continues instead of taking the file for a copy or adding a page twice.
 
 ### Cross-check (`src/main/extract/compare.ts`, `extract/report.ts`)
 
@@ -260,6 +351,23 @@ one test to another in the file). A LOINC code is stored only when `tools/catalo
 LOINC (NLM Clinical Table Search Service) with a long common name matching the test; then `loincVerified` is true.
 
 ### Matching a printed name (`src/core/match.ts`, `ai/test-match.ts`, `services/import.ts`)
+
+Sample kinds (N-033, `src/core/sample.ts`): every catalogue test has a specimen (serum, plasma, whole blood, urine,
+semen, stool, other). Each row's sample comes from, in order: its label ("Protein (urine)", "Sperm concentration"),
+its section heading ("Urinalysis", "Spermogramme"; a blood heading such as "Haematology" means no other sample), a
+heading for part of an examination ("Microscopic examination": the report's one named non-blood sample, else
+"unsure"), then the report itself (`reportSamplesOf`: a title such as "Semen analysis", "ECBU", "Stool examination",
+used for unmarked rows only when the report has no blood parts). The reader builds the report text line by line
+(its `allText` runs columns together). In a urine, semen or stool row only that sample's tests can be decided; a
+blood test is never decided there (asked instead), and a urine or semen test is never decided without its sample.
+The report label ("Blood test", "Urine test", "Semen analysis", "Blood and urine tests") is worked out from the
+specimens of the report's matched tests (`store.reportSamples`), never stored, so correcting a row's test corrects
+the label. Shown on Latest's masthead, Review's caption and the Timeline's report entries.
+
+%/absolute twins (`lymphocytes-pct` / `-abs`…): the unit decides, and only a readable one (`unitKind`: %, a count
+per volume, none, or unreadable). An unreadable unit ("H %") offers both; a remembered lab alias that the unit
+contradicts is asked again; a corrected unit that does not fit the chosen twin raises a Review check
+(`unitContradictsTwin`).
 
 1. `matchTest` decides only when certain (lab alias, exact name, printed qualifier, same words); otherwise it returns
    candidates. Fasting vs random glucose is decided only by the printed qualifier or the report's fasting marker.
@@ -417,8 +525,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   both), `MeasurementScreen.tsx` via `MeasurementPage` (`#/measurement/<kind>`), dialogs in
   `components/TimelineDialogs.tsx`. Test history charts can show medicine and illness events
   (`HistoryChart` `events`, choice kept in localStorage `healthline.chartEvents`).
-- Demo profile: `db/demo.ts addDemoTimeline` adds invented entries once per demo profile (setting
-  `demo_timeline_v1:<id>`), also to demo profiles made before Stage 6.
+- Demo profile (tests only): `tests/support/demo.ts addDemoTimeline` adds the invented timeline entries.
 - Documents join the timeline as their own kind (`doc:<id>` entries and a Documents lane, shown only when there are
   documents). A linked document shows on the entry it is linked to (`TimelineEntry.docs`); for a medicine, on its
   row (start, dose change or stop) nearest the document's date.
@@ -453,11 +560,11 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   The same functions serve the search across everything (below).
 - HEIC photos are converted to PNG on the fly for viewing (`documentOriginal` `view`); the stored file stays HEIC.
 - Screen: `DocumentsScreen.tsx` (`#/documents`, `#/documents/<id>` selects one): shelves of cards with real
-  first-page thumbnails (`lib/docs.ts`, pdf.js in the renderer), a drawer with the page, details, text state,
+  first-page thumbnails (`lib/docs.ts`, pdf.js in the renderer), a drawer with the pages (scrolling preview), details, text state,
   links and actions; dialogs in `components/DocumentDialogs.tsx`. While it is open, files dropped on the window are
   added as documents, with the kind of the shelf they were dropped on (App's drop handler reads `data-doc-kind`).
-- Demo profile: `db/demo-documents.ts` writes four invented text PDFs (its own small PDF writer `textPdf`) once per
-  demo profile (setting `demo_documents_v1:<id>`), with their text stored as read and links to the demo timeline.
+- Demo profile (tests only): `tests/support/demo-documents.ts` writes four invented text PDFs (its own small PDF
+  writer `textPdf`), with their text stored as read and links to the demo timeline.
 
 ## Search across everything (Stage 6 part 3; Ali 2026-12-13 "Both")
 
@@ -509,7 +616,9 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 
 - Screen `#/visit/report` (`renderer/src/screens/VisitReportScreen.tsx`), opened by "Prepare visit report" on Before your
   visit. Left: date range (presets "Since last visit", "12 months", "All", or two dates) and a checklist of key changes,
-  results by test, medicine changes and questions. Right: the PDF itself, drawn with pdf.js, page by page.
+  results by test, medicine changes and questions. Right: the PDF itself, drawn with pdf.js, every page in one scrolling
+  column (the column scrolls in wide windows, the window in narrow ones, where the page counter and arrows stay pinned
+  above the pages); the counter follows the page a third of the way down the visible part.
 - Data (`main/services/visit.ts` `buildVisitData`): every confirmed result per series exactly as All results shows it
   (`sheets.ts` `seriesOf`/`shown`: display unit by verified rule, else its own unit; calculated series `calc:<test>`
   marked); findings from `historyReview` (the AI wording only while current, else HealthLine's own sentence; AI lines
@@ -577,7 +686,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - **Files:** `services/backup.ts` does the work with every path passed in (unit-tested in plain Node, `tests/unit/backup.test.ts`); `backup-main.ts` is the Electron side (native save/open/folder dialogs, File Explorer, the hourly timer, restart); `ipc.ts` registers `backup:*`; UI in `renderer/src/screens/BackupSettings.tsx` (Settings > Backup).
 - **Format** (`.hlbackup`, format 1): gzip (node:zlib, streamed) of `HLBACKUP` + format (uint32 LE) + manifest length (uint32 LE) + manifest JSON + entry bytes in manifest order. Manifest: app version, schema version, created at, profiles with confirmed-result and document counts, the row count of every table, and entries `{name, size, sha256}`. Entries: `healthline.db` (a `VACUUM INTO` copy, never the live file) then every file under `files/` as `files/<relative path>`. Nothing else: the AI key stays in Credential Manager and is not backed up (the screen says so). A newer format number is refused.
 - **Checked before success:** written to `<name>.part`, read back from disk (every entry's size and sha256, `PRAGMA integrity_check` on the database copy opened read-only, schema version and every table's row count against the manifest), then renamed. Any failure deletes the part file and the screen says what went wrong. Stored files the database points at (originals in `source_files` and `documents`, page pictures in `report_pages`) that are missing from `files/` don't stop the backup: their names come back as `missingFiles` and Settings says which ones are not in it (`shared/backup-words.ts`; the automatic backup line says the same).
-- **Restore:** the chosen file is checked the same way while it is unpacked into `<dataDir>/restore-incoming` (same drive, so the swap is a rename). Entry names are limited to `healthline.db` and `files/...` with no `..`. A schema newer than this build knows (`latestSchemaVersion()`: the migrations applied to an in-memory database) is refused; an older one is migrated by the normal open. The renderer gets a token and a summary for the app's own confirm dialog; on "Replace and restore" a "Before restore …" backup of the current data is saved in `<dataDir> safety backups` beside the data folder (newest 5 kept), the store is closed, the current database (+ -wal/-shm) and `files/` move to `<dataDir>/restore-previous`, the backup's move in, a `swap-done` marker is written, and the old copies are deleted. A failure midway moves everything back; a crash midway is undone by `recoverInterruptedRestore` before the store opens on the next start (`getStore` in ipc.ts). From the moment the store closes until the restart (about 1.5 s) every IPC handler is refused with `HealthLine is restarting...` (`restart-guard.ts`, applied by the `handle` wrapper in `ipc.ts`), so the screen never shows a closed-database error. Then `app.relaunch()` + `app.exit(0)` (tests set `HEALTHLINE_TEST_NO_RELAUNCH=1` to exit without restarting). Chromium's own files in userData are never touched.
+- **Restore:** the chosen file is checked the same way while it is unpacked into `<dataDir>/restore-incoming` (same drive, so the swap is a rename). Entry names are limited to `healthline.db` and `files/...` with no `..`. A schema newer than this build knows (`latestSchemaVersion()`: the migrations applied to an in-memory database) is refused; an older one is migrated by the normal open. The renderer gets a token and a summary for the app's own confirm dialog; on "Replace and restore" a "Before restore …" backup of the current data is saved in `<dataDir> safety backups` beside the data folder (newest 5 kept), the store is closed, the current database (+ -wal/-shm) and `files/` move to `<dataDir>/restore-previous`, the backup's move in, a `swap-done` marker is written, and the old copies are deleted. A failure midway moves everything back (the marker is removed first: one that could not be flushed must not make the roll back take the swap for finished; if it cannot be removed the swap is complete, and stands); a crash midway is undone by `recoverInterruptedRestore` before the store opens on the next start (`getStore` in ipc.ts). From the moment the store closes until the restart (about 1.5 s) every IPC handler is refused with `HealthLine is restarting...` (`restart-guard.ts`, applied by the `handle` wrapper in `ipc.ts`), so the screen never shows a closed-database error. Then `app.relaunch()` + `app.exit(0)` (tests set `HEALTHLINE_TEST_NO_RELAUNCH=1` to exit without restarting). Chromium's own files in userData are never touched.
 - **Safety rules (review fixes):** the staged database is opened and migrated (`migrateStaged`, journal mode DELETE, integrity check) before the swap, so a backup that can't be brought up to date is refused with nothing changed. The `.part` file, the staged database and files and the `swap-done` marker are fsynced before they are read back or renamed. Unpacking is refused when the manifest's total is over 100x the file size (floor 64 MB; originals barely compress, the database about 3-10x) or over the data drive's free space less 200 MB. Rollback moves the backup's items to `restore-discard` before moving the kept ones back and deletes them last. If `restore-previous` (without `swap-done`) is still there after recovery, `recoverInterruptedRestore` throws `RestoreRecoveryError`: index.ts shows the app's own message window (`startup-problem.ts`) and opens no database and no automatic backups. The same window reports a portable data folder that can't be written. The restart after a restore uses `PORTABLE_EXECUTABLE_FILE` as execPath in the portable build.
 - **Automatic backups:** settings keys `backup.frequency` (off/daily/weekly), `backup.folder` (null = `Documents\HealthLine backups`, created when first used), `backup.lastAuto` (JSON: at, ok, fileName, message) and `backup.lastAutoSavedAt`. Due after 23 hours (daily) or 7 days less an hour (weekly) since the last saved one; checked 15 s after start, every hour, and straight away when turned on or the folder changes. A chosen folder that is missing (an unplugged drive) is never created: Settings shows "Last automatic backup: couldn't save, the folder isn't there". After each saved one the oldest files named `HealthLine automatic backup YYYY-MM-DD HHMM[ (n)].hlbackup` beyond 5 are deleted; nothing else in the folder is touched. One backup or restore runs at a time.
 - **Restore waits for background work:** choosing a backup to restore, starting the restore, and an automatic backup are refused while an import (or Retry) or document reading is running (`services/busy.ts`: `anyImportRunning` in batch.ts, `documentsBeingRead` in documents.ts). Settings shows "Wait for the import to finish, then restore." The restore checks again after saving the safety copy, right before the database is closed, so an import started meanwhile can't fall between the safety copy and the swap. Work that started *and finished* while the copy was being saved is caught by `databaseWrites` (SQLite `total_changes()`, compared before and after the copy): the restore stops with "Choose Restore again" and nothing changed (1.1.1, Codex review). An automatic backup that finds work running tries again at the next hourly check.
@@ -620,15 +729,18 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   Create profile) and shows the tour or What's new after it closes (`App.tsx` `afterWelcome`). The profile menu's
   "New profile…" opens the same form in `new` mode; creating switches to the new profile and opens nothing else
   (`then: 'stay'`). The import/hand-entry path keeps `import` mode ("Create a profile first").
-- **Demo profile is test-only (1.3.0)**: `IPC.demoOpen` is registered only with `HEALTHLINE_DEMO=1` (set by
-  tests/e2e/helpers.ts; scrubbed from the packaged app like every test switch); the app shows no demo link. Without
-  the switch, `registerIpc` calls `db/demo.ts` `removeUntouchedDemo` at start-up: a demo made by an older version is
-  deleted (`Store.deleteProfile`: every profile table cascades, settings ending `:<id>` go, stored files are removed
-  after the commit, one by one so a locked file can't stop the rest; the active profile moves to the first other one)
-  only while `isUntouchedDemo` holds: every row of the demo (`Store.profileFingerprint`: every table with a
-  profile_id, found from the schema, plus their child tables; ids, links and write times left out; ai_outputs left
-  out) must be a row of a freshly made demo (built once in a throwaway folder under the OS temp folder). Rows the
-  person deleted don't count; anything added or edited keeps the demo.
+- **No demo profile in the app (1.4.0, Ali 2026-12-16)**: the invented demo ("Karim H.") lives only in
+  `tests/support/demo.ts` and `demo-documents.ts`. Unit tests call `ensureDemoProfile(store)`; the e2e helper
+  `openDemo(page)` writes it straight into the running app's data folder (`seedDemo`: SQLite WAL + busy timeout takes
+  the second writer), makes it active and reloads. The app has no demo IPC, switch or start-up clean-up (1.3.0's
+  `removeUntouchedDemo` is gone). `profiles.is_demo` stays in the schema: a demo left by an older version still shows
+  "(demo)" in the profile menu, and the person removes it with Delete profile. The style tile (`#/style-tile`) and its
+  sample data load only in development (`import.meta.env.DEV` + lazy import), so no invented names ship.
+- **Delete profile (1.4.0)**: profile menu "Delete profile…" (active profile) -> App.tsx confirm ("Delete <name>?",
+  Cancel focused, danger button) -> `profiles.delete` -> `services/delete-profile.ts`: refused while an import or
+  document reading runs; `Store.deleteProfile` (one transaction; every profile table cascades; settings ending
+  `:<id>` go; the active profile moves to the first other one), `pruneOwnTests`, then stored files removed one by one
+  (a locked file is logged, never stops the rest). After the last profile, the welcome step opens.
 - **Tour behind the welcome step**: while there is no profile and the tour is due, `decideIntro` does not record the
   version, so closing HealthLine at the welcome step still gives the tour next time; `introToShow` treats "profile,
   no version, tour done" as a fresh install (nothing to show), not as data from before 0.15.0.

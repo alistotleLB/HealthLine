@@ -23,7 +23,7 @@ import { readOriginalBytes, removeOriginal, sha256, sniffMime, writeOriginal } f
 import { AI_KINDS_USING_TIMELINE, today } from './timeline'
 
 export const DOCUMENT_KINDS: { kind: DocumentKind; label: string }[] = [
-  { kind: 'blood_test', label: 'Blood test' },
+  { kind: 'blood_test', label: 'Lab test' },
   { kind: 'prescription', label: 'Prescription' },
   { kind: 'imaging', label: 'Imaging report' },
   { kind: 'visit_note', label: 'Visit note' },

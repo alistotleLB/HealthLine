@@ -1,4 +1,4 @@
-// Seed catalogue of common blood, urine and stool tests (one identity per biomarker), aimed at what
+// Seed catalogue of common blood, urine, semen and stool tests (one identity per biomarker), aimed at what
 // Lebanese labs print in English and French reports. Clinically distinct measurements are separate tests
 // (absolute vs % differentials, fasting vs random glucose, total vs free, standard vs high-sensitivity
 // troponin, IgG vs IgM antibodies, spot vs 24-hour urine, serum vs urine).
@@ -243,7 +243,7 @@ export const CATALOGUE: TestDef[] = [
 
   // ---- Urine microscopy and culture ----
   t('urine-rbc', 'Urine red cells', 'Red cells seen in the urine under the microscope', 'Urinalysis', 'urine', Q, '/[HPF]', '13945-1', 'beaker', [['RBC (urine)', 'en'], ['RBC/HPF', 'en'], ['Red blood cells (urine)', 'en'], ['Hématies (urine)', 'fr'], ['Hématies/champ', 'fr']]),
-  t('urine-wbc', 'Urine white cells', 'White cells seen in the urine under the microscope', 'Urinalysis', 'urine', Q, '/[HPF]', '5821-4', 'beaker', [['WBC (urine)', 'en'], ['WBC/HPF', 'en'], ['Pus cells', 'en'], ['White blood cells (urine)', 'en'], ['Leucocytes/champ', 'fr']]),
+  t('urine-wbc', 'Urine white cells', 'White cells seen in the urine under the microscope', 'Urinalysis', 'urine', Q, '/[HPF]', '5821-4', 'beaker', [['WBC (urine)', 'en'], ['WBC/HPF', 'en'], ['Pus cells', 'en'], ['White blood cells (urine)', 'en'], ['Leucocytes/champ', 'fr'], ['Leukocytes (urine sediment)', 'en'], ['Leucocytes (sédiment urinaire)', 'fr']]),
   t('urine-epithelial-cells', 'Urine epithelial cells', 'Lining cells shed into the urine', 'Urinalysis', 'urine', QL, null, '105114-3', 'beaker', [['Epithelial cells', 'en'], ['Cellules épithéliales', 'fr']]),
   t('urine-casts', 'Urine casts', 'Tube-shaped clumps formed in the kidneys', 'Urinalysis', 'urine', QL, null, '24124-0', 'beaker', [['Casts', 'en'], ['Cylindres', 'fr']]),
   t('urine-crystals', 'Urine crystals', 'Mineral crystals seen in the urine', 'Urinalysis', 'urine', QL, null, '49755-2', 'beaker', [['Crystals', 'en'], ['Cristaux', 'fr']]),
@@ -383,11 +383,32 @@ export const CATALOGUE: TestDef[] = [
   t('varicella-igg', 'Varicella IgG', 'Protection against chickenpox', 'Infection', 'serum', QL, null, '19162-7', 'droplet', [['VZV IgG', 'en'], ['Varicella zoster IgG', 'en'], ['Varicelle IgG', 'fr']]),
 
   // ---- Stool ----
-  t('stool-occult-blood', 'Stool occult blood', 'Hidden blood in the stool', 'Stool', 'other', QL, null, '2335-8', 'droplet', [['Fecal occult blood', 'en'], ['FOBT', 'en'], ['FIT', 'en'], ['Sang occulte dans les selles', 'fr'], ['Recherche de sang occulte', 'fr']]),
-  t('calprotectin', 'Calprotectin', 'Sign of gut inflammation', 'Stool', 'other', Q, 'ug/g', '38445-3', 'activity', [['Fecal calprotectin', 'en'], ['Calprotectine fécale', 'fr'], ['Calprotectine', 'fr']]),
-  t('hpylori-stool-ag', 'H. pylori stool antigen', 'Stomach germ found in the stool', 'Stool', 'other', QL, null, '17780-8', 'droplet', [['H. pylori antigen (stool)', 'en'], ['Helicobacter pylori stool antigen', 'en'], ['Antigène Helicobacter pylori dans les selles', 'fr'], ['Ag H. pylori selles', 'fr']]),
-  t('stool-parasites', 'Stool parasites', 'Looks for worms and parasites in the stool', 'Stool', 'other', QL, null, '10701-1', 'droplet', [['Ova and parasites', 'en'], ['Stool examination', 'en'], ['Examen parasitologique des selles', 'fr']]),
-  t('stool-culture', 'Stool culture', 'Grows any germs in the stool to identify them', 'Stool', 'other', QL, null, '625-4', 'droplet', [['Coproculture', 'fr'], ['Stool C/S', 'en']]),
+  t('stool-occult-blood', 'Stool occult blood', 'Hidden blood in the stool', 'Stool', 'stool', QL, null, '2335-8', 'droplet', [['Fecal occult blood', 'en'], ['FOBT', 'en'], ['FIT', 'en'], ['Sang occulte dans les selles', 'fr'], ['Recherche de sang occulte', 'fr']]),
+  t('calprotectin', 'Calprotectin', 'Sign of gut inflammation', 'Stool', 'stool', Q, 'ug/g', '38445-3', 'activity', [['Fecal calprotectin', 'en'], ['Calprotectine fécale', 'fr'], ['Calprotectine', 'fr']]),
+  t('hpylori-stool-ag', 'H. pylori stool antigen', 'Stomach germ found in the stool', 'Stool', 'stool', QL, null, '17780-8', 'droplet', [['H. pylori antigen (stool)', 'en'], ['Helicobacter pylori stool antigen', 'en'], ['Antigène Helicobacter pylori dans les selles', 'fr'], ['Ag H. pylori selles', 'fr']]),
+  t('stool-parasites', 'Stool parasites', 'Looks for worms and parasites in the stool', 'Stool', 'stool', QL, null, '10701-1', 'droplet', [['Ova and parasites', 'en'], ['Stool examination', 'en'], ['Examen parasitologique des selles', 'fr']]),
+  t('stool-culture', 'Stool culture', 'Grows any germs in the stool to identify them', 'Stool', 'stool', QL, null, '625-4', 'droplet', [['Coproculture', 'fr'], ['Stool C/S', 'en']]),
+
+  // ---- Semen analysis (N-033; the WHO 2021 laboratory manual's basic examination, 6th edition) ----
+  // No LOINC codes yet: none were checked with tools/catalogue/verify-loinc.mjs.
+  t('semen-volume', 'Semen volume', 'Amount of semen in the sample', 'Semen analysis', 'semen', Q, 'mL', null, 'flask', [['Ejaculate volume', 'en'], ['Volume of ejaculate', 'en'], ["Volume de l'éjaculat", 'fr'], ['Volume du sperme', 'fr']]),
+  t('semen-ph', 'Semen pH', 'How acidic the semen is', 'Semen analysis', 'semen', Q, '[pH]', null, 'flask', [['pH du sperme', 'fr']]),
+  t('semen-appearance', 'Semen appearance', 'How the semen looks', 'Semen analysis', 'semen', QL, null, null, 'flask', [['Aspect du sperme', 'fr']]),
+  t('semen-colour', 'Semen colour', 'Colour of the semen', 'Semen analysis', 'semen', QL, null, null, 'flask', [['Semen color', 'en'], ['Couleur du sperme', 'fr']]),
+  t('semen-liquefaction', 'Semen liquefaction', 'Whether the semen became liquid in time', 'Semen analysis', 'semen', QL, null, null, 'flask', [['Liquefaction', 'en'], ['Liquefaction time', 'en'], ['Liquéfaction', 'fr']]),
+  t('semen-viscosity', 'Semen viscosity', 'How thick the semen is', 'Semen analysis', 'semen', QL, null, null, 'flask', [['Viscosity', 'en'], ['Viscosité', 'fr']]),
+  t('sperm-concentration', 'Sperm concentration', 'Sperm in each millilitre of semen', 'Semen analysis', 'semen', Q, '10*6/mL', null, 'flask', [['Sperm count', 'en'], ['Sperm density', 'en'], ['Spermatozoa concentration', 'en'], ['Concentration des spermatozoïdes', 'fr'], ['Numération des spermatozoïdes', 'fr']]),
+  t('sperm-total-number', 'Total sperm number', 'Sperm in the whole sample', 'Semen analysis', 'semen', Q, '10*6', null, 'flask', [['Total sperm count', 'en'], ['Total number of spermatozoa', 'en'], ['Total sperm per ejaculate', 'en'], ['Nombre total de spermatozoïdes', 'fr']]),
+  t('sperm-motility-total', 'Total motility', 'Share of sperm that move', 'Semen analysis', 'semen', Q, '%', null, 'flask', [['Total motility (PR+NP)', 'en'], ['Sperm motility', 'en'], ['Mobilité totale', 'fr'], ['Motilité totale', 'fr']]),
+  t('sperm-motility-progressive', 'Progressive motility', 'Share of sperm that swim forward', 'Semen analysis', 'semen', Q, '%', null, 'flask', [['Progressive motility (PR)', 'en'], ['Mobilité progressive', 'fr'], ['Motilité progressive', 'fr']]),
+  t('sperm-motility-nonprogressive', 'Non-progressive motility', 'Share of sperm that move without swimming forward', 'Semen analysis', 'semen', Q, '%', null, 'flask', [['Non-progressive motility (NP)', 'en'], ['Mobilité non progressive', 'fr'], ['Motilité non progressive', 'fr']]),
+  t('sperm-immotile', 'Immotile sperm', 'Share of sperm that do not move', 'Semen analysis', 'semen', Q, '%', null, 'flask', [['Immotile spermatozoa', 'en'], ['Immotile (IM)', 'en'], ['Spermatozoïdes immobiles', 'fr']]),
+  t('sperm-vitality', 'Sperm vitality', 'Share of sperm that are alive', 'Semen analysis', 'semen', Q, '%', null, 'flask', [['Vitality', 'en'], ['Live spermatozoa', 'en'], ['Vitalité', 'fr']]),
+  t('sperm-normal-forms', 'Normal sperm forms', 'Share of sperm with a normal shape', 'Semen analysis', 'semen', Q, '%', null, 'flask', [['Normal forms', 'en'], ['Normal morphology', 'en'], ['Formes typiques', 'fr'], ['Formes normales', 'fr']]),
+  t('semen-round-cells', 'Semen round cells', 'Immature sperm cells and white cells in the semen', 'Semen analysis', 'semen', Q, '10*6/mL', null, 'flask', [['Round cells', 'en'], ['Cellules rondes', 'fr']]),
+  t('semen-rbc', 'Semen red cells', 'Red cells seen in the semen under the microscope', 'Semen analysis', 'semen', Q, '/[HPF]', null, 'flask', [['RBC (semen)', 'en'], ['Red blood cells (semen)', 'en'], ['Hématies (sperme)', 'fr']]),
+  t('semen-leukocytes', 'Semen white cells', 'White cells in the semen, a sign of infection', 'Semen analysis', 'semen', Q, '10*6/mL', null, 'flask', [['Leukocytes (semen)', 'en'], ['Peroxidase-positive leukocytes', 'en'], ['Leucocytes (sperme)', 'fr']]),
+  t('sperm-agglutination', 'Sperm agglutination', 'Sperm stuck to each other', 'Semen analysis', 'semen', QL, null, null, 'flask', [['Agglutination', 'en'], ['Agglutinats', 'fr']]),
 
   // ---- Immunology ----
   t('iga', 'Immunoglobulin A', 'Antibodies that guard the gut and airways', 'Immunology', 'serum', Q, 'mg/dL', '2458-8', 'activity', [['IgA', 'en'], ['IgA total', 'en'], ['Immunoglobuline A', 'fr'], ['IgA totales', 'fr']]),

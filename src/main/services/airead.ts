@@ -11,6 +11,7 @@ import type { AiModelProvider } from '../ai/types'
 import { VisionError, type PatientIdentity } from '../ai/vision'
 import { decimalCommaOf, rowsToExtracted, visionReadRows, type VisionDetails, type VisionRow } from '../ai/vision-rows'
 import { checkReadRows, fastingNoteOf, readReport, readReportDetails } from '../extract'
+import { reportSamplesOf } from '../../core/sample'
 import type { PageReading } from '../extract/page'
 import type { ReadDocumentResult } from '../extract/scan'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from '../extract/types'
@@ -60,18 +61,21 @@ export function detailsOf(pages: PageReading[], opts: ReadOpts): ExtractedReport
 
 /** The identity to blank: the profile, and whatever the OCR reading found printed as the patient. */
 export function identityOf(profile: { name: string; dateOfBirth: string } | null, details: ExtractedReport): PatientIdentity {
-  const dob = details.patient.dateOfBirth
+  const others = details.pagePatients ?? [] // a file can hold someone else's page too
+  const dobs = [details.patient.dateOfBirth, ...others.map((p) => p.dateOfBirth)]
   return {
-    names: [profile?.name, details.patient.name].filter((n): n is string => !!n),
-    birthDates: [profile?.dateOfBirth, dob?.iso, ...(dob?.candidates ?? [])].filter((n): n is string => !!n)
+    names: [profile?.name, details.patient.name, ...others.map((p) => p.name)].filter((n): n is string => !!n),
+    birthDates: [profile?.dateOfBirth, ...dobs.flatMap((d) => [d?.iso, ...(d?.candidates ?? [])])].filter((n): n is string => !!n)
   }
 }
 
 /**
  * Reads a document's OCR pages with the AI rows reading. `details` is the OCR reading's report (detailsOf).
  * Null: the AI reading could not be used, so the caller keeps the OCR path.
+ * `whole` is every page of the report when `doc` holds only some of them (Retry): the title, the fasting note and the
+ * other facts printed on the first page apply to the later ones too.
  */
-export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: ExtractedReport, opts: ReadOpts, ai: AiReadOptions): Promise<ExtractedReport | null> {
+export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: ExtractedReport, opts: ReadOpts, ai: AiReadOptions, whole: PageReading[] = doc.pages): Promise<ExtractedReport | null> {
   const ocrPages = doc.pages.filter((p) => p.source === 'ocr')
   if (ocrPages.length === 0) return null
   let details = ocrDetails
@@ -117,17 +121,18 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
     { labName: first('labName'), collected: first('collected'), reported: first('reported') },
     {
       // Page 1 printed as text (a mixed PDF): its details are exact and kept; the model only fills gaps.
-      exact: doc.pages.find((p) => p.page === 1)?.source === 'text',
+      exact: whole.find((p) => p.page === 1)?.source === 'text',
       previousDates: read.flatMap((r) => r.rows.map((x) => x.previousDate).filter((d): d is string => !!d)),
       birthDates: ai.identity.birthDates,
-      ambiguousOnPage: ambiguousDatesOn(doc.pages),
+      ambiguousOnPage: ambiguousDatesOn(whole),
       today: new Date().toISOString().slice(0, 10)
     }
   )
   details = { ...details, ...merged }
 
-  const allText = doc.pages.map((p) => p.items.map((i) => i.str).join(' ')).join('\n')
+  const allText = whole.map((p) => p.items.map((i) => i.str).join(' ')).join('\n')
   const fasting = details.fasting ?? fastingNoteOf(allText)
+  const samples = reportSamplesOf(allText)
   const rows: ExtractedRow[] = []
   // Printed-text pages (a mixed PDF): the PDF text reader's own rows, exact.
   const textPages = new Set(doc.pages.filter((p) => p.source === 'text').map((p) => p.page))
@@ -136,7 +141,7 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
   for (const { page, rows: vrows } of read) {
     const comma = decimalCommaOf(vrows)
     decimalComma ??= comma
-    const extracted = checkReadRows(rowsToExtracted(vrows, page.page), opts, { labName: details.labName, fasting, decimalComma: comma })
+    const extracted = checkReadRows(rowsToExtracted(vrows, page.page), opts, { labName: details.labName, fasting, decimalComma: comma, report: samples })
     extracted.forEach((row, i) => {
       if (!row.current) {
         rows.push(row)

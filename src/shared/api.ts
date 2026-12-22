@@ -82,6 +82,8 @@ export interface HealthlineApi {
     create(input: NewProfile): Promise<Profile>
     getActive(): Promise<Profile | null>
     setActive(id: string): Promise<void>
+    /** Deletes the person and everything recorded for them, with the stored files. Refused while an import or document reading runs. */
+    delete(id: string): Promise<void>
   }
   tests: { catalogue(): Promise<TestDef[]> }
   home: { latest(profileId: string): Promise<LatestResponse> }
@@ -89,7 +91,6 @@ export interface HealthlineApi {
   allResults: { get(profileId: string): Promise<AllResultsView | null> }
   /** Stage 4: two confirmed reports side by side. Without ids: the latest lab report and the one before it. Null with fewer than 2 reports. */
   compare: { get(profileId: string, reportA?: string | null, reportB?: string | null): Promise<CompareView | null> }
-  demo: { open(): Promise<Profile> } // creates the demo profile if missing, makes it active
   import: {
     /** Native open-file picker (the one allowed system dialog). Empty list when cancelled. */
     pickFiles(): Promise<ImportFile[]>
@@ -293,7 +294,7 @@ export const IPC = {
   profilesSetActive: 'profiles:setActive',
   testsCatalogue: 'tests:catalogue',
   homeLatest: 'home:latest',
-  demoOpen: 'demo:open',
+  profilesDelete: 'profiles:delete',
   importPickFiles: 'import:pickFiles',
   importFiles: 'import:files',
   importProgress: 'import:progress', // main -> renderer event

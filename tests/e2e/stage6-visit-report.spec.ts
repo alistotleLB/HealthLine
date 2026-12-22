@@ -68,7 +68,7 @@ test('Stage 6: prepare a visit report, preview it and save it as a PDF', async (
   // The preview is the PDF itself.
   const pager = page.locator('.vr-page-count')
   await expect(pager).toHaveText(/^Page 1 of \d+$/, { timeout: 30_000 })
-  await expect(page.locator('canvas.vr-paper')).toBeVisible()
+  await expect(page.locator('canvas.vr-paper').first()).toBeVisible()
   const keyCount = await page.locator('#vr-findings-list .vr-item').count()
   expect(keyCount).toBeGreaterThan(0)
   await expect(page.locator('section[aria-labelledby="vr-questions"] .vr-item')).toContainText('Is my LDL of 142')
@@ -83,10 +83,11 @@ test('Stage 6: prepare a visit report, preview it and save it as a PDF', async (
 
   await settleForScreenshot(app, page)
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
-  await expect(page.locator('canvas.vr-paper')).not.toHaveClass(/is-updating/, { timeout: 30_000 })
+  await expect(page.locator('canvas.vr-paper').first()).not.toHaveClass(/is-updating/, { timeout: 30_000 })
   await page.waitForTimeout(300)
   await page.screenshot({ path: join(SHOTS, 'stage6-visit-report-1440.png') })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(false))
+
 
   // Save: the dialog answers with a path; the screen says what was saved.
   const first = join(outDir, 'Visit report 12 months.pdf')
@@ -127,6 +128,43 @@ test('Stage 6: prepare a visit report, preview it and save it as a PDF', async (
   for (const n of names) expect(two.pages.join(' ')).toContain(n.replace(/Calculated$/, '').trim())
   for (const p of two.pages.slice(1)) if (/\d+ (mg|ng|g)\/(dL|mL)/.test(p)) expect(p).toMatch(/^.*Test .*Lab range Flag/)
 
+  // Every page is in one scrolling column; the counter follows the scroll and the arrows jump.
+  const total = two.pages.length
+  expect(total).toBeGreaterThan(1)
+  await expect(pager).toHaveText(new RegExp(`of ${total}$`), { timeout: 30_000 })
+  await expect(page.locator('canvas.vr-paper').first()).not.toHaveClass(/is-updating/, { timeout: 30_000 })
+  await expect(page.locator('canvas.vr-paper')).toHaveCount(total)
+  const area = page.locator('.vr-paper-area')
+  await area.evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
+  await expect(pager).toHaveText(`Page ${total} of ${total}`)
+  await expect(page.locator('canvas.vr-paper').last()).toBeInViewport()
+  await page.getByRole('button', { name: 'Previous page' }).click()
+  await expect(pager).toHaveText(`Page ${total - 1} of ${total}`)
+  await expect(page.locator('canvas.vr-paper').nth(total - 2)).toBeInViewport()
+  await area.evaluate((el) => {
+    const second = el.querySelectorAll<HTMLElement>('canvas.vr-paper')[1]
+    el.scrollTo({ top: second.offsetTop - el.clientHeight / 2 })
+  })
+  await settleForScreenshot(app, page)
+  await page.screenshot({ path: join(SHOTS, 'stage6-visit-report-between-pages-1440.png') })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(false))
+  await area.evaluate((el) => el.scrollTo({ top: 0 }))
+  await expect(pager).toHaveText(`Page 1 of ${total}`)
+  // Narrow window: the window scrolls instead of the column, and the counter still follows.
+  await setContentSize(app, 900, 1000)
+  await page.waitForTimeout(400)
+  await page.evaluate(() => window.scrollTo({ top: document.documentElement.scrollHeight }))
+  await expect(pager).toHaveText(`Page ${total} of ${total}`)
+  await page.getByRole('button', { name: 'Previous page' }).click()
+  await expect(pager).toHaveText(`Page ${total - 1} of ${total}`)
+  await expect(page.locator('canvas.vr-paper').nth(total - 2)).toBeInViewport()
+  await settleForScreenshot(app, page)
+  await page.screenshot({ path: join(SHOTS, 'stage6-visit-report-pages-narrow.png') })
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(false))
+  await page.evaluate(() => window.scrollTo({ top: 0 }))
+  await setContentSize(app, 1440, 1000)
+  await page.waitForTimeout(400)
+
   // Since last visit (3 Dec 2026): nothing new but the question.
   await page.getByRole('button', { name: 'Since last visit' }).click()
   await expect(page.locator('#vr-tests-list')).toContainText('No confirmed results in this range.')
@@ -137,7 +175,7 @@ test('Stage 6: prepare a visit report, preview it and save it as a PDF', async (
   await expect(page.getByRole('button', { name: 'Save as PDF' })).toBeDisabled()
   await expect(page.locator('.vr-status-row')).toContainText('Tick at least one item to save a report.')
   await settleForScreenshot(app, page)
-  await expect(page.locator('canvas.vr-paper')).not.toHaveClass(/is-updating/, { timeout: 30_000 })
+  await expect(page.locator('canvas.vr-paper').first()).not.toHaveClass(/is-updating/, { timeout: 30_000 })
   await page.screenshot({ path: join(SHOTS, 'stage6-visit-report-empty-1440.png') })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setIgnoreMouseEvents(false))
 
@@ -148,7 +186,7 @@ test('Stage 6: prepare a visit report, preview it and save it as a PDF', async (
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflow).toBeLessThanOrEqual(0)
   await settleForScreenshot(app, page)
-  await expect(page.locator('canvas.vr-paper')).not.toHaveClass(/is-updating/, { timeout: 30_000 })
+  await expect(page.locator('canvas.vr-paper').first()).not.toHaveClass(/is-updating/, { timeout: 30_000 })
   await page.screenshot({ path: join(SHOTS, 'stage6-visit-report-narrow.png') })
 
   // 200% zoom at 1440: the real window, not CSS pixels.

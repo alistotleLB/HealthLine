@@ -89,7 +89,31 @@ async function textItemsOf(page: PdfPageProxy): Promise<{ items: TextItem[]; wid
       arabic: ARABIC.test(str)
     })
   }
-  return { items, width: viewport.width, height: viewport.height }
+  return { items: dropOverprints(items), width: viewport.width, height: viewport.height }
+}
+
+/**
+ * Some labs draw the same text twice, a fraction of a point apart, to make it look bold ("40 - 65" over
+ * "40 - 65"): the reader would see "40 - 6540 - 65". A second copy of the same text at (almost) the same place
+ * and size is dropped. The tolerance is a small part of the text height, so identical values in different cells
+ * or rows (always at least a character apart) are never touched.
+ */
+export function dropOverprints(items: TextItem[]): TextItem[] {
+  const kept: TextItem[] = []
+  for (const it of items) {
+    const tol = Math.min(0.75, 0.12 * it.h)
+    const copy = kept.some(
+      (k) =>
+        k.str === it.str &&
+        Math.abs(k.h - it.h) < 0.05 * it.h &&
+        Math.abs(k.x0 - it.x0) <= tol &&
+        // A bold copy can end a point or so later than the plain one; its start and line are the same.
+        Math.abs(k.x1 - it.x1) <= Math.max(tol, 1.5) &&
+        Math.abs(k.top - it.top) <= tol
+    )
+    if (!copy) kept.push(it)
+  }
+  return kept
 }
 
 /** Read every page's text items. Throws ExtractError for encrypted, corrupt or image-only files. */

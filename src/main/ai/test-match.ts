@@ -21,8 +21,8 @@ export const MATCH_SYSTEM_PROMPT = [
   'You match the test names a medical laboratory printed on a report to a fixed list of tests.',
   'For each printed name, answer with the id of the one test in the list it names, or null when no test in the list is that measurement.',
   'Use only ids from the list. Do not guess: answer null when unsure.',
-  'Keep clinically distinct measurements apart: total vs free, absolute count vs percentage, serum vs urine, fasting vs random glucose, high-sensitivity vs standard assays, IgG vs IgM.',
-  'The unit and section heading help: a % unit is a percentage, a urine section is a urine test.',
+  'Keep clinically distinct measurements apart: total vs free, absolute count vs percentage, blood vs urine vs semen vs stool, fasting vs random glucose, high-sensitivity vs standard assays, IgG vs IgM.',
+  'The unit and section heading help: a % unit is a percentage; a urine, semen or stool section is a test of that specimen, never a blood test.',
   'Names may be in English or French, abbreviated or misspelled.'
 ].join(' ')
 

@@ -3,18 +3,18 @@
 // selected document, its details and links. The search box filters every shelf as you type (titles, sources and the
 // text HealthLine read). Dropping files on a shelf adds them as that kind.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, ExternalLink, FileText, Link2, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { ExternalLink, FileText, Link2, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import type { DocumentInput, DocumentKind, DocumentSearchHit, DocumentsView, HealthDocument, ImportFile, Profile } from '../../../shared/types'
 import { fmtDay } from '../../../core/days'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
 import { errorText } from '../lib/errors'
 import { plural } from '../lib/format'
-import { drawPdfPage, forgetDoc, loadDoc, thumbnail, type LoadedDoc } from '../lib/docs'
+import { forgetDoc, thumbnail } from '../lib/docs'
+import { SourcePage } from '../components/SourcePage'
 import { kindWord, SHELVES } from '../lib/documentKinds'
 import { AddDocumentsDialog, EditDocumentDialog, LinkDialog, TextDialog } from '../components/DocumentDialogs'
 import '../styles/documents.css'
-
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; view: DocumentsView }
 
@@ -56,68 +56,6 @@ function Thumb({ doc }: { doc: HealthDocument }) {
     <span className="doc-thumb" aria-hidden="true">
       {src ? <img src={src} alt="" draggable={false} /> : <FileText size={24} className={failed ? 'doc-thumb-failed' : 'doc-thumb-wait'} />}
     </span>
-  )
-}
-
-/** One page of a document, drawn to fit `width`, with page arrows when it has more than one. */
-export function PageView({ doc, width, label }: { doc: HealthDocument; width: number; label: string }) {
-  const [loaded, setLoaded] = useState<LoadedDoc | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [page, setPage] = useState(1)
-  const canvas = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
-    let alive = true
-    setLoaded(null)
-    setError(null)
-    setPage(1)
-    loadDoc(doc.id).then(
-      (d) => alive && setLoaded(d),
-      (e) => alive && setError(errorText(e))
-    )
-    return () => {
-      alive = false
-    }
-  }, [doc.id])
-  useEffect(() => {
-    if (!loaded || loaded.kind !== 'pdf' || !canvas.current) return
-    let alive = true
-    const drawing = drawPdfPage(loaded.pdf, page, canvas.current, width)
-    drawing.done.catch((e) => alive && setError(errorText(e)))
-    return () => {
-      alive = false
-      drawing.cancel()
-    }
-  }, [loaded, page, width])
-  const pages = loaded?.pages ?? 1
-  return (
-    <div className="doc-page">
-      <div className="doc-page-box" style={{ minHeight: Math.round(width * 0.6) }}>
-        {error ? (
-          <p className="doc-page-error" role="alert">
-            Couldn’t show this document: {error}
-          </p>
-        ) : !loaded ? (
-          <p className="caption">Opening…</p>
-        ) : loaded.kind === 'pdf' ? (
-          <canvas ref={canvas} role="img" aria-label={`${label}, page ${page} of ${pages}`} />
-        ) : (
-          <img src={loaded.url} alt={label} style={{ maxWidth: width }} />
-        )}
-      </div>
-      {pages > 1 && (
-        <div className="doc-page-nav">
-          <button type="button" className="btn btn-secondary btn-icon" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1} aria-label="Previous page">
-            <ChevronLeft aria-hidden="true" size={18} />
-          </button>
-          <span className="tnum" aria-live="polite">
-            Page {page} of {pages}
-          </span>
-          <button type="button" className="btn btn-secondary btn-icon" onClick={() => setPage((p) => Math.min(pages, p + 1))} disabled={page >= pages} aria-label="Next page">
-            <ChevronRight aria-hidden="true" size={18} />
-          </button>
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -420,7 +358,7 @@ export function DocumentsScreen({
               <X aria-hidden="true" size={20} />
             </button>
           </div>
-          <PageView key={selectedDoc.id} doc={selectedDoc} width={250} label={selectedDoc.title} />
+          <SourcePage key={selectedDoc.id} sourceFileId={null} documentId={selectedDoc.id} highlight={null} label={selectedDoc.title} compact />
           <dl className="doc-facts">
             <dt>Kind</dt>
             <dd>{kindWord(selectedDoc.kind)}</dd>
@@ -551,7 +489,7 @@ export function DocumentsScreen({
           <p className="caption">
             {kindWord(viewing.kind)} · {fmtDay(viewing.datedOn)} · {viewing.fileName}. This is the file exactly as you added it.
           </p>
-          <PageView doc={viewing} width={760} label={viewing.title} />
+          <SourcePage sourceFileId={null} documentId={viewing.id} highlight={null} label={viewing.title} className="source-dialog" />
         </Dialog>
       )}
       {removing && (

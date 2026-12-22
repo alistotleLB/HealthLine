@@ -9,6 +9,16 @@ export function requireProfile(store: Store, id: unknown): string {
   return id
 }
 
+/** A report id sent to Review, which shows it as the active profile's: refused when it is someone else's, so a stale
+ *  screen (Alt+Left after switching profile) can never show, change or delete another person's report. */
+export function requireActiveReport(store: Store, reportId: unknown): string {
+  if (typeof reportId !== 'string' || reportId.length === 0 || reportId.length > 200) throw new Error('Report id must be text.')
+  const report = store.getReport(reportId)
+  if (report && report.profileId !== store.getActiveProfile()?.id)
+    throw new Error(`This report is ${store.getProfile(report.profileId)?.name ?? 'another person'}'s. Switch to that profile to open it.`)
+  return reportId
+}
+
 /** A report id sent with a profile id: refused when the report belongs to another profile. A report that no longer
  *  exists is left to the service, which already says so in its own words (or falls back, as Compare does). */
 export function requireReportOf(store: Store, profileId: string, reportId: unknown): string {

@@ -1,6 +1,9 @@
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { Store } from '../../src/main/db/store'
+import { ensureDemoProfile } from '../support/demo'
 
 const ROOT = resolve(__dirname, '../..')
 
@@ -21,8 +24,7 @@ export async function launch(name: string, extraEnv: Record<string, string> = {}
 /** Launches the built app on an existing data folder (a second start of the same install). */
 export async function launchAt(dataDir: string, extraEnv: Record<string, string> = {}): Promise<Launched> {
   // Tests that are not about the first-run tour or What's new start without them (pass HEALTHLINE_SKIP_INTRO: '0').
-  // HEALTHLINE_DEMO=1 offers the invented demo profile to tests (users never get it; pass '0' to test that).
-  const env = { ...process.env, HEALTHLINE_SKIP_INTRO: '1', HEALTHLINE_DEMO: '1', ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
+  const env = { ...process.env, HEALTHLINE_SKIP_INTRO: '1', ...behindEnv(), ...extraEnv, HEALTHLINE_DATA_DIR: dataDir } as Record<string, string>
   delete env.ELECTRON_RENDERER_URL
   delete env.ELECTRON_RUN_AS_NODE
   // HEALTHLINE_APP_OUT lets parallel work build to its own folder (npx electron-vite build --outDir out-x).
@@ -37,6 +39,16 @@ export async function launchAt(dataDir: string, extraEnv: Record<string, string>
   return { app, page, errors }
 }
 
+/**
+ * Test windows are real and full size but open behind every other window without taking focus, and keep drawing
+ * while covered (src/main/test-window.ts), so whoever is at the PC can keep working. Ali's send-to-back script
+ * lowers them; without it they still open without focus.
+ */
+export function behindEnv(): Record<string, string> {
+  const script = join(homedir(), '.claude', 'bin', 'send-to-back.ps1')
+  return { HEALTHLINE_TEST_BEHIND: '1', ...(existsSync(script) ? { HEALTHLINE_SEND_TO_BACK: script } : {}) }
+}
+
 /** Sets the window's content area to an exact size. */
 export async function setContentSize(app: ElectronApplication, width: number, height: number): Promise<void> {
   await app.evaluate(({ BrowserWindow }, [w, h]) => {
@@ -46,15 +58,28 @@ export async function setContentSize(app: ElectronApplication, width: number, he
   }, [width, height] as const)
 }
 
-/** Opens the invented demo profile (test switch HEALTHLINE_DEMO=1; there is no button for it in the app). */
+/**
+ * Opens the invented demo profile. The app holds no demo code (1.4.0): the test writes it straight into the running
+ * app's data folder (SQLite in WAL mode with a busy timeout takes a second writer), makes it active and reloads.
+ */
 export async function openDemo(page: Page): Promise<void> {
   await firstScreen(page)
-  await page.evaluate(async () => {
-    await window.healthline.demo.open()
-    window.location.hash = '#/'
-  })
+  const dataDir = await page.evaluate(async () => (await window.healthline.app.info()).dataDir)
+  seedDemo(dataDir)
+  await page.evaluate(() => (window.location.hash = '#/'))
   await page.reload()
   await page.locator('table.results tbody tr').first().waitFor()
+}
+
+/** Writes the demo profile into a data folder (made if missing) and makes it the active profile. */
+export function seedDemo(dataDir: string): void {
+  mkdirSync(join(dataDir, 'files'), { recursive: true })
+  const store = Store.open(dataDir)
+  try {
+    store.setActiveProfile(ensureDemoProfile(store).id)
+  } finally {
+    store.close()
+  }
 }
 
 /** Waits for the first screen of a fresh install (no profile yet): the empty screen's Import reports button. */

@@ -11,7 +11,18 @@ function flagMeaning(flag: string): RangeStatus | null {
   return null
 }
 
-function Pill({ status, check }: { status: RangeStatus; check: boolean }) {
+function Pill({ status, check, partly }: { status: RangeStatus; check: boolean; partly?: 'above' | 'below' | null }) {
+  // A range of counts that crosses a range edge ("2 - 4" against "0 - 3"): partly outside, never "In range".
+  if (partly) {
+    return (
+      <span className="pill pill-alarm">
+        <span aria-hidden="true" className="pill-arrow">
+          {partly === 'above' ? '▲' : '▼'}
+        </span>
+        {partly === 'above' ? 'Partly high' : 'Partly low'}
+      </span>
+    )
+  }
   if (status === 'high' || status === 'low') {
     return (
       <span className="pill pill-alarm">
@@ -38,13 +49,25 @@ function Pill({ status, check }: { status: RangeStatus; check: boolean }) {
  * The pill compares the result with the lab's printed range. When the flag the lab printed says something
  * different (or cannot be read), it is shown as visible text beside the pill, never only in a tooltip.
  */
-export function StatusPill({ status, check = false, labFlag }: { status: RangeStatus; check?: boolean; labFlag?: string | null }) {
+export function StatusPill({
+  status,
+  check = false,
+  labFlag,
+  partly = null
+}: {
+  status: RangeStatus
+  check?: boolean
+  labFlag?: string | null
+  /** A range of counts crossing an edge of the lab range. */
+  partly?: 'above' | 'below' | null
+}) {
   const printed = labFlag?.trim() ?? ''
-  const differs = printed !== '' && flagMeaning(printed) !== status
-  if (!differs) return <Pill status={status} check={check} />
+  const meaning = printed !== '' ? flagMeaning(printed) : null
+  const differs = printed !== '' && (partly ? meaning !== (partly === 'above' ? 'high' : 'low') : meaning !== status)
+  if (!differs) return <Pill status={status} check={check} partly={partly} />
   return (
     <span className="pill-with-flag">
-      <Pill status={status} check={check} />
+      <Pill status={status} check={check} partly={partly} />
       <span className="caption lab-printed">Lab printed “{printed}”</span>
     </span>
   )

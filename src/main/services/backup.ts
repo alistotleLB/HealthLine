@@ -566,6 +566,16 @@ function rollBack(dataDir: string): void {
   rmSync(join(dataDir, DISCARD_DIR), { recursive: true, force: true })
 }
 
+/** Deletes a file if it is there; false when it is still there afterwards. */
+function takeBack(path: string): boolean {
+  try {
+    rmSync(path, { force: true })
+  } catch {
+    // Judged by what is on disk, below.
+  }
+  return !existsSync(path)
+}
+
 /**
  * Swaps the unpacked backup in: the current database and files folder move aside, the backup's move in, then the
  * old ones are deleted. The database must be closed first. A failure midway puts everything back as it was; a crash
@@ -583,6 +593,10 @@ export function swapInRestore(dataDir: string, stagingDir = join(dataDir, INCOMI
     writeFileSync(join(prev, SWAP_DONE), '')
     flushFile(join(prev, SWAP_DONE)) // the marker is on disk before the old copies are deleted
   } catch (err) {
+    // A mark that never reached the disk for certain must not make the roll back (or the next start) take the swap
+    // for finished and delete the old copies. When it cannot be taken back the swap is complete as it stands: every
+    // item is in place and the mark is there, so the restore is done and is never reported as undone.
+    if (!takeBack(join(prev, SWAP_DONE))) return
     try {
       rollBack(dataDir)
     } catch {

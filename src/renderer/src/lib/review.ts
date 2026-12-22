@@ -15,7 +15,9 @@ export const ISSUE_WORD: Record<IssueKind, string> = {
   previous_column: 'Previous result',
   readers_disagree: 'Readings differ',
   read_by_one: 'Only one reading',
-  low_confidence: 'Hard to read'
+  low_confidence: 'Hard to read',
+  levels: 'Printed as levels',
+  other_unit: 'Other unit'
 }
 
 export const FIELD_LABEL: Record<ReviewField, string> = {

@@ -16,7 +16,7 @@ import { WindowsCredentialStore } from '../../src/main/ai/credentials'
 import { AnthropicProvider, DEFAULT_MODEL, type FetchLike } from '../../src/main/ai/providers'
 import type { AiModelProvider, ModelRequest, ModelResponse } from '../../src/main/ai/types'
 import { CATALOGUE } from '../../src/main/db/catalogue'
-import { ensureDemoProfile } from '../../src/main/db/demo'
+import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
 
 const REAL = process.env.HEALTHLINE_REAL_AI === '1' && process.env.HEALTHLINE_AI_STANDIN !== '1'

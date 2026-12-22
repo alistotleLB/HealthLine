@@ -7,11 +7,11 @@ import { parseRange } from '../../../core/parse'
 export const SAMPLE_DATES = ['2024-06-18T07:55:00', '2025-03-06T08:10:00', '2025-11-20T07:30:00', '2026-05-12T08:05:00', '2026-11-28T07:40:00']
 
 export const SAMPLE_PROFILE: Profile = {
-  id: 'dev-demo',
+  id: 'dev-sample',
   name: 'Karim Haddad',
   dateOfBirth: '1984-03-15',
   sex: 'male',
-  isDemo: true,
+  isDemo: false,
   createdAt: '2026-12-11T09:00:00'
 }
 

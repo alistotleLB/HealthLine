@@ -2,9 +2,10 @@
 // Conversions come only from the verified rule table in src/core/units.ts; a result without a verified rule is
 // left off the chart with the reason, never guessed. Only confirmed results on confirmed reports are used.
 import { changeBetween, rangeStatus, robustTrend } from '../../core/calc'
+import { intervalOf, intervalStatus } from '../../core/interval'
 import { DERIVED } from '../../core/derived'
 import { convertMeasure, convertRange, normaliseUnit, unitChoices } from '../../core/units'
-import type { ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RangeStatus, RefRange, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
+import type { ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RangeStatus, RefRange, ResultInterval, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
 import { CALC_PREFIX, deriveAll, isDerivedId, type DerivedResult } from './derived'
 import { unusualOf, verdictInfo } from './insight'
 import type { StoredResult, Store } from '../db/store'
@@ -36,7 +37,16 @@ export function measureOf(r: StoredResult): Measure | null {
  */
 export function reportedStatus(r: StoredResult): RangeStatus {
   const m = measureOf(r)
-  return m ? rangeStatus(m.value, m.comparator, refOf(r)) : 'unknown'
+  if (m) return rangeStatus(m.value, m.comparator, refOf(r))
+  // A range of counts ("0 - 2" /HPF): both printed ends against the lab range.
+  const iv = intervalOf(r)
+  return iv ? intervalStatus(iv, refOf(r)).status : 'unknown'
+}
+
+/** A result printed as a range of counts, for display: its ends, unit and whether it crosses a range edge. */
+export function resultInterval(r: StoredResult): ResultInterval | null {
+  const iv = intervalOf(r)
+  return iv ? { ...iv, unit: r.unit, partly: intervalStatus(iv, refOf(r)).partly } : null
 }
 
 const canon = (u: string | null | undefined): string => (u ? (normaliseUnit(u) ?? u.trim()) : '')
@@ -119,7 +129,7 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
       ...('calculated' in r ? { inputIds: (r as DerivedResult).calculated.inputIds } : {})
     }
     if (r.value === null) {
-      if (r.qualitative !== null) points.push({ ...base, measure: null, ref: refOf(r), status: 'unknown', conversion: null })
+      if (r.qualitative !== null) points.push({ ...base, measure: null, qualitative: r.qualitative, interval: resultInterval(r), ref: refOf(r), status: reportedStatus(r), conversion: null })
       else excluded.push({ resultId: r.id, collectedAt: r.collectedAt, text: r.reportedText, unit: r.unit, reason: 'The value could not be read as a number.' })
       continue
     }

@@ -1,7 +1,7 @@
 // Invented demo documents (Stage 6 part 2) and the small text-PDF writer that makes them. Every name, clinic and
 // text below is made up. The demo's text is stored as read, since HealthLine wrote the PDF itself.
-import { removeOriginal, sha256, writeOriginal } from '../files'
-import type { Store } from './store'
+import { removeOriginal, sha256, writeOriginal } from '../../src/main/files'
+import type { Store } from '../../src/main/db/store'
 
 /** A plain text PDF (Helvetica, A4), one page per entry, one line per string. Latin-1 text only. */
 export function textPdf(pages: string[][]): Uint8Array {

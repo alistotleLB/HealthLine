@@ -23,9 +23,17 @@ npm may block install scripts until you approve them (`npm install-scripts appro
 | `npm test` | Type check, unit tests (Vitest), then end-to-end tests (Playwright) against the built app in `out/`. |
 | `npx playwright test -g "<name>"` | Run one end-to-end test while working (after `npm run build`). |
 | `npm run dist` | Builds the installer and portable exe into `dist/`. |
-| `npm run readme-shots` | Retakes the README screenshots in `docs/img/` from the demo profile. |
+| `npm run readme-shots` | Retakes the README screenshots in `docs/img/` from the demo profile (test data in `tests/support/demo.ts`). |
 | `npm run samples` | Regenerates the synthetic sample reports in `samples/`. |
 | `npm run icons` | Redraws the icon and installer art from `build/icon.svg`. |
+
+Test windows (Ali's rule, 2026-12-16): end-to-end tests open real, full-size windows **behind** every other window
+without taking focus, so you can keep working. `tests/e2e/helpers.ts` sets `HEALTHLINE_TEST_BEHIND=1` (and
+`HEALTHLINE_SEND_TO_BACK` to `~/.claude/bin/send-to-back.ps1` when it exists); `src/main/test-window.ts` then shows
+each window with `showInactive()` while see-through, lowers it with the script, and keeps it drawing while covered
+(`disable-features=CalculateNativeWinOcclusion`, `disable-renderer-backgrounding`, `backgroundThrottling: false`).
+The packaged app ignores the switch. A step that needs the foreground (keyboard shortcuts with Ctrl/Alt, drag,
+right-click, hover) is announced first.
 
 ## Layout
 

@@ -219,7 +219,7 @@ export class StandInProvider implements AiModelProvider {
     const compared = (r: InputResult): number => (r.testId && byTest.get(r.testId)?.calculated.changeFromPrevious ? 0 : 1)
     const ordered = [...(input.results ?? [])].sort((a, b) => rank(a) - rank(b) || compared(a) - compared(b))
     for (const r of ordered.slice(0, 6)) {
-      sentences.push({ text: `${r.testName} was ${valueText(r)}, ${STATUS_WORDS[r.status] ?? STATUS_WORDS.unknown}.`, evidence: [r.resultId] })
+      sentences.push({ text: `${r.testName} was ${valueText(r)}, ${r.partlyOutside ? `partly ${r.partlyOutside}` : (STATUS_WORDS[r.status] ?? STATUS_WORDS.unknown)}.`, evidence: [r.resultId] })
       const h = r.testId ? byTest.get(r.testId) : undefined
       const ch = h?.calculated.changeFromPrevious
       if (h && ch) {

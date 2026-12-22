@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
-import { ensureDemoProfile } from '../../src/main/db/demo'
+import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
 import { buildTestHistory, setDisplayUnit, setTarget } from '../../src/main/services/history'
 import { buildLatest } from '../../src/main/services/latest'
@@ -221,5 +221,35 @@ describe('calculated series unit choice', () => {
     const res = buildLatest(store, p.id)
     if (res.kind !== 'report') throw new Error('expected report')
     expect(res.view.rows.find((r) => r.rowId === 'calc:non-hdl')?.measure).toMatchObject({ value: 3.88, unit: 'mmol/L' })
+  })
+})
+
+describe('Compare: the caption under a converted value', () => {
+  /** Two reports with fasting glucose; the newer value starts as printed. */
+  function twoReports(): { profileId: string; newer: string } {
+    const p = store.createProfile({ name: 'Caption C.', dateOfBirth: '1980-01-01', sex: 'female' })
+    let newer = ''
+    for (const [date, value, unit] of [['2026-01-10T08:00', '95', 'mg/dL'], ['2026-06-10T08:00', '180', 'mg/dL']] as const) {
+      const id = store.createReport({ profileId: p.id, labName: 'Invented Lab', collectedAt: date, status: 'pending_review', sourceKind: 'pdf', pages: 1 })
+      newer = store.addResult({ reportId: id, testId: 'glucose-fasting', reportedName: 'Glucose (fasting)', reportedText: value, value: Number(value), unit, refText: '70 - 100', refLow: 70, refHigh: 100, status: 'pending', accepted: true })
+      store.confirmReport(id)
+    }
+    setDisplayUnit(store, p.id, 'glucose-fasting', 'mmol/L')
+    return { profileId: p.id, newer }
+  }
+  const sideB = (profileId: string) => buildCompare(store, profileId)!.rows.find((r) => r.key === 'glucose-fasting')!.b!
+
+  it('names the value that was converted: the printed one, or the corrected one after a correction', () => {
+    const { profileId, newer } = twoReports()
+    expect(sideB(profileId)).toMatchObject({ measure: { value: 10, unit: 'mmol/L' }, convertedFrom: 'converted from 180 mg/dL' })
+    store.correctResult(newer, 'value', 108, 'misread')
+    expect(sideB(profileId)).toMatchObject({ measure: { value: 6, unit: 'mmol/L' }, convertedFrom: 'converted from 108 mg/dL' })
+  })
+
+  it('uses the corrected unit too', () => {
+    const { profileId, newer } = twoReports()
+    store.correctResult(newer, 'value', 1.08, 'misread')
+    store.correctResult(newer, 'unit', 'g/L', 'misread')
+    expect(sideB(profileId).convertedFrom).toBe('converted from 1.08 g/L')
   })
 })

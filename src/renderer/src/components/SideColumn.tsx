@@ -150,7 +150,7 @@ function SelectedTest({
 }) {
   const [span, setSpan] = useState<'5' | 'all'>('5')
   const points = span === '5' ? row.history.slice(-5) : row.history
-  const unit = unitLabel(row.measure?.unit ?? '')
+  const unit = unitLabel(row.measure?.unit ?? row.interval?.unit ?? '')
   const rateLine = `${rateBasis(row.rate)} · ${row.sameLabAndMethod ? 'same lab and method' : 'different labs or methods'}`
   return (
     <section className="side-section" aria-labelledby="side-test-name">
@@ -172,10 +172,14 @@ function SelectedTest({
             <span className={row.status === 'high' || row.status === 'low' ? 'big-value is-out' : 'big-value'}>
               {fmtValue(row.measure)} <span className="big-unit">{unitLabel(row.measure.unit)}</span>
             </span>
+          ) : row.interval ? (
+            <span className={row.status === 'high' || row.status === 'low' || row.interval.partly ? 'big-value is-out' : 'big-value'}>
+              {row.qualitative} <span className="big-unit">{unitLabel(row.interval.unit)}</span>
+            </span>
           ) : (
             <span className="big-value">{row.qualitative ?? '—'}</span>
           )}
-          <StatusPill status={row.status} check labFlag={row.labFlag} />
+          <StatusPill status={row.status} check labFlag={row.labFlag} partly={row.interval?.partly ?? null} />
         </div>
         <p className="caption">{row.ref ? `Lab range: ${rangeText(row.ref)} ${unit}` : 'The lab gave no range for this test.'}</p>
         {row.calculated && (

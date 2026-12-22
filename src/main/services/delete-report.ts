@@ -3,12 +3,10 @@
 // it commits, so a failure leaves everything as it was. Afterwards the same file can be imported again.
 import type { Store } from '../db/store'
 import { removeOriginal } from '../files'
+import { pageImagePaths } from './pages'
 
 export function deleteReport(store: Store, reportId: string): void {
-  const images = store
-    .listReportPages(reportId)
-    .map((p) => p.imagePath)
-    .filter((p): p is string => !!p)
+  const images = pageImagePaths(store, reportId)
   const { storedPath } = store.deleteConfirmedReport(reportId)
   store.pruneOwnTests()
   for (const p of images) removeOriginal(store, p) // same files folder as originals

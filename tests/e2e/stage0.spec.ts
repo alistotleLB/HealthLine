@@ -194,7 +194,10 @@ test('no console errors across the main flow', async () => {
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await page.keyboard.press('Escape')
+  // 1.4.0: the style tile (and its invented sample names) is development only; the built app shows Latest instead.
   await page.goto(page.url().replace(/#.*$/, '#/style-tile'))
   await page.waitForTimeout(300)
+  await expect(page.locator('.style-tile')).toHaveCount(0)
+  await expect(page.locator('table.results tbody tr').first()).toBeVisible()
   expect(errors).toEqual([])
 })

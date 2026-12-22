@@ -96,8 +96,8 @@ test.describe('README screenshots', () => {
       await page.getByRole('button', { name: 'Prepare visit report' }).click()
       await expect(page.getByRole('heading', { name: 'Prepare visit report' })).toBeVisible()
       await expect(page.locator('.vr-page-count')).toHaveText(/^Page 1 of \d+$/, { timeout: 30_000 })
-      await expect(page.locator('canvas.vr-paper')).toBeVisible()
-      await expect(page.locator('canvas.vr-paper')).not.toHaveClass(/is-updating/, { timeout: 30_000 })
+      await expect(page.locator('canvas.vr-paper').first()).toBeVisible()
+      await expect(page.locator('canvas.vr-paper').first()).not.toHaveClass(/is-updating/, { timeout: 30_000 })
       await page.waitForTimeout(300)
       await shot(L, '07-visit-report.png')
 
@@ -147,7 +147,7 @@ test.describe('README screenshots', () => {
       await expect(dlg).toBeVisible({ timeout: 30_000 })
       await dlg.getByRole('button', { name: 'Review t01-qadisha-en-text.pdf' }).click()
       await expect(page.locator('.review h1')).toContainText('Qadisha')
-      await expect(page.locator('.source-sheet canvas')).toBeVisible()
+      await expect(page.locator('.source-sheet canvas').first()).toBeVisible()
 
       // Every clear row accepted (so no "Can't confirm yet" box), one value selected and outlined on the page.
       const clear = page.getByRole('button', { name: /Accept all clear rows/ })

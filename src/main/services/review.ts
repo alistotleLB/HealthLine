@@ -3,11 +3,14 @@
 // reused for another result; only layout facts (date format) and confirmed test aliases are learned.
 import { rangeStatus } from '../../core/calc'
 import { fmtValue } from '../../core/format'
-import { readTypedNumber, readTypedRange } from '../../core/parse'
-import { canLearnLabAlias } from '../../core/match'
+import { isQualitativeWord, readTypedNumber, readTypedRange } from '../../core/parse'
+import { readInterval } from '../../core/interval'
+import { canLearnLabAlias, matchTest, unitContradictsTwin } from '../../core/match'
+import { reportSamplesOf, sampleOfTest } from '../../core/sample'
+import { namesMatch, nameTokens, samePerson } from '../../core/patient'
 import { checkPlausibility } from '../../core/plausibility'
 import { aiTestOpen, needsChecking } from '../../core/review-rules'
-import { convertMeasure, normaliseUnit } from '../../core/units'
+import { convertMeasure, isUnitlessUnit, normaliseUnit } from '../../core/units'
 import type {
   AiCheckState,
   Comparator,
@@ -32,9 +35,9 @@ import { removeOriginal } from '../files'
 import { supersedesView } from './amend'
 import { duplicateBlocker, findDuplicates } from './duplicates'
 import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
-import { deletePageImages, listPages } from './pages'
+import { listPages, pageImagePaths } from './pages'
 import { printedDecimals } from './latest'
-import { testChoices } from './history'
+import { reportedStatus, resultInterval, testChoices } from './history'
 import { labQuestionOf } from './labs'
 import { unreadBlocker, unreadView } from './unread'
 
@@ -80,10 +83,12 @@ function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
   const out: ReviewIssue[] = []
   if (r.testId === null)
     out.push({ field: 'test', kind: 'unknown_test', severity: 'check', message: 'HealthLine could not tell which test this is. Choose one.' })
+  else if (unitContradictsTwin(r.testId, r.unit))
+    out.push({ field: 'test', kind: 'unknown_test', severity: 'meaning', message: `The unit "${r.unit}" does not fit ${test?.name ?? 'this test'}; choose the test that matches it.` })
   if (r.unit && !normaliseUnit(r.unit))
     out.push({ field: 'unit', kind: 'unknown_unit', severity: 'check', message: `The unit "${r.unit}" is not one HealthLine knows.` })
   // A number with no unit, for a test measured in one: it cannot be charted or compared until the unit is typed.
-  if (!r.unit && r.value !== null && test?.defaultUnit) out.push(missingUnitIssue(test.defaultUnit))
+  if (!r.unit && r.value !== null && test?.defaultUnit && !isUnitlessUnit(test.defaultUnit)) out.push(missingUnitIssue(test.defaultUnit))
   if (r.value === null && r.qualitative === null)
     out.push({ field: 'value', kind: 'unparsed', severity: 'meaning', message: 'The value could not be read as a number.' })
   if (r.value !== null) {
@@ -109,6 +114,11 @@ function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
   return out
 }
 
+/** The question checkRow asks when the unit does not fit the row's test: the only 'meaning' one about its identity. */
+function isUnitContradiction(i: ReviewIssue): boolean {
+  return i.field === 'test' && i.kind === 'unknown_test' && i.severity === 'meaning'
+}
+
 /** Which issue kinds a correction to a field makes HealthLine check again. */
 const RECHECK: Record<ReviewField, ReviewIssue['kind'][]> = {
   value: ['implausible', 'unparsed', 'missing_decimal', 'dropped_comparator', 'adjacent_row', 'unknown_unit'],
@@ -122,23 +132,33 @@ const RECHECK: Record<ReviewField, ReviewIssue['kind'][]> = {
 // Patient check
 // ---------------------------------------------------------------------------
 
-const TITLES = new Set(['m', 'mr', 'mrs', 'ms', 'mme', 'mlle', 'miss', 'mx', 'dr', 'mister', 'madame', 'monsieur', 'السيد', 'السيدة'])
+export { namesMatch }
 
-function nameTokens(name: string): string[] {
-  return name
-    .normalize('NFD')
-    .replace(/\p{M}/gu, '')
-    .toLowerCase()
-    .split(/[^\p{L}]+/u)
-    .filter((t) => t && !TITLES.has(t))
+/** Pages that print someone who is not this profile's person, leaving out the patient the main check already covers. */
+export function otherPeople(profile: Profile, extract: ReportExtract | null): NonNullable<ReportExtract['pagePatients']> {
+  const main = extract?.printedPatient
+  if (!main) return []
+  const first = { name: main.name, days: main.dobIso ? [main.dobIso.slice(0, 10)] : main.dobCandidates.map((c) => c.slice(0, 10)) }
+  const own = { name: profile.name, days: [profile.dateOfBirth] }
+  // When page 1 already shows someone else, the main warning names them: their other pages are not listed again.
+  const told = samePerson(first, own) === false
+  const ownWords = nameTokens(profile.name)
+  return (extract.pagePatients ?? []).filter((p) => {
+    if (samePerson(p, own) === false) return !(told && samePerson(p, first) === true)
+    // A short profile name ("Rami") fits both Rami Haddad and Rami Khalil: pages that disagree with each other are
+    // told too, unless this one is the profile's person by birth date or prints no other name than theirs.
+    if (told || p.days.includes(profile.dateOfBirth) || nameTokens(p.name ?? '').every((w) => ownWords.includes(w))) return false
+    return samePerson(p, first) === false
+  })
 }
 
-/** Every token of the profile name must appear in the printed name (an initial matches a word starting with it). */
-export function namesMatch(profileName: string, printed: string): boolean {
-  const want = nameTokens(profileName)
-  const have = nameTokens(printed)
-  if (want.length === 0 || have.length === 0) return true
-  return want.every((w) => have.some((h) => h === w || (w.length === 1 && h.startsWith(w))))
+/** "Page 2 is printed for Maya Khalil." for a file that also holds someone else's page. */
+function otherPeopleText(profile: Profile, extract: ReportExtract | null): string | null {
+  const others = otherPeople(profile, extract)
+  if (others.length === 0) return null
+  const who = others.map((p) => (p.name ? `page ${p.page} is printed for ${p.name}` : `page ${p.page} shows another date of birth (${p.dateOfBirth})`))
+  const list = who.length === 1 ? who[0] : `${who.slice(0, -1).join(', ')} and ${who[who.length - 1]}`
+  return `This file may hold results for more than one person: ${list}. Remove any rows that are not ${profile.name}'s.`
 }
 
 export function patientWarning(profile: Profile, extract: ReportExtract | null): string | null {
@@ -149,9 +169,11 @@ export function patientWarning(profile: Profile, extract: ReportExtract | null):
   const dobKnown = p.dobIso ? [p.dobIso.slice(0, 10)] : p.dobCandidates.map((c) => c.slice(0, 10))
   if (dobKnown.length > 0 && !dobKnown.includes(profile.dateOfBirth)) reasons.push('date of birth')
   if (p.sex && p.sex !== profile.sex) reasons.push('sex')
-  if (reasons.length === 0) return null
+  const others = otherPeopleText(profile, extract)
+  if (reasons.length === 0) return others
   const what = reasons.length === 1 ? reasons[0] : `${reasons.slice(0, -1).join(', ')} and ${reasons[reasons.length - 1]}`
-  return `This report may not be ${profile.name}'s: the ${what} printed on it ${reasons.length === 1 ? 'does' : 'do'} not match this profile.`
+  const main = `This report may not be ${profile.name}'s: the ${what} printed on it ${reasons.length === 1 ? 'does' : 'do'} not match this profile.`
+  return others ? `${main} ${others}` : main
 }
 
 // ---------------------------------------------------------------------------
@@ -259,7 +281,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
       measure,
       qualitative: r.qualitative,
       ref,
-      status: measure ? rangeStatus(measure.value, measure.comparator, ref) : 'unknown',
+      status: measure ? rangeStatus(measure.value, measure.comparator, ref) : reportedStatus(r),
+      interval: measure ? null : resultInterval(r),
       box,
       fieldBoxes: r.review?.fieldBoxes ?? {},
       issues: [...(r.review?.issues ?? [])].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1)),
@@ -316,6 +339,7 @@ export function getReview(store: Store, reportId: string): ReviewView {
       confirmedAt: report.confirmedAt,
       sourceKind: report.sourceKind,
       pendingNote: report.pendingNote,
+      samples: store.reportSamples(report.id),
       accession: report.accession,
       fileName: file?.originalName ?? null
     },
@@ -323,6 +347,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
     // The birth date as a calendar date when it was read unambiguously, otherwise the text as printed.
     printedPatient: { name: p?.name ?? null, dateOfBirth: p?.dobIso?.slice(0, 10) ?? p?.dateOfBirth ?? null, sex: (p?.sex ?? null) as Sex | null },
     patientWarning: report.status === 'pending_review' ? patientWarning(profile, report.extract) : null,
+    otherPatients: report.status === 'pending_review' ? otherPeople(profile, report.extract).map((o) => ({ page: o.page, name: o.name, dateOfBirth: o.dateOfBirth })) : [],
+    linesUnchecked: report.status === 'pending_review' && report.extract?.linesUnchecked === true,
     dateQuestions,
     rows,
     blockers,
@@ -407,6 +433,12 @@ export function correctRow(store: Store, input: unknown): ReviewView {
       case 'value': {
         // The value as Review shows it (the filled edit box): unchanged, never read again (audit A1).
         if (isShownValue(text, measureOf(result))) break
+        // A row with no number (unread, a word, or a range of counts): a typed word result ("Negative",
+        // "Clear amber") or a typed range of counts ("0 - 2") is kept as text, exactly as typed.
+        if (result.value === null && (readInterval(text) || text.split(/\s+/).every((w) => isQualitativeWord(w)))) {
+          set('qualitative', text.trim(), result.qualitative)
+          break
+        }
         const parsed = readTypedNumber(text, decimalComma)
         if (parsed && 'error' in parsed) throw new Error(parsed.error)
         if (parsed) {
@@ -467,14 +499,52 @@ export function correctRow(store: Store, input: unknown): ReviewView {
     // Re-check the corrected row. Issues on the corrected field are resolved by Ali; the rest stay.
     const updated = store.getResult(result.id)!
     const recheck = new Set(RECHECK[c.field])
-    const kept = (updated.review?.issues ?? []).filter((i) => i.field !== c.field && !recheck.has(i.kind))
+    // A new unit can contradict the test (% on an absolute count) or settle that; every other question about which
+    // test the row is stays.
+    const again = (i: ReviewIssue): boolean => recheck.has(i.kind) || (c.field === 'unit' && isUnitContradiction(i))
+    const kept = (updated.review?.issues ?? []).filter((i) => i.field !== c.field && !again(i))
     const fresh = checkRow(updated, updated.testId ? store.getTest(updated.testId) : null).filter(
-      (i) => recheck.has(i.kind) && !kept.some((k) => k.kind === i.kind && k.field === i.field)
+      (i) => again(i) && (isUnitContradiction(i) || !kept.some((k) => k.kind === i.kind && k.field === i.field))
     )
     store.setReviewIssues(result.id, [...kept, ...fresh], result)
+    // An accepted row whose new unit does not fit its test must be looked at again: accepted rows ask nothing.
+    if (updated.accepted && updated.status === 'pending' && fresh.some(isUnitContradiction)) store.setAccepted(report.id, [result.id], false)
   })
   refreshNote(store, report)
   return getReview(store, report.id)
+}
+
+/**
+ * After Retry read a missing page: rows saved before it were matched without what that page prints. When the whole
+ * report names a urine, semen or stool sample, their blood tests are matched again as if every page had been read at
+ * once, so a urine creatinine never stays a blood one. Tests Ali chose himself are left alone. A row that changes is
+ * no longer accepted. `sectionOf` gives a row's heading from a new reading of the whole report, when there is one.
+ */
+export function rematchSamples(store: Store, reportId: string, pageText: string, sectionOf: Map<string, string | null> = new Map()): void {
+  const report = store.getReport(reportId)
+  const samples = reportSamplesOf(pageText)
+  if (!report || samples.named.length === 0) return
+  const tests = store.listTests()
+  for (const r of store.listReportResults(reportId)) {
+    const test = tests.find((t) => t.id === r.testId)
+    if (!test || r.status !== 'pending' || sampleOfTest(test.specimen) !== 'blood') continue
+    if (store.listCorrections(r.id).some((c) => c.field === 'testId')) continue
+    const section = sectionOf.get(r.id) ?? r.review?.section ?? null
+    const found = matchTest(r.reportedName, tests, store.listLabAliases(), { labName: report.labName, unit: r.review?.printedUnit ?? r.unit, fasting: report.fasting, section, report: samples })
+    if (found.testId === r.testId) continue
+    if (r.accepted && r.review?.aiSuggested === r.testId) {
+      // Ali accepted the AI's suggestion: his choice stays, but this page was not there when he made it, so he is asked.
+      const ask: ReviewIssue = { field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${samples.named[0]} test. Check that ${test.name} is right.` }
+      store.setReviewIssues(r.id, [...(r.review.issues ?? []), ask])
+      store.setAccepted(reportId, [r.id], false)
+      continue
+    }
+    store.setMatchedTest(r.id, found.testId, found.candidates, section)
+    const updated = store.getResult(r.id)!
+    const kept = (updated.review?.issues ?? []).filter((i) => !RECHECK.test.includes(i.kind))
+    const fresh = checkRow(updated, found.testId ? (store.getTest(found.testId) ?? null) : null).filter((i) => RECHECK.test.includes(i.kind) && !kept.some((k) => k.kind === i.kind && k.field === i.field))
+    store.setReviewIssues(r.id, [...kept, ...fresh])
+  }
 }
 
 export function answerDate(store: Store, reportId: string, field: unknown, iso: unknown): ReviewView {
@@ -583,7 +653,8 @@ export function removeRow(store: Store, reportId: string, resultId: string): Rev
 
 export function discardReport(store: Store, reportId: string): void {
   const report = requireReport(store, reportId)
-  if (report.status === 'pending_review') deletePageImages(store, reportId)
+  // The files go only once the database has let the report go, so a refusal leaves everything as it was.
+  const images = pageImagePaths(store, reportId)
   const { storedPath } = store.transaction(() => {
     const out = store.deletePendingReport(reportId)
     // A pending amendment discarded: an original stored superseded because of it (never confirmed) waits for review again.
@@ -594,5 +665,6 @@ export function discardReport(store: Store, reportId: string): void {
     return out
   })
   store.pruneOwnTests()
+  for (const p of images) removeOriginal(store, p) // same files folder as originals
   if (storedPath) removeOriginal(store, storedPath)
 }

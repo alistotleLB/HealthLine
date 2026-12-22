@@ -220,24 +220,6 @@ test('updates: header pill, popover, release notes and Restart to update; About 
   expect(await app.evaluate(() => (globalThis as { healthlineRestartRequested?: boolean }).healthlineRestartRequested)).toBe(true)
   await notes.getByRole('button', { name: 'Close' }).click()
 
-  // Typed results not saved in Add by hand: Restart to update asks first, and Keep working restarts nothing.
-  await app.evaluate(() => {
-    ;(globalThis as { healthlineRestartRequested?: boolean }).healthlineRestartRequested = false
-  })
-  await page.evaluate(() => (window.location.hash = '#/manual'))
-  await page.getByPlaceholder('Lab name as printed').fill('Qadisha Medical Lab')
-  await pill.click()
-  await pop.getByRole('button', { name: 'Restart to update' }).click()
-  const ask = page.getByRole('dialog', { name: 'Restart without saving?' })
-  await expect(ask).toBeVisible()
-  await ask.getByRole('button', { name: 'Keep working' }).click()
-  expect(await app.evaluate(() => (globalThis as { healthlineRestartRequested?: boolean }).healthlineRestartRequested)).toBe(false)
-  await expect(page.getByPlaceholder('Lab name as printed')).toHaveValue('Qadisha Medical Lab')
-  await page.keyboard.press('Escape')
-  await page.evaluate(() => (window.location.hash = '#/'))
-  const leave = page.getByRole('dialog', { name: 'Leave without saving?' })
-  if (await leave.isVisible().catch(() => false)) await leave.getByRole('button', { name: /leave/i }).click()
-
   await page.locator('[data-tour="profile"]').click()
   await page.getByRole('menuitem', { name: 'About HealthLine' }).click()
   const about = page.getByRole('dialog', { name: 'About HealthLine' })
@@ -263,6 +245,41 @@ test('updates: header pill, popover, release notes and Restart to update; About 
   await about.getByRole('button', { name: 'Close' }).click()
   // Focus goes back to the profile button that opened the menu.
   await expect(page.locator('[data-tour="profile"]')).toBeFocused()
+  expect(errors).toEqual([])
+  await app.close()
+})
+
+// Its own app: after one Restart to update the app ignores any other, so a check after an earlier press proves nothing.
+test('Restart to update with typed results not saved: Keep working restarts nothing, Restart anyway restarts once', async () => {
+  const { app, page, errors } = await launch('release-unsaved', { HEALTHLINE_UPDATE_STANDIN: 'ready' })
+  await setContentSize(app, 1440, 1000)
+  await openDemo(page)
+  await app.evaluate(() => {
+    const g = globalThis as { restarts?: number }
+    g.restarts = 0
+    Object.defineProperty(globalThis, 'healthlineRestartRequested', { configurable: true, get: () => g.restarts! > 0, set: () => void g.restarts!++ })
+  })
+  const restarts = () => app.evaluate(() => (globalThis as { restarts?: number }).restarts)
+  await page.evaluate(() => (window.location.hash = '#/manual'))
+  const lab = page.getByPlaceholder('Lab name as printed')
+  await lab.fill('Qadisha Medical Lab')
+  const askToRestart = async () => {
+    await page.getByRole('button', { name: 'Update ready' }).click()
+    await page.getByRole('dialog', { name: 'HealthLine 9.9.0 is ready' }).getByRole('button', { name: 'Restart to update' }).click()
+    const ask = page.getByRole('dialog', { name: 'Restart without saving?' })
+    await expect(ask).toBeVisible()
+    return ask
+  }
+  const ask = await askToRestart()
+  expect(await restarts()).toBe(0)
+  await ask.getByRole('button', { name: 'Keep working' }).click()
+  await expect(ask).toBeHidden()
+  await expect(lab).toHaveValue('Qadisha Medical Lab')
+  await page.waitForTimeout(300)
+  expect(await restarts()).toBe(0)
+  await page.keyboard.press('Escape')
+  await (await askToRestart()).getByRole('button', { name: 'Restart anyway' }).click()
+  await expect.poll(restarts).toBe(1)
   expect(errors).toEqual([])
   await app.close()
 })

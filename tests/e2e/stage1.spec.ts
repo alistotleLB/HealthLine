@@ -87,7 +87,7 @@ test('Stage 1: import, review, history, source page and AI summary', async () =>
   // Review t01: select a row, its box is outlined on the page.
   await dlg.getByRole('button', { name: 'Review t01-qadisha-en-text.pdf' }).click()
   await expect(page.locator('.review h1')).toContainText('Qadisha')
-  await expect(page.locator('.source-sheet canvas')).toBeVisible()
+  await expect(page.locator('.source-sheet canvas').first()).toBeVisible()
   const glucoseRow = page.locator('table.review-table tbody tr').filter({ hasText: 'Glucose, fasting' })
   await glucoseRow.locator('[data-field="value"]').click()
   await expect(glucoseRow).toHaveClass(/is-selected/)

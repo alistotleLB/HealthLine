@@ -44,6 +44,8 @@ const SUPERSCRIPT: Record<string, string> = { '0': '⁰', '1': '¹', '2': '²', 
 export function unitLabel(code: string | null | undefined): string {
   // Ratios and scores (TG/HDL ratio, HOMA-IR) have no unit to show.
   if (!code || code === '{ratio}' || code === '1') return ''
+  // A bare count (total sperm number, N-033) reads as "144 million", not "144 10⁶".
+  if (code === '10*6') return 'million'
   let out = code
   for (const [re, to] of UNIT_LABELS) out = out.replace(re, to)
   return out.replace(/\^(\d+)/g, (_m, d: string) => [...d].map((c) => SUPERSCRIPT[c]).join(''))

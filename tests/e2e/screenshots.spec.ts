@@ -40,9 +40,7 @@ test.describe('screenshots', () => {
       writeFileSync(shot('stage0-latest-zoom200.png'), Buffer.from(png, 'base64'))
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1))
 
-      await page.goto(page.url().replace(/#.*$/, '') + '#/style-tile')
-      await page.waitForTimeout(400)
-      await page.screenshot({ path: shot('stage0-style-tile-1440.png'), fullPage: true })
+      // The style tile is development only (1.4.0): stage0-style-tile-1440.png stays as the Stage 0 record.
     } finally {
       await app.close()
     }

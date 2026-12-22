@@ -27,13 +27,13 @@ const api: HealthlineApi = {
     list: () => call(IPC.profilesList),
     create: (input) => call(IPC.profilesCreate, input),
     getActive: () => call(IPC.profilesGetActive),
-    setActive: (id) => call(IPC.profilesSetActive, id)
+    setActive: (id) => call(IPC.profilesSetActive, id),
+    delete: (id) => call(IPC.profilesDelete, id)
   },
   tests: { catalogue: () => call(IPC.testsCatalogue) },
   home: { latest: (profileId) => call(IPC.homeLatest, profileId) },
   allResults: { get: (profileId) => call(IPC.allResultsGet, profileId) },
   compare: { get: (profileId, reportA, reportB) => call(IPC.compareGet, profileId, reportA ?? null, reportB ?? null) },
-  demo: { open: () => call(IPC.demoOpen) },
   import: {
     pickFiles: () => call(IPC.importPickFiles),
     files: (profileId, files) => call(IPC.importFiles, profileId, files),

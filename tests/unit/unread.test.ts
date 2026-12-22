@@ -171,8 +171,14 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+/** The synthetic page with extra printed lines (a title, a heading) above everything else on it. */
+function titled(titles: [number, string][][]): PageReading {
+  const p = page()
+  return { ...p, items: [...titles.flatMap((t, i) => words(t, 2 + 12 * i)), ...p.items] }
+}
+
 /** A pending scanned report whose reading found Glucose and TSH but not the Creatinine line. */
-function scannedReport(): { reportId: string; ids: string[] } {
+function scannedReport(titles: [number, string][][] = []): { reportId: string; ids: string[] } {
   const reportId = store.createReport({
     profileId: profile.id,
     labName: 'Qadisha Ridge Laboratories',
@@ -182,7 +188,7 @@ function scannedReport(): { reportId: string; ids: string[] } {
     accession: 'QR-25-00731',
     extract: { language: 'en', printedPatient: { name: 'Rami Haddad', dateOfBirth: '12/03/1984', dobIso: '1984-03-12', dobCandidates: [], sex: 'male' }, comments: [], amended: false, previousRows: [] }
   })
-  store.saveReportPage({ reportId, page: 1, view: 'image', reader: 'ocr', imageId: null, imagePath: null, failed: null, readingJson: JSON.stringify(page()) })
+  store.saveReportPage({ reportId, page: 1, view: 'image', reader: 'ocr', imageId: null, imagePath: null, failed: null, readingJson: JSON.stringify(titled(titles)) })
   const ids = [0, 1].map((i) =>
     store.addResult({
       reportId,
@@ -257,6 +263,28 @@ describe('unread lines on Review', () => {
     expect(getReview(store, reportId).unreadLines).toEqual([expect.objectContaining({ id, answer: 'added', resultId: added.resultId })])
     expect(confirmReport(store, reportId, { patientConfirmed: false }).confirmed).toBe(3)
     expect(store.listReportResults(reportId).find((r) => r.id === added.resultId)).toMatchObject({ value: 1.02, unit: 'mg/dL', reportedText: '1.02 mg/dL 0.70 - 1.30' })
+  })
+
+  it('an added line follows the sample the page names: never a blood test on a urine page', () => {
+    const urine = scannedReport([[[60, 'Urinalysis']]])
+    const line = getReview(store, urine.reportId).unreadLines.find((l) => l.text.startsWith('Creatinine'))!
+    const added = (v: ReturnType<typeof getReview>, id: string) => v.rows.find((r) => r.resultId === v.unreadLines.find((l) => l.id === id)!.resultId)!
+    expect(added(answerUnread(store, urine.reportId, line.id, 'add'), line.id).testId).toBe('urine-creatinine')
+
+    // A page naming both blood and urine: HealthLine asks, with the tests it could be offered.
+    const both = scannedReport([[[60, 'Clinical chemistry']], [[60, 'Urine analysis']]])
+    const l2 = getReview(store, both.reportId).unreadLines.find((l) => l.text.startsWith('Creatinine'))!
+    const row = added(answerUnread(store, both.reportId, l2.id, 'add'), l2.id)
+    expect(row.testId === null || row.testId === 'urine-creatinine').toBe(true)
+    expect(row.candidates.map((c) => c.testId)).toContain('urine-creatinine')
+  })
+
+  it.each(['3 /HPF', '0-2 /HPF', '3 / HPF', '3 per HPF', '3 / HP field'])('an added line with a count per field (%s) is never filed as a blood count', (count) => {
+    const { reportId } = scannedReport()
+    const id = getReview(store, reportId).unreadLines[0].id
+    store.replaceUnreadLines(reportId, [{ ...store.getUnreadLine(id)!, text: `Leukocytes ${count} 0 - 5` }])
+    const v = answerUnread(store, reportId, id, 'add')
+    expect(v.rows.find((r) => r.resultId === v.unreadLines[0].resultId)!.testId).not.toBe('wbc')
   })
 
   it('an added line with no close test offers every test to choose from', () => {

@@ -77,19 +77,23 @@ describe('A4: a range printed in the value cell is never saved as a number', () 
   }
 
   for (const source of ['text', 'ocr'] as const) {
-    it(`keeps "10 - 15" as unread text on a ${source} page`, () => {
+    // 2026-12-16: a range of counts per field ("10 - 15" /HPF) is kept as its printed text, both ends, never one
+    // number (core/interval.ts). A scan's reading is still checked against the page.
+    it(`keeps "10 - 15" /HPF as its printed text, not a number, on a ${source} page`, () => {
       const r = urine(source, [['10', 500], ['-', 525], ['15', 540]])
       const pus = r.rows.find((x) => x.reportedName === 'Pus cells')!
       expect(pus.value).toBeNull()
       expect(pus.reportedText).toBe('10 - 15')
+      expect(pus.qualitative).toBe('10 - 15')
+      expect(pus.unit).toBe('/HPF')
       expect(pus.labFlag).toBeNull()
-      expect(pus.issues.some((i) => i.field === 'value' && i.kind === 'unparsed' && i.severity === 'meaning')).toBe(true)
+      expect(pus.issues.some((i) => i.field === 'value' && i.kind === 'unparsed')).toBe(source === 'ocr')
       // The row below is untouched.
       expect(r.rows.find((x) => x.reportedName === 'Haemoglobin')?.value).toBe(14.6)
     })
   }
 
-  it('keeps "10 -15" and "10 15" as unread text too', () => {
+  it('never reads "10 -15" or "10 15" as one number', () => {
     for (const words of [
       [['10', 500], ['-15', 525]],
       [['10', 500], ['15', 540]]

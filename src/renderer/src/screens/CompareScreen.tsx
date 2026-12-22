@@ -488,14 +488,15 @@ function SideCells({ side, row, withRuler, cls, first }: { side: CompareSide | n
         <span className="muted">not measured on this report</span>
       </td>
     )
-  const out = side.status === 'high' || side.status === 'low'
+  const partly = side.interval?.partly ?? null
+  const out = side.status === 'high' || side.status === 'low' || partly !== null
   const pill =
     row.calculated && !side.ref ? (
       <span className="muted" aria-label="No lab flag for a calculated value">
         {'—'}
       </span>
     ) : (
-      <StatusPill status={side.status} />
+      <StatusPill status={side.status} partly={partly} />
     )
   return (
     <>
@@ -505,6 +506,10 @@ function SideCells({ side, row, withRuler, cls, first }: { side: CompareSide | n
             {side.measure ? (
               <>
                 <span className="value">{fmtValue(side.measure)}</span> <span className="unit">{shownUnit(side.measure.unit)}</span>
+              </>
+            ) : side.interval ? (
+              <>
+                <span className="value">{side.qualitative}</span> <span className="unit">{shownUnit(side.interval.unit ?? '')}</span>
               </>
             ) : (
               <span className="value qualitative">{side.qualitative ?? '—'}</span>
@@ -516,7 +521,7 @@ function SideCells({ side, row, withRuler, cls, first }: { side: CompareSide | n
       </td>
       {withRuler && (
         <td className={`${cls} c-ruler`}>
-          <Ruler measure={side.measure} refRange={side.ref} status={side.status} width={104} />
+          <Ruler measure={side.measure} refRange={side.ref} status={side.status} interval={side.interval} width={104} />
         </td>
       )}
       {withRuler && <td className={`${cls} edge-r c-flag`}>{pill}</td>}

@@ -9,6 +9,10 @@ import { NewerDataError } from './db/database'
 import { RestoreRecoveryError } from './services/backup'
 import { showStartupProblem } from './startup-problem'
 import { startUpdater } from './updater'
+import { applyTestSwitches, showWindow, testBehind } from './test-window'
+
+// Test runs: windows open behind Ali's windows and keep drawing while covered (test-window.ts).
+applyTestSwitches()
 
 // Where the data lives, set before anything reads userData:
 // - HEALTHLINE_DATA_DIR lets tests run against a throwaway data folder;
@@ -56,14 +60,15 @@ function createWindow(): void {
       nodeIntegration: false,
       // The preload is one bundled CommonJS file that needs only 'electron' (contextBridge, ipcRenderer), so it runs
       // in the sandbox.
-      sandbox: true
+      sandbox: true,
+      ...(testBehind ? { backgroundThrottling: false } : {})
     }
   })
   mainWindow = win
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => showWindow(win))
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
     return { action: 'deny' }
@@ -100,8 +105,8 @@ if (!firstInstance) {
     const win = mainWindow
     if (!win) return
     if (win.isMinimized()) win.restore()
-    if (!win.isVisible()) win.show()
-    win.focus()
+    if (!win.isVisible()) showWindow(win)
+    if (!testBehind) win.focus()
   })
   app.whenReady().then(() => {
     if (dataDirProblem) {

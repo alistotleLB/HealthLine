@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import type { ChangelogEntry, DocumentKind, ImportFile, IntroDecision, LatestResponse, MeasurementKind, NewProfile, Profile } from '../../shared/types'
 import { getApi } from './api'
@@ -16,7 +16,6 @@ import { LatestScreen } from './screens/LatestScreen'
 import { EmptyFirstRun, LaterScreen, LoadError, Loading } from './screens/Placeholders'
 import { ReviewScreen } from './screens/ReviewScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
-import { StyleTile } from './screens/StyleTile'
 import { ManualEntryScreen } from './screens/ManualEntryScreen'
 import { AskScreen } from './screens/AskScreen'
 import { VisitScreen } from './screens/VisitScreen'
@@ -68,7 +67,7 @@ function parseHash(hash: string): Route {
   if (doc) return { name: 'documents', focusId: decodeURIComponent(doc[1]) }
   const measurement = /^\/measurement\/([a-z_]+)$/.exec(path)
   if (measurement && isMeasurementKind(measurement[1])) return { name: 'measurement', kind: measurement[1] }
-  if (path === '/style-tile') return { name: 'style-tile' }
+  if (path === '/style-tile' && import.meta.env.DEV) return { name: 'style-tile' }
   if (path === '/manual') return { name: 'manual' }
   if (path === '/settings') return { name: 'settings' }
   if (path === '/all-results') return { name: 'all-results' }
@@ -102,6 +101,9 @@ type Message = { title: string; body: string }
 
 const hasFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 
+// The style tile and its sample data are development tools only: left out of the built app (1.4.0, no demo data ships).
+const StyleTile = import.meta.env.DEV ? lazy(() => import('./screens/StyleTile').then((m) => ({ default: m.StyleTile }))) : null
+
 export function App() {
   const [route, go] = useHashRoute()
   const [load, setLoad] = useState<Load>({ state: 'loading' })
@@ -120,6 +122,8 @@ export function App() {
   const [tourOpen, setTourOpen] = useState(false)
   const [homepage, setHomepage] = useState<string | null>(null)
   const introAsked = useRef(false)
+  // "Delete profile…": the profile asked about, and whether the delete is running.
+  const [deleting, setDeleting] = useState<{ profile: Profile; busy: boolean; error: string | null } | null>(null)
   // The tour or What's new waiting for the welcome step to close (created or "Not now").
   const afterWelcome = useRef<IntroDecision | null>(null)
   const profileRef = useRef<Profile | null>(null)
@@ -355,6 +359,26 @@ export function App() {
   )
 
   // ----- profiles -----
+  const deleteProfile = useCallback(
+    async (target: Profile) => {
+      setDeleting({ profile: target, busy: true, error: null })
+      try {
+        const api = await getApi()
+        await api.profiles.delete(target.id)
+        setDeleting(null)
+        setSelectedId(null)
+        go('#/')
+        await reload()
+        setFlash(`${target.name} deleted.`)
+        // The last profile gone: like a fresh start, the welcome step asks for the person.
+        if ((await api.profiles.list()).length === 0) setNeedProfile({ files: null, then: 'stay', mode: 'welcome' })
+      } catch (e) {
+        setDeleting({ profile: target, busy: false, error: errorText(e) })
+      }
+    },
+    [go, reload]
+  )
+
   const switchProfile = useCallback(
     async (id: string) => {
       try {
@@ -404,7 +428,12 @@ export function App() {
         : null
 
   let body: ReactNode
-  if (route.name === 'style-tile') body = <StyleTile onBack={backToLatest} />
+  if (route.name === 'style-tile' && StyleTile)
+    body = (
+      <Suspense fallback={null}>
+        <StyleTile onBack={backToLatest} />
+      </Suspense>
+    )
   else if (route.name === 'manual')
     body = (
       <ManualEntryScreen
@@ -459,7 +488,7 @@ export function App() {
   else if (route.name === 'review')
     body = (
       <ReviewScreen
-        key={route.reportId}
+        key={`${profile?.id ?? 'none'}:${route.reportId}`}
         reportId={route.reportId}
         profile={profile}
         onBack={backToLatest}
@@ -532,6 +561,7 @@ export function App() {
         onAddByHand={openManual}
         onSwitchProfile={(id) => void switchProfile(id)}
         onNewProfile={() => setNeedProfile({ files: null, then: 'stay', mode: 'new' })}
+        onDeleteProfile={(p) => setDeleting({ profile: p, busy: false, error: null })}
         onOpenSettings={() => go('#/settings')}
         onOpenAbout={() => setAboutOpen(true)}
         onWhatsNew={() => void openWhatsNew(true)}
@@ -569,6 +599,33 @@ export function App() {
           onReview={openReview}
           onClose={() => setImportOpen(false)}
         />
+      )}
+      {deleting && (
+        <Dialog
+          title={`Delete ${deleting.profile.name}?`}
+          alert
+          onClose={() => !deleting.busy && setDeleting(null)}
+          actions={
+            <>
+              <button type="button" className="btn btn-secondary" onClick={() => setDeleting(null)} disabled={deleting.busy} autoFocus>
+                Cancel
+              </button>
+              <button type="button" className="btn btn-danger" onClick={() => void deleteProfile(deleting.profile)} disabled={deleting.busy}>
+                {deleting.busy ? 'Deleting…' : 'Delete profile'}
+              </button>
+            </>
+          }
+        >
+          <p>
+            All of {deleting.profile.name}'s reports, results, timeline, documents and questions will be deleted from HealthLine, with their stored
+            files. This can't be undone. To keep a copy, make a backup in Settings first.
+          </p>
+          {deleting.error && (
+            <p className="field-error" role="alert">
+              {deleting.error}
+            </p>
+          )}
+        </Dialog>
       )}
       {needProfile && <NewProfileDialog mode={needProfile.mode} onCreate={createProfile} onClose={closeProfileForm} />}
       {aboutOpen && (

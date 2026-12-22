@@ -15,6 +15,7 @@ import type {
   ReportSummary,
   ReviewField,
   ReviewIssue,
+  SampleKind,
   Sex,
   SourceBox,
   TestCandidate,
@@ -32,6 +33,7 @@ import type {
 import { labKey } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
 import { normaliseUnit } from '../../core/units'
+import { reportSampleKinds } from '../../core/sample'
 import { currentSchemaVersion, openDatabase } from './database'
 
 export type SourceKind = ReportSummary['sourceKind']
@@ -74,6 +76,10 @@ export interface NewReport {
 export interface ReportExtract {
   language: Lang | 'mixed'
   printedPatient: { name: string | null; dateOfBirth: string | null; dobIso: string | null; dobCandidates: string[]; sex: Sex | null }
+  /** The patient each page prints (a file can hold two people's reports). Missing on reports from before 1.4.0. */
+  pagePatients?: { page: number; name: string | null; dateOfBirth: string | null; days: string[] }[]
+  /** The check for printed lines no row covers has not finished: nothing is added automatically, and Review says so. */
+  linesUnchecked?: boolean
   comments: string[]
   amended: boolean
   /** The report's decimal style (true = comma, false = point, null/missing = unknown); typed corrections are read the same way. */
@@ -558,11 +564,6 @@ export class Store {
     return r ? toProfile(r) : null
   }
 
-  findDemoProfile(): Profile | null {
-    const r = this.db.prepare('SELECT * FROM profiles WHERE is_demo = 1 ORDER BY created_at LIMIT 1').get() as Row | undefined
-    return r ? toProfile(r) : null
-  }
-
   createProfile(input: NewProfile, opts: { isDemo?: boolean } = {}): Profile {
     const name = typeof input?.name === 'string' ? input.name.trim() : ''
     if (!name) throw new Error('A profile needs a name.')
@@ -615,40 +616,6 @@ export class Store {
         .map((r) => r.p)
         .filter((p): p is string => typeof p === 'string' && p.length > 0 && !stillUsed.get(p))
     })
-  }
-
-  /**
-   * Every row a profile holds, one string per row ("table {column: value, ...}"), without ids, links and the times
-   * a row was written, so two profiles with the same content give the same strings (demo.ts isUntouchedDemo).
-   * Covers every table with a profile_id (found from the schema, so a new table is covered too) and the child
-   * tables below. Left out: ai_outputs (HealthLine's own AI text about the profile's results, nothing typed).
-   */
-  profileFingerprint(id: string): string[] {
-    const SKIP_COLUMNS = new Set(['created_at', 'updated_at', 'added_at', 'set_at', 'stored_path', 'image_path', 'image_id'])
-    const keep = (col: string): boolean => col !== 'id' && !SKIP_COLUMNS.has(col) && (!col.endsWith('_id') || col === 'test_id')
-    const out: string[] = []
-    const add = (label: string, rows: Row[]): void => {
-      for (const r of rows) out.push(`${label} ${JSON.stringify(Object.keys(r).filter(keep).sort().map((k) => [k, r[k]]))}`)
-    }
-    const owned = (this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Row[])
-      .map((r) => String(r.name))
-      .filter((t) => t !== 'ai_outputs' && (this.db.prepare(`PRAGMA table_info(${t})`).all() as Row[]).some((c) => c.name === 'profile_id'))
-    for (const t of owned) add(t, this.db.prepare(`SELECT * FROM ${t} WHERE profile_id = ?`).all(id) as Row[])
-    const children: [string, string, string][] = [
-      ['corrections', 'result_id', 'results'],
-      ['result_readings', 'result_id', 'results'],
-      ['duplicate_answers', 'result_id', 'results'],
-      ['date_questions', 'report_id', 'reports'],
-      ['report_pages', 'report_id', 'reports'],
-      ['report_unread_lines', 'report_id', 'reports'],
-      ['import_batch_files', 'batch_id', 'import_batches'],
-      ['medicine_spans', 'medicine_id', 'medicines'],
-      ['document_pages', 'document_id', 'documents'],
-      ['document_links', 'document_id', 'documents']
-    ]
-    for (const [child, col, parent] of children)
-      add(child, this.db.prepare(`SELECT c.* FROM ${child} c JOIN ${parent} p ON p.id = c.${col} WHERE p.profile_id = ?`).all(id) as Row[])
-    return out.sort()
   }
 
   getActiveProfile(): Profile | null {
@@ -925,6 +892,14 @@ export class Store {
   }
 
   /** Newest collection first. */
+  /** N-033: the kinds of sample a report's matched tests were measured in, blood first. */
+  reportSamples(reportId: string): SampleKind[] {
+    const rows = this.db
+      .prepare('SELECT DISTINCT t.specimen AS specimen FROM results r JOIN tests t ON t.id = r.test_id WHERE r.report_id = ?')
+      .all(reportId) as { specimen: string }[]
+    return reportSampleKinds(rows.map((r) => r.specimen as TestDef['specimen']))
+  }
+
   listReports(profileId: string, status?: ReportStatus): StoredReport[] {
     const rows = status
       ? this.db.prepare('SELECT * FROM reports WHERE profile_id = ? AND status = ? ORDER BY collected_at DESC, created_at DESC').all(profileId, status)
@@ -1320,6 +1295,17 @@ export class Store {
    * Replaces the review issues of one row (after a correction re-checks it). For a row with no review state yet,
    * pass `printed` (the row as read before the correction) so the printed unit, range and flag stay as printed.
    */
+  /** A row's test decided again by HealthLine (not a correction by Ali): it has to be accepted again. */
+  setMatchedTest(resultId: string, testId: string | null, candidates: TestCandidate[], section: string | null): void {
+    const r = this.getResult(resultId)
+    if (!r || r.status !== 'pending') return
+    const { aiSuggested: _was, ...review } = r.review ?? { labelAlt: null, printedUnit: r.unit, printedRef: r.refText, printedFlag: r.labFlag, issues: [], fieldBoxes: {}, box: null }
+    this.db
+      .prepare('UPDATE results SET test_id = ?, accepted = 0, review_json = ? WHERE id = ?')
+      .run(testId, JSON.stringify({ ...review, section, candidates }), resultId)
+    this.forgetPendingDuplicateAnswers('result', resultId)
+  }
+
   setReviewIssues(resultId: string, issues: ReviewIssue[], printed?: Pick<StoredResult, 'unit' | 'refText' | 'labFlag'>): void {
     const r = this.getResult(resultId)
     if (!r) throw new Error('Result not found.')

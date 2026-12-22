@@ -5,14 +5,18 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { drawnValue, rulerGeometry } from '../../src/core/ruler'
+import { defaultSelection, pickVisitReport, visitCandidates } from '../../src/core/visit'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store } from '../../src/main/db/store'
+import { buildSummaryInput } from '../../src/main/ai/input'
 import { buildFindings } from '../../src/main/services/findings'
 import { buildTestHistory, setDisplayUnit } from '../../src/main/services/history'
 import { buildLatest } from '../../src/main/services/latest'
+import { searchEverything } from '../../src/main/services/search'
 import { addManual } from '../../src/main/services/manual'
 import { buildAllResults, buildCompare } from '../../src/main/services/sheets'
 import { buildVisitData } from '../../src/main/services/visit'
+import { renderVisitHtml } from '../../src/main/services/visit-html'
 import type { RefRange } from '../../src/shared/types'
 
 const root = join(process.cwd(), '.test-data')
@@ -103,5 +107,59 @@ describe('drawing a value on the side of the range its status says', () => {
     expect(g.label).toBe('5.6 mmol/L, above the lab range 3.9 to 5.6')
     const inRange = rulerGeometry({ value: 5.6, comparator: null, unit: 'mmol/L', ref, status: 'normal' })
     expect(inRange.marker.pos).toBeCloseTo(inRange.band!.end)
+  })
+})
+
+describe('a range of counts has the same status on every screen', () => {
+  const addUrine = (date: string, text: string, value: number | null = null): void => {
+    const id = store.createReport({ profileId, labName: 'Invented Lab', collectedAt: date, status: 'pending_review', sourceKind: 'pdf', pages: 1 })
+    store.addResult({ reportId: id, testId: 'urine-rbc', reportedName: 'Red blood cells', reportedText: text, value, qualitative: value === null ? text : null, unit: '/[HPF]', refText: '0 - 3', refLow: 0, refHigh: 3, status: 'pending', accepted: true })
+    store.confirmReport(id)
+  }
+  const statusEverywhere = () => {
+    const latest = buildLatest(store, profileId)
+    if (latest.kind !== 'report') throw new Error('expected a report')
+    const row = latest.view.rows.find((r) => r.test.id === 'urine-rbc')!
+    const point = buildTestHistory(store, profileId, 'urine-rbc').points.at(-1)!
+    const cell = buildAllResults(store, profileId)!.groups.flatMap((g) => g.rows).find((r) => r.key === 'urine-rbc')!.cells[0]!
+    const cmp = buildCompare(store, profileId)!
+    const side = cmp.rows.find((r) => r.key === 'urine-rbc')!.b!
+    const visit = buildVisitData(store, profileId)
+    const value = visit.series.find((s) => s.key === 'urine-rbc')!.values.at(-1)!
+    return { row, others: [point, cell, side, value], cmp, visit }
+  }
+
+  it('4 - 6 against 0 - 3 is high everywhere, and no number is made up for it', () => {
+    addUrine('2026-12-11', '0 - 2')
+    addUrine('2026-12-12', '4 - 6')
+    const { row, others, cmp } = statusEverywhere()
+    expect(row.status).toBe('high')
+    for (const o of others) expect(o).toMatchObject({ status: 'high', measure: null, interval: { low: 4, high: 6, partly: null } })
+    expect(cmp.rows.find((r) => r.key === 'urine-rbc')!.a!.status).toBe('normal')
+    expect(cmp.rows.find((r) => r.key === 'urine-rbc')!.change).toBeNull()
+    expect(cmp.counts.nowOutside).toBe(1)
+  })
+
+  it('2 - 4 against 0 - 3 is partly high everywhere, never "in range", and the visit report ticks it', () => {
+    addUrine('2026-12-11', '0 - 2')
+    addUrine('2026-12-12', '2 - 4')
+    const { row, others, visit } = statusEverywhere()
+    expect(row.interval?.partly).toBe('above')
+    for (const o of others) expect(o).toMatchObject({ status: 'unknown', interval: { low: 2, high: 4, partly: 'above' } })
+    expect(visitCandidates(visit, '2026-12-01', '2026-12-13').tests.find((t) => t.series.key === 'urine-rbc')!.flagged).toBe(true)
+    const html = renderVisitHtml(pickVisitReport(visit, defaultSelection(visit, '2026-12-01', '2026-12-13')))
+    expect(html).toContain('Partly high')
+    // Search finds it by "high" and shows the same warning; the AI is told it too.
+    const hit = searchEverything(store, profileId, 'urine red high').groups.find((g) => g.key === 'results')!.hits[0]
+    expect(hit.results).toHaveLength(1)
+    expect(hit.results[0]).toMatchObject({ text: '2 - 4', interval: { partly: 'above' } })
+    const input = buildSummaryInput(store, profileId, store.listReports(profileId, 'confirmed')[0].id)
+    expect(JSON.stringify(input)).toContain('"partlyOutside":"above the lab range"')
+  })
+
+  it('a word result keeps no status', () => {
+    addUrine('2026-12-11', '0 - 2')
+    addUrine('2026-12-12', 'Few')
+    for (const o of statusEverywhere().others) expect(o).toMatchObject({ status: 'unknown', interval: null })
   })
 })

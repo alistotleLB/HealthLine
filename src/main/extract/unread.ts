@@ -119,6 +119,9 @@ function notAResult(text: string, items: TextItem[], rowH: number, metas: string
   if (!/\d/.test(t)) return 'no number'
   if (PAGE_NUMBER.test(t)) return 'page number'
   if (DATE.test(t) || TIME_ONLY.test(t)) return 'date'
+  // A named clock time and nothing else numeric ("Examination Time 9:20 ."): a detail of the sample, not a result.
+  const clock = /(?<![\d.,:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d.,:])/g
+  if (clock.test(t) && !/\d/.test(t.replace(clock, ' '))) return 'date'
   if (isDetails(t)) return 'report details'
   if (PHONE.test(t) && !/[a-zà-ÿ]{3}/i.test(t.replace(PHONE, ''))) return 'phone'
   const n = norm(t)

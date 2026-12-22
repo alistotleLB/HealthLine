@@ -2,9 +2,14 @@
 // check), shown on Review, and answered one by one: "Add as a result" makes a pending row from the line's text as
 // read (never invented), to be corrected with the usual correction flow; "Not a result" dismisses it.
 import { randomUUID } from 'node:crypto'
-import { matchTest } from '../../core/match'
-import type { ReviewIssue, ReviewView, UnreadLine } from '../../shared/types'
-import type { Store, StoredUnreadLine } from '../db/store'
+import { isPerFieldUnit } from '../../core/interval'
+import { matchTest, type MatchResult } from '../../core/match'
+import { isQualitativeWord } from '../../core/parse'
+import { headingSample, reportSamplesOf, sampleOfTest } from '../../core/sample'
+import { normaliseUnit } from '../../core/units'
+import type { ReviewIssue, ReviewView, TestDef, UnreadLine } from '../../shared/types'
+import type { Store, StoredReport, StoredUnreadLine } from '../db/store'
+import { joinItems, toLines } from '../extract/layout'
 import type { ExtractedReport } from '../extract/types'
 import { unreadLines, type Cover } from '../extract/unread'
 import { pageReadings } from './pages'
@@ -28,14 +33,15 @@ function sameLine(a: Pick<StoredUnreadLine, 'page' | 'box' | 'text'>, b: Pick<St
  * Finds the report's unread lines again from its stored page readings, the rows of this reading (`ext`, which
  * also holds previous-only rows) and every stored row (rows the AI check or Ali added). Answers stay with lines
  * found again; lines added as results are always kept; unanswered lines no longer found are dropped.
- * Only pending reports change. Never throws: a failure here must not lose an import.
+ * Only pending reports change. Never throws: a failure here must not lose an import. The report then stays marked
+ * as unchecked (setLinesUnchecked), so nothing is added automatically and Review says so.
  */
 export function refreshUnread(store: Store, reportId: string, ext: Pick<ExtractedReport, 'rows' | 'comments'> | null): void {
   try {
     const report = store.getReport(reportId)
     if (!report || report.status !== 'pending_review') return
     const readings = pageReadings(store, reportId)
-    if (readings.length === 0) return
+    if (readings.length === 0) return setLinesUnchecked(store, reportId, false)
     const stored: Cover[] = store.listReportResults(reportId).map((r) => ({
       box: r.review?.box ?? (r.page && r.bbox ? { page: r.page, ...r.bbox } : null),
       fieldBoxes: r.review?.fieldBoxes ?? {},
@@ -67,9 +73,18 @@ export function refreshUnread(store: Store, reportId: string, ext: Pick<Extracte
     next.sort((a, b) => a.page - b.page || a.box.y - b.box.y || a.box.x - b.box.x)
     store.replaceUnreadLines(reportId, next)
     refreshNote(store, store.getReport(reportId)!)
+    setLinesUnchecked(store, reportId, false)
   } catch {
-    // Unread lines are a safety net on top of the reading; the report itself is already saved.
+    // The report itself is already saved and still marked as unchecked, so it waits for Ali on Review.
   }
+}
+
+/** Marks a report whose printed lines still have to be checked against its rows, or clears the mark once they were. */
+export function setLinesUnchecked(store: Store, reportId: string, unchecked: boolean): void {
+  const extract = store.getReport(reportId)?.extract
+  if (!extract || (extract.linesUnchecked === true) === unchecked) return
+  const { linesUnchecked: _was, ...rest } = extract
+  store.updateReportHeader(reportId, { extract: unchecked ? { ...rest, linesUnchecked: true } : rest })
 }
 
 /** Review's list of a report's unread lines. */
@@ -96,6 +111,39 @@ export function splitLine(text: string): { name: string; rest: string } {
   return /\p{L}/u.test(name) ? { name, rest: t.slice(m.index).trim() } : { name: '', rest: t }
 }
 
+/** The unit printed right after the line's number, only when HealthLine knows it. It helps to tell tests apart. */
+function unitOnLine(rest: string): string | null {
+  const after = rest.split(/\s+/).filter((w) => w && !/^[<>≤≥+-]?[\d.,]*(?:[-–][\d.,]+)?$/.test(w) && !/^[–—*]+$/.test(w))
+  // A count per field can be printed as two or three words: "/ HPF", "per HPF", "/ HP field".
+  const field = [3, 2].map((n) => after.slice(0, n).join(' ')).find((w) => isPerFieldUnit(w))
+  if (field) return /hp/i.test(field) ? '/HPF' : /lp/i.test(field) ? '/LPF' : '/champ'
+  const u = after[0]
+  if (!u || /^[hl]{1,2}$/i.test(u)) return null
+  return normaliseUnit(u) || isPerFieldUnit(u) ? u : null
+}
+
+/**
+ * Which test an unread line names, by the same rules as a row that was read: the heading above it, the samples the
+ * whole report names and the unit on the line. A report that names urine, semen or stool beside blood, with no
+ * heading above the line to say which, is always asked about: never filed as a blood test on a guess.
+ */
+function matchLine(store: Store, report: StoredReport, line: StoredUnreadLine, name: string, rest: string, tests: TestDef[]): Pick<MatchResult, 'testId' | 'candidates'> {
+  const printed = pageReadings(store, report.id).flatMap((p) => toLines(p).map((l) => ({ page: p.page, y: l.yc / p.height, text: joinItems(l.items) })))
+  const samples = reportSamplesOf(printed.map((l) => l.text).join('\n'))
+  const heading = printed
+    .filter((l) => (l.page < line.page || (l.page === line.page && l.y < line.box.y)) && !/\d/.test(l.text) && !isQualitativeWord(l.text.split(/\s+/).pop() ?? ''))
+    .sort((a, b) => b.page - a.page || b.y - a.y)
+    .find((l) => headingSample(l.text) !== null)
+  const match = (section: string | null): MatchResult =>
+    matchTest(name, tests, store.listLabAliases(), { labName: report.labName, unit: unitOnLine(rest), fasting: report.fasting, section, report: samples })
+  const found = match(heading && headingSample(heading.text) !== 'mixed' ? heading.text : null)
+  const test = tests.find((t) => t.id === found.testId)
+  const told = heading !== undefined && headingSample(heading.text) !== 'mixed'
+  if (!test || told || samples.named.length === 0 || sampleOfTest(test.specimen) !== 'blood') return found
+  const candidates = [...samples.named.flatMap((s) => match(s).candidates), ...found.candidates]
+  return { testId: null, candidates: candidates.filter((c, i) => candidates.findIndex((x) => x.testId === c.testId) === i) }
+}
+
 export function answerUnread(store: Store, reportId: string, id: string, answer: 'dismissed' | 'add'): ReviewView {
   const report = store.getReport(reportId)
   if (!report) throw new Error('That report is no longer in HealthLine.')
@@ -112,7 +160,7 @@ export function answerUnread(store: Store, reportId: string, id: string, answer:
     store.transaction(() => {
       const { name, rest } = splitLine(line.text)
       const tests = store.listTests()
-      const match = name ? matchTest(name, tests, store.listLabAliases(), { labName: report.labName }) : { testId: null, candidates: [] }
+      const match = name ? matchLine(store, report, line, name, rest, tests) : { testId: null, candidates: [] }
       // The test picker offers the candidates: with no close match, every test (Ali chooses; nothing is guessed).
       const candidates = match.candidates.length ? match.candidates : [...tests].sort((a, b) => a.name.localeCompare(b.name)).map((t) => ({ testId: t.id, name: t.name }))
       const issues: ReviewIssue[] = [

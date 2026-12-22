@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { convertMeasure, convertRange, ENZYME_TESTS, normaliseUnit, unitChoices } from '../../src/core/units'
 import {
@@ -515,5 +517,38 @@ describe('0.5.1 conversion rounding', () => {
     if ('error' in r) throw new Error(r.error)
     expect(r.measure.value).toBeGreaterThan(0)
     expect(r.measure.comparator).toBe('<')
+  })
+})
+
+describe('docs/CONVERSIONS.md keeps up with the rule table', () => {
+  const doc = readFileSync(join(__dirname, '..', '..', 'docs', 'CONVERSIONS.md'), 'utf8').replace(/\r\n/g, '\n')
+  const all = [...SCALE_RULES, ENZYME_IU_RULE, KATAL_RULE, ...MOLAR_MASS_RULES, ...EQUATION_RULES, ...VALENCE_RULES, ...CREATININE_RATIO_RULES, ...NO_RULES]
+  /** The table row or paragraph that names the rule. */
+  const partFor = (id: string): string =>
+    doc
+      .split(/\n(?=\||#|- )|\n\n/)
+      .filter((p) => new RegExp(`(?:\\| |\`)${id}(?: \\||\`)`).test(p))
+      .join('\n')
+
+  it('names the current rules version', () => {
+    expect(doc).toContain(`RULES_VERSION = ${RULES_VERSION}`)
+  })
+
+  it('lists every rule by id, with every source link it cites', () => {
+    const missing = all.flatMap((r) => [
+      ...(partFor(r.id) ? [] : [r.id]),
+      ...(r.source.match(/https:\/\/[^\s;,)]+/g) ?? []).filter((u) => !doc.includes(u)).map((u) => `${r.id}: ${u}`)
+    ])
+    expect(missing).toEqual([])
+  })
+
+  it('states each rule\'s own number beside it', () => {
+    const wrong = [
+      ...MOLAR_MASS_RULES.filter((r) => !partFor(r.id).includes(String(r.molarMass))).map((r) => `${r.id}: ${r.molarMass}`),
+      ...CREATININE_RATIO_RULES.filter((r) => !partFor(r.id).includes(String(r.creatinineMolarMass))).map((r) => `${r.id}: ${r.creatinineMolarMass}`),
+      ...EQUATION_RULES.filter((r) => !partFor(r.id).includes(String(r.slope)) || !partFor(r.id).includes(String(Math.abs(r.intercept)))).map((r) => `${r.id}: ${r.slope}, ${r.intercept}`),
+      ...VALENCE_RULES.filter((r) => !new RegExp(`\\b${r.valence}\\b`).test(partFor(r.id).replace(/https:\S+/g, ''))).map((r) => `${r.id}: ${r.valence}`)
+    ]
+    expect(wrong).toEqual([])
   })
 })

@@ -137,6 +137,16 @@ export function ResultRowView({
             <span className="unit">{unitLabel(row.measure.unit)}</span>
           </td>
         </>
+      ) : row.interval ? (
+        // A range of counts ("0 - 2" /HPF): both printed ends, with the unit in its own column.
+        <>
+          <td className="c-result num">
+            <span className="value">{row.qualitative}</span>
+          </td>
+          <td className="c-unit">
+            <span className="unit">{unitLabel(row.interval.unit)}</span>
+          </td>
+        </>
       ) : (
         <td className="c-result c-qual" colSpan={2}>
           <span className="value qualitative">{row.qualitative ?? '—'}</span>
@@ -154,7 +164,7 @@ export function ResultRowView({
         )}
       </td>
       <td className="c-ruler">
-        <Ruler measure={row.measure} refRange={row.ref} status={row.status} />
+        <Ruler measure={row.measure} refRange={row.ref} status={row.status} interval={row.interval} />
       </td>
       <td className="c-change num">
         <ChangeCell row={row} />
@@ -169,7 +179,7 @@ export function ResultRowView({
             {'—'}
           </span>
         ) : (
-          <StatusPill status={row.status} labFlag={row.labFlag} />
+          <StatusPill status={row.status} labFlag={row.labFlag} partly={row.interval?.partly ?? null} />
         )}
       </td>
     </tr>

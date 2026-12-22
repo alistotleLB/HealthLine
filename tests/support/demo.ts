@@ -1,14 +1,12 @@
+// TEST DATA ONLY (1.4.0, Ali 2026-12-16: users never get a demo profile, and the app holds no demo code). The unit
+// tests and the e2e helper openDemo (tests/e2e/helpers.ts) write it straight into a test data folder.
 // Invented demo profile. Every name, lab, value and text below is made up for illustration;
 // it reproduces the approved mockup (docs/mockups/approved-home.webp). The profile is isDemo: true.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { parseRange } from '../../core/parse'
-import type { Comparator, Profile } from '../../shared/types'
-import { CATALOGUE } from './catalogue'
-import { removeOriginal } from '../files'
+import { parseRange } from '../../src/core/parse'
+import type { Comparator, Profile } from '../../src/shared/types'
+import { CATALOGUE } from '../../src/main/db/catalogue'
 import { addDemoDocuments } from './demo-documents'
-import { Store } from './store'
+import type { Store } from '../../src/main/db/store'
 
 export const DEMO_LAB = 'Laboratoire Al-Manara' // invented
 export const DEMO_LOCATION = 'Beirut'
@@ -223,61 +221,7 @@ export function addDemoTimeline(store: Store, profileId: string): void {
   addDemoDocuments(store, profileId)
 }
 
-/**
- * 1.3.0: the demo profile is no longer offered to users (Ali, 2026-12-14). A demo made by an older version is deleted
- * at start-up, with its stored files, but only while every row it holds is one the demo itself makes: anything the
- * person added or changed (a file, a report or result, a correction, a question, a target, a unit choice, an edited
- * or added timeline entry, dose or measurement...) keeps it. Rows the person deleted don't count. Returns true when
- * a demo was deleted.
- */
-export function removeUntouchedDemo(store: Store): boolean {
-  const demo = store.findDemoProfile()
-  if (!demo || !isUntouchedDemo(store, demo.id)) return false
-  for (const p of store.deleteProfile(demo.id)) {
-    try {
-      removeOriginal(store, p)
-    } catch (err) {
-      console.error(`Could not remove the demo file ${p}:`, err) // a locked file stays; nothing refers to it any more
-    }
-  }
-  return true
-}
-
-/** True when every row of the profile is one a freshly made demo has (compared without ids and write times). */
-export function isUntouchedDemo(store: Store, profileId: string): boolean {
-  const left = new Map<string, number>()
-  for (const row of demoFingerprint()) left.set(row, (left.get(row) ?? 0) + 1)
-  for (const row of store.profileFingerprint(profileId)) {
-    const n = left.get(row) ?? 0
-    if (n === 0) return false
-    left.set(row, n - 1)
-  }
-  return true
-}
-
-let reference: string[] | null = null
-/** The rows of a freshly made demo, made once in a throwaway data folder (removed afterwards). */
-function demoFingerprint(): string[] {
-  if (reference) return reference
-  const dir = mkdtempSync(join(tmpdir(), 'healthline-demo-check-'))
-  try {
-    mkdirSync(join(dir, 'files'), { recursive: true })
-    const scratch = Store.open(dir)
-    try {
-      reference = scratch.profileFingerprint(createDemoProfile(scratch).id)
-    } finally {
-      scratch.close()
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-  return reference
-}
-
-/** Returns the demo profile, creating it if missing. Tests only (HEALTHLINE_DEMO=1); users are never offered it. */
+/** Returns the demo profile, creating it if missing. */
 export function ensureDemoProfile(store: Store): Profile {
-  const found = store.findDemoProfile()
-  if (!found) return createDemoProfile(store)
-  addDemoTimeline(store, found.id)
-  return found
+  return store.listProfiles().find((p) => p.isDemo) ?? createDemoProfile(store)
 }

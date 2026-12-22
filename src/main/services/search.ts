@@ -2,12 +2,11 @@
 // entries (medicines, measurements, symptoms, illnesses, doctor's notes) and documents. Same rules as the Documents
 // search (src/core/search.ts): case and accents ignored, every word typed must appear, numbers match whole numbers.
 // Only confirmed results on confirmed reports are searched. Every hit says where it opens.
-import { rangeStatus } from '../../core/calc'
 import { dayOf } from '../../core/days'
 import { dayWords, findExcerpt, matchesAll, queryWords, wordsIn } from '../../core/search'
 import type { MeasurementKind, SearchGroup, SearchHit, SearchResultLine, SearchView, TimelineEntry } from '../../shared/types'
 import type { ConfirmedResult, Store } from '../db/store'
-import { measureOf, printedDecimals, refOf } from './history'
+import { measureOf, printedDecimals, reportedStatus, resultInterval } from './history'
 import { DOCUMENT_KINDS, searchDocuments } from './documents'
 import { buildTimeline } from './timeline'
 
@@ -94,10 +93,10 @@ function searchResults(store: Store, profileId: string, words: string[], reportC
     }
     g.all++
     const rep = reportText.get(r.reportId) ?? []
-    const m = measureOf(r)
-    const status = m ? rangeStatus(m.value, m.comparator, refOf(r)) : 'unknown'
+    const status = reportedStatus(r)
     // "high" / "low" find results outside their range, the same words the result shows.
-    const statusWord = status === 'high' ? 'high' : status === 'low' ? 'low' : status === 'normal' ? 'in range' : null
+    const partly = resultInterval(r)?.partly
+    const statusWord = partly ? (partly === 'above' ? 'partly high' : 'partly low') : status === 'high' ? 'high' : status === 'low' ? 'low' : status === 'normal' ? 'in range' : null
     const own = [t?.name, ...(t?.aliases.map((a) => a.text) ?? []), t?.category, r.reportedName, ...valueTexts(r), r.unit, r.qualitative, r.note, r.specimen, r.method, statusWord]
     if (!wordsIn(own, words).length) continue
     if (matchesAll([...own, ...rep], words)) g.hits.push(r)
@@ -115,7 +114,8 @@ function searchResults(store: Store, profileId: string, words: string[], reportC
         labName: r.labName,
         measure: m,
         text: m ? null : (r.qualitative ?? r.reportedText),
-        status: m ? rangeStatus(m.value, m.comparator, refOf(r)) : 'unknown'
+        interval: resultInterval(r),
+        status: reportedStatus(r)
       }
     })
     const n = g.hits.length

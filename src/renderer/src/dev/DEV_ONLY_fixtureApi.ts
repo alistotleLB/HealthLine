@@ -669,7 +669,10 @@ export function createDevFixtureApi(): HealthlineApi {
         await delay()
         return mode === 'noprofile' ? null : PROFILE
       },
-      setActive: async () => undefined
+      setActive: async () => undefined,
+      delete: async () => {
+        mode = 'noprofile'
+      }
     },
     tests: { catalogue: async () => catalogue },
     home: {
@@ -681,13 +684,6 @@ export function createDevFixtureApi(): HealthlineApi {
           return { kind: 'empty', profile: mode === 'empty' ? PROFILE : null, pending: [] }
         }
         return latestView()
-      }
-    },
-    demo: {
-      open: async () => {
-        await delay()
-        mode = 'full'
-        return PROFILE
       }
     },
     import: {

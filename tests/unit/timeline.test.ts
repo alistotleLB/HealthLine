@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { addDays, daysBetween, fmtDayRange, isDay, monthEnd } from '../../src/core/days'
 import { checkMeasurement, measurementText } from '../../src/core/measurements'
 import { CATALOGUE } from '../../src/main/db/catalogue'
-import { ensureDemoProfile } from '../../src/main/db/demo'
+import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
 import {
   addEvent,

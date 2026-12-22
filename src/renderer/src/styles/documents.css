@@ -278,46 +278,12 @@
   overflow-wrap: anywhere;
 }
 
-.doc-page {
-  display: grid;
-  gap: var(--s2);
-  justify-items: center;
-}
-
-.doc-page-box {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  padding: var(--s3);
+/* The drawer's preview: the same page column as the full view, in a short box. */
+.source-compact {
+  height: 340px;
   border-radius: var(--radius-sm);
+  overflow: hidden;
   background: var(--sunken);
-  overflow: auto;
-}
-
-.doc-page-box canvas,
-.doc-page-box img {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  background: var(--panel);
-  box-shadow: var(--shadow-panel);
-}
-
-.doc-page-error {
-  color: var(--alarm);
-  font-weight: 600;
-}
-
-.doc-page-nav {
-  display: flex;
-  align-items: center;
-  gap: var(--s3);
-}
-
-.btn-icon {
-  min-width: var(--target);
-  padding: 0;
-  justify-content: center;
 }
 
 .doc-facts {

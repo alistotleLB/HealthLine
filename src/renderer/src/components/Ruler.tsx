@@ -1,12 +1,13 @@
 // The "position in range" ruler, drawn like the approved mockup from rulerGeometry() output, with Ali's notes N-009/N-010:
 // the track is green in the middle of the lab range, turns gradually through amber to red approaching each concerning edge,
 // and is solid red beyond it, on every row. A thin white tick marks each edge. Open circle for today's value;
-// a bounded value (<0.01) is an open bracket facing the possible values.
+// a bounded value (<0.01) is an open bracket facing the possible values; a printed range of counts ("0 - 2" /HPF)
+// is a bracket spanning both ends.
 // Positions and colour stops are never computed here; they all come from src/core/ruler.ts.
 import { useId } from 'react'
-import { rulerGeometry, type RulerGeometry } from '../../../core/ruler'
+import { intervalRulerGeometry, rulerGeometry, type RulerGeometry } from '../../../core/ruler'
 import type { ZoneTone } from '../../../core/concern'
-import type { Measure, RangeStatus, RefRange } from '../../../shared/types'
+import type { Measure, RangeStatus, RefRange, ResultInterval } from '../../../shared/types'
 
 const W = 148
 const H = 22
@@ -64,6 +65,17 @@ export function RulerSvg({ geometry, width = 132 }: { geometry: RulerGeometry; w
       {marker.kind === 'bracket-left' && (
         <path d={`M${mx - 5} ${MID - 7} H${mx} V${MID + 7} H${mx - 5}`} fill="none" stroke="var(--ink)" strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
       )}
+      {marker.kind === 'span' && (
+        // A printed range of counts: a bracket from one end to the other.
+        <path
+          d={`M${mx} ${MID - 6} V${MID + 6} M${mx} ${MID} H${x(marker.end ?? marker.pos)} M${x(marker.end ?? marker.pos)} ${MID - 6} V${MID + 6}`}
+          fill="none"
+          stroke="var(--ink)"
+          strokeWidth={2.5}
+          strokeLinecap="round"
+          data-marker="span"
+        />
+      )}
       {marker.kind === 'bracket-right' && (
         <path d={`M${mx + 5} ${MID - 7} H${mx} V${MID + 7} H${mx + 5}`} fill="none" stroke="var(--ink)" strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
       )}
@@ -75,13 +87,19 @@ export function Ruler({
   measure,
   refRange,
   status,
-  width
+  width,
+  interval
 }: {
   measure: Measure | null
   refRange: RefRange | null
   status: RangeStatus
   width?: number
+  /** A result printed as a range of counts ("0 - 2" /HPF): drawn as a bracket from one end to the other. */
+  interval?: ResultInterval | null
 }) {
+  if (!measure && interval) {
+    return <RulerSvg geometry={intervalRulerGeometry({ low: interval.low, high: interval.high, unit: interval.unit ?? '', ref: refRange, status, partly: interval.partly })} width={width} />
+  }
   if (!measure) return <span className="muted">No scale</span>
   const geometry = rulerGeometry({ value: measure.value, comparator: measure.comparator, unit: measure.unit, ref: refRange, status })
   return <RulerSvg geometry={geometry} width={width} />

@@ -5,12 +5,12 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { DatabaseSync } from 'node:sqlite'
 import { DB_FILE, migrate } from '../../src/main/db/database'
-import { ensureDemoProfile } from '../../src/main/db/demo'
-import { textPdf } from '../../src/main/db/demo-documents'
+import { ensureDemoProfile } from '../support/demo'
+import { textPdf } from '../support/demo-documents'
 import { Store } from '../../src/main/db/store'
 import { readOriginal, sha256, writeOriginal } from '../../src/main/files'
 import {
@@ -34,6 +34,30 @@ import {
   writeBackup
 } from '../../src/main/services/backup'
 
+/** Names of files whose flush to disk, and whose removal, fail (a full or failing disk). */
+const broken = vi.hoisted(() => ({ flush: null as string | null, remove: null as string | null, fds: new Set<number>() }))
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>()
+  const io = (): never => {
+    throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
+  }
+  const patched = {
+    ...fs,
+    openSync: ((path: string, ...rest: [string]) => {
+      const fd = fs.openSync(path, ...rest)
+      if (broken.flush && String(path).endsWith(broken.flush)) broken.fds.add(fd)
+      return fd
+    }) as typeof fs.openSync,
+    closeSync: (fd: number) => {
+      broken.fds.delete(fd)
+      fs.closeSync(fd)
+    },
+    fsyncSync: (fd: number) => (broken.fds.has(fd) ? io() : fs.fsyncSync(fd)),
+    rmSync: ((path: string, o?: object) => (broken.remove && String(path).endsWith(broken.remove) ? io() : fs.rmSync(path, o))) as typeof fs.rmSync
+  }
+  return { ...patched, default: patched }
+})
+
 const root = join(process.cwd(), '.test-data')
 let work: string
 let dataDir: string
@@ -48,6 +72,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  broken.flush = null
+  broken.remove = null
   store?.close()
   rmSync(work, { recursive: true, force: true })
 })
@@ -157,6 +183,40 @@ describe('backup and restore', () => {
     expect(databaseFacts(join(dataDir, DB_FILE)).tables).toEqual(facts.tables)
     expect(fileHashes(dataDir)).toEqual(hashes)
     store = Store.open(dataDir)
+  })
+
+  it('when the finished mark cannot be flushed to disk, the current data comes back and the message is true', async () => {
+    seed()
+    const target = join(work, 'c.hlbackup')
+    await backup(target)
+    store.createProfile({ name: 'Added after the backup', dateOfBirth: '1990-05-05', sex: 'female' })
+    const prepared = await prepareRestore(target, dataDir)
+    store.close()
+    const hashes = fileHashes(dataDir)
+    broken.flush = 'swap-done'
+    expect(() => swapInRestore(dataDir, prepared.stagingDir)).toThrow(/left as it was/)
+    broken.flush = null
+    recoverInterruptedRestore(dataDir)
+    store = Store.open(dataDir)
+    expect(store.listProfiles().map((p) => p.name)).toContain('Added after the backup')
+    expect(fileHashes(dataDir)).toEqual(hashes)
+  })
+
+  it('when that mark cannot be taken back either, the restore stands and is never reported as undone', async () => {
+    seed()
+    const target = join(work, 'd.hlbackup')
+    await backup(target)
+    store.createProfile({ name: 'Added after the backup', dateOfBirth: '1990-05-05', sex: 'female' })
+    const prepared = await prepareRestore(target, dataDir)
+    store.close()
+    broken.flush = 'swap-done'
+    broken.remove = 'swap-done'
+    expect(() => swapInRestore(dataDir, prepared.stagingDir)).not.toThrow()
+    broken.flush = broken.remove = null
+    recoverInterruptedRestore(dataDir)
+    store = Store.open(dataDir)
+    expect(store.listProfiles().map((p) => p.name)).toContain('Rami Haddad')
+    expect(store.listProfiles().map((p) => p.name)).not.toContain('Added after the backup')
   })
 
   it('a swap cut off midway is undone on the next start', async () => {

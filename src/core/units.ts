@@ -33,6 +33,26 @@ const FIXED: Record<string, string> = {
   '%': '%',
   percent: '%',
   pourcent: '%',
+  ml: 'mL',
+  // Semen analysis (N-033): sperm per mL of semen, and sperm in the whole sample.
+  'million/ml': '10*6/mL',
+  'millions/ml': '10*6/mL',
+  'mil/ml': '10*6/mL',
+  'mill/ml': '10*6/mL',
+  'm/ml': '10*6/mL',
+  'mio/ml': '10*6/mL',
+  million: '10*6',
+  millions: '10*6',
+  mio: '10*6',
+  '10^6': '10*6',
+  '10*6': '10*6',
+  'x10^6': '10*6',
+  'million/ejaculate': '10*6',
+  'millions/ejaculate': '10*6',
+  'millions/ejaculat': '10*6',
+  'millions/éjaculat': '10*6',
+  '10^6/ejaculate': '10*6',
+  'x10^6/ejaculate': '10*6',
   'mmol/mol': 'mmol/mol',
   fl: 'fL',
   pg: 'pg',
@@ -106,6 +126,14 @@ const FIXED: Record<string, string> = {
 }
 
 /**
+ * A test measured without a unit (a ratio, specific gravity, pH, INR): a result printed with no unit is complete.
+ * Takes the catalogue's default unit, in UCUM: "1", "[pH]" or an annotation such as "{ratio}" or "{INR}".
+ */
+export function isUnitlessUnit(defaultUnit: string | null | undefined): boolean {
+  return !!defaultUnit && /^(?:1|\[pH\]|\{[^}]*\})$/.test(defaultUnit.trim())
+}
+
+/**
  * The canonical (UCUM-compatible) spelling of a printed unit, or null when it is not recognised.
  * normaliseUnit("mg/dl") = "mg/dL", normaliseUnit("µmol/L") = "umol/L", normaliseUnit("K/uL") = "10*3/uL".
  */
@@ -125,10 +153,11 @@ export function normaliseUnit(printed: string): string | null {
   if (k in FIXED) return FIXED[k]
 
   // Powers of ten per volume: 10^3/uL, 10*3/uL, x10^9/L, ×10E9/L, 10^3/mm3.
-  const pow = /^(?:[x×*])?10(?:\^|\*|e|\*\*)?(\d{1,2})\/(ul|l|mm3)$/.exec(k)
+  const pow = /^(?:[x×*])?10(?:\^|\*|e|\*\*)?(\d{1,2})\/(ul|l|ml|mm3)$/.exec(k)
   if (pow) {
     const n = Number(pow[1])
     if (pow[2] === 'l') return `10*${n}/L`
+    if (pow[2] === 'ml') return `10*${n}/mL`
     return `10*${n}/uL` // mm3 = uL
   }
   // Mass and molar concentrations.

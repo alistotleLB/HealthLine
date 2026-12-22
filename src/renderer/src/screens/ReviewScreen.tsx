@@ -5,7 +5,7 @@
 // Keyboard: up/down rows, left/right fields, Tab through uncertain fields, Enter edits, A accepts the row,
 // 1 / 2 keep one reading. Confirming is the one main (yellow) action. Printed lines HealthLine did not read
 // (N-014) are outlined on the page with a number and listed under the rows, each to add or dismiss.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowLeft, CalendarDays, Check, CircleAlert, CircleCheck, Copy, FileWarning, History, Loader2, Plus, RefreshCw, ScanEye, Trash2, UserRound, X } from 'lucide-react'
 import type { Profile, ReviewField, ReviewRow, ReviewView, SourceBox, UnreadLine } from '../../../shared/types'
 import { getApi } from '../api'
@@ -15,6 +15,7 @@ import { SourcePage, forgetPageImages } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { errorText } from '../lib/errors'
 import { fmtDate, fmtValue, isoParts, plural, rangeText, unitLabel } from '../lib/format'
+import { sampleLabel } from '../../../core/sample'
 import { forgetSourcePdf } from '../lib/pdf'
 import {
   FIELD_LABEL,
@@ -57,12 +58,19 @@ function shownText(row: ReviewRow, field: ReviewField, flagEcho: Record<string, 
     case 'unit':
       return row.measure?.unit ? unitLabel(row.measure.unit) : (row.printedUnit ?? '—')
     case 'ref':
+      // A range printed as levels with none chosen yet: the levels are listed under it.
+      if (levelsPrinted(row) && (!row.ref || (row.ref.low === null && row.ref.high === null))) return 'Not chosen'
       return row.ref ? rangeText(row.ref) : (row.printedRef ?? 'None given')
     case 'labFlag': {
       const f = row.resultId in flagEcho ? flagEcho[row.resultId] : row.printedFlag
       return f ? f : 'None'
     }
   }
+}
+
+/** The lab printed the range as levels, one per line ("Desirable: < 200" / "Borderline: 200 - 239"). */
+function levelsPrinted(row: ReviewRow): boolean {
+  return !!row.printedRef?.includes('\n')
 }
 
 /** "day first" / "month first" for one reading of a printed date like 04/05/2025. */
@@ -404,6 +412,7 @@ export function ReviewScreen({
   const removable = r.status === 'pending_review' || r.status === 'confirmed'
   const cq = view.dateQuestions.find((d) => d.field === 'collectedAt')
   const meta = [
+    sampleLabel(r.samples),
     cq && !cq.answer ? (cq.printed ? `Collected ${cq.printed} (date to choose)` : 'Collection date to choose') : `Collected ${fmtDate(r.collectedAt)}`,
     r.printedLabName ? `Lab printed as “${r.printedLabName}”` : null,
     r.fileName,
@@ -487,6 +496,12 @@ export function ReviewScreen({
               <p>
                 {view.patientWarning} <span className="caption">You'll be asked before anything is added.</span>
               </p>
+            </div>
+          )}
+          {view.linesUnchecked && (
+            <div className="notice notice-ask">
+              <FileWarning aria-hidden="true" size={20} className="notice-icon" />
+              <p>HealthLine couldn't check this report for lines it missed. Compare the rows with the page before you confirm.</p>
             </div>
           )}
 
@@ -692,6 +707,26 @@ export function ReviewScreen({
                                   )}
                                   {f === 'test' && !corrected && x.reportedName !== x.testName && <span className="caption">printed “{x.reportedName}”</span>}
                                   {f === 'test' && x.ownTest && <span className="caption">Not in HealthLine's list: kept as its own test</span>}
+                                  {f === 'ref' && !corrected && levelsPrinted(x) && (
+                                    // A range printed as levels: the whole list as printed, under the level used.
+                                    // Each level wraps only between its name and its range, never inside "70 - 110".
+                                    <span className="caption field-levels">
+                                      {x.printedRef!.split('\n').map((line, i) => {
+                                        const m = /^(.*?:)\s*(.*)$/.exec(line)
+                                        return (
+                                          <span key={i} className="level-line">
+                                            {m ? (
+                                              <>
+                                                {m[1]} <span className="level-range">{m[2]}</span>
+                                              </>
+                                            ) : (
+                                              line
+                                            )}
+                                          </span>
+                                        )
+                                      })}
+                                    </span>
+                                  )}
                                 </button>
                               )}
                               {!isEditing && choice && (
@@ -741,7 +776,7 @@ export function ReviewScreen({
                         })}
                         <td className="rv-check">
                           <div className="stack rv-check-inner">
-                            {x.measure && <StatusPill status={x.status} />}
+                            {(x.measure || x.interval) && <StatusPill status={x.status} partly={x.interval?.partly ?? null} />}
                             {x.readOnce && (
                               <span className="read-once" title={READ_ONCE_HELP}>
                                 Read once
@@ -1019,7 +1054,7 @@ export function ReviewScreen({
 
       {modal === 'patient' && (
         <Dialog
-          title="Is this report yours?"
+          title={view.otherPatients?.length ? `Are all these results ${profile ? `${profile.name.split(' ')[0]}'s` : 'yours'}?` : 'Is this report yours?'}
           alert
           onClose={() => setModal(null)}
           actions={
@@ -1028,7 +1063,7 @@ export function ReviewScreen({
                 Cancel
               </button>
               <button type="button" className="btn btn-primary" onClick={() => void confirm(true)} disabled={busy}>
-                Yes, it's {profile ? `${profile.name.split(' ')[0]}'s` : 'mine'}: confirm report
+                {view.otherPatients?.length ? 'Yes, all of them' : `Yes, it's ${profile ? `${profile.name.split(' ')[0]}'s` : 'mine'}`}: confirm report
               </button>
             </>
           }
@@ -1041,6 +1076,12 @@ export function ReviewScreen({
                 .filter(Boolean)
                 .join(', ')}
             </dd>
+            {view.otherPatients?.map((o) => (
+              <Fragment key={o.page}>
+                <dt>On page {o.page}</dt>
+                <dd>{[o.name ?? 'No name printed', o.dateOfBirth ? `born ${printedDate(o.dateOfBirth)}` : null].filter(Boolean).join(', ')}</dd>
+              </Fragment>
+            ))}
             <dt>This profile</dt>
             <dd>{profile ? `${profile.name}, born ${fmtDate(profile.dateOfBirth)}` : 'No profile'}</dd>
           </dl>

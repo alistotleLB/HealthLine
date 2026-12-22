@@ -15,8 +15,9 @@ export interface RulerGeometry {
   stops: ZoneStop[] | null
   /** Track positions of the concerning edges, where the solid red begins. */
   edges: number[]
-  marker: { pos: number; kind: 'point' | 'bracket-left' | 'bracket-right' }
-  // bracket-left = "<x": the bracket opens toward lower values; bracket-right = ">x"
+  marker: { pos: number; kind: 'point' | 'bracket-left' | 'bracket-right' | 'span'; end?: number }
+  // bracket-left = "<x": the bracket opens toward lower values; bracket-right = ">x"; span = a printed range of
+  // counts ("0 - 2" /HPF), drawn from pos to end
   status: RangeStatus
   label: string // accessible name in words, e.g. "38 ng/mL, inside the lab range 30 to 400"
 }
@@ -99,6 +100,29 @@ export function rulerGeometry(input: {
     status,
     label: buildLabel(value, comparator, unit, input.ref, status)
   }
+}
+
+/**
+ * The ruler for a result printed as a range of counts ("0 - 2" /HPF, see core/interval.ts): a bracket spanning
+ * both printed ends, never a point. The scale covers both ends and the lab range.
+ */
+export function intervalRulerGeometry(input: { low: number; high: number; unit: string; ref: RefRange | null; status: RangeStatus; partly: 'above' | 'below' | null }): RulerGeometry {
+  const base = rulerGeometry({ value: input.low, comparator: null, unit: input.unit, ref: input.ref, status: input.status, otherValues: [input.high] })
+  const pos = (x: number) => Math.min(1, Math.max(0, (x - base.min) / (base.max - base.min)))
+  const valueWords = `between ${fmt(input.low)} and ${fmt(input.high)}${input.unit ? ' ' + input.unit : ''}`
+  const range = rangeWords(input.ref)
+  const where = !range
+    ? 'no lab range given'
+    : input.partly
+      ? `partly ${input.partly} ${range}`
+      : input.status === 'normal'
+        ? `inside ${range}`
+        : input.status === 'high'
+          ? `above ${range}`
+          : input.status === 'low'
+            ? `below ${range}`
+            : `position against ${range} is unclear`
+  return { ...base, marker: { pos: pos(input.low), end: pos(input.high), kind: 'span' }, label: `${valueWords}, ${where}` }
 }
 
 /** Share of the chart height a value is drawn beyond a range edge it only reaches by rounding (the ruler uses half

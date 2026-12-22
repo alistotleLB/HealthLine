@@ -60,7 +60,7 @@ export function visitCandidates(data: VisitData, from: string, to: string): Visi
   const tests = data.series
     .map((series, i) => {
       const values = series.values.filter((v) => inRange(v.day, from, to))
-      const outside = values.some((v) => v.status === 'high' || v.status === 'low')
+      const outside = values.some((v) => v.status === 'high' || v.status === 'low' || !!v.interval?.partly)
       const rank = findingOrder.has(series.key) ? findingOrder.get(series.key)! : outside ? 1e6 : 2e6
       return { series, values, flagged: findingOrder.has(series.key) || outside, rank, i }
     })

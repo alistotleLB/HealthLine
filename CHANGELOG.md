@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0 (16 Dec 2026)
+
+- Delete profile: remove a person and everything recorded for them, from the profile menu (an old demo profile too).
+- Sample types: each report says whether it is a blood, urine, semen or stool test, and urine or semen results are never filed as blood tests.
+- Semen analysis: sperm count, motility, shape and the other semen results are recognised and charted.
+- Reading reports: scroll through every page of a report, and of your visit report preview, like a word processor.
+- General performance and stability improvements.
+
 ## 1.3.0 (15 Dec 2026)
 
 - Welcome: HealthLine asks your name, date of birth and sex when you first open it.

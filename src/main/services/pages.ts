@@ -106,7 +106,10 @@ export function readPageImage(store: Store, imageId: string): { mime: string; by
   return { mime: 'image/png', bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer }
 }
 
-/** Deletes a report's page pictures (before the report is discarded; its page rows go with the report). */
-export function deletePageImages(store: Store, reportId: string): void {
-  for (const p of store.listReportPages(reportId)) if (p.imagePath) rmSync(resolveStored(store, p.imagePath), { force: true })
+/** A report's stored page pictures, to delete once the report itself is gone (its page rows go with it). */
+export function pageImagePaths(store: Store, reportId: string): string[] {
+  return store
+    .listReportPages(reportId)
+    .map((p) => p.imagePath)
+    .filter((p): p is string => !!p)
 }

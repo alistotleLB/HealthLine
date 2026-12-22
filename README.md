@@ -134,6 +134,9 @@ That's what Review is for. Nothing appears in your charts until you have checked
 **Can I keep records for my family too?**
 Yes. Open the profile menu (your name, top right) and choose **New profile…**. Each person's results stay separate, and you switch between them from the same menu.
 
+**How do I remove a profile?**
+Open the profile menu and choose **Delete profile…**. HealthLine asks first, then deletes that person's reports, results, timeline and documents. Make a backup in Settings first if you might want them back.
+
 **How do I move to a new computer?**
 Make a backup in **Settings > Backup**, copy the file over, install HealthLine on the new computer and choose **Restore from a backup** in Settings > Backup.
 

@@ -1661,11 +1661,17 @@ kbd {
 }
 
 .source-scroll {
+  grid-row: 2; /* stays in the stretching row when a compact view has no toolbar */
   position: relative;
   overflow: auto;
   padding: var(--s3);
   background: var(--sunken);
   min-height: 0;
+}
+
+/* Pages stack in one column with a gap, like a word processor; wider-than-pane pages scroll sideways. */
+.source-page + .source-page {
+  margin-top: var(--s4);
 }
 
 .source-sheet {
@@ -1848,6 +1854,15 @@ kbd {
 }
 
 .field-printed {
+  white-space: nowrap;
+}
+
+/* A range printed as levels ("Desirable: < 200" / "Borderline: 200 - 239" ...): one level per line, as printed;
+   a level wraps only between its name and its range. */
+.field-levels .level-line {
+  display: block;
+}
+.field-levels .level-range {
   white-space: nowrap;
 }
 

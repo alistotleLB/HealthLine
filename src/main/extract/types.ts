@@ -21,7 +21,9 @@ export interface ExtractedRow {
   decimals: number | null // printed decimal places
   qualitative: string | null // e.g. "Negative", exactly as printed
   unit: string | null // as printed
-  refText: string | null // as printed
+  refText: string | null // as printed (for a range printed as levels: the chosen level's range, else the whole list)
+  /** A range printed as levels: every level exactly as printed, one per line ("Desirable: < 200\nBorderline: 200 - 239"). */
+  refPrinted?: string | null
   refLow: number | null
   refHigh: number | null
   labFlag: string | null // as printed
@@ -45,6 +47,13 @@ export interface ExtractedRow {
   otherReading?: OtherReading | null
 }
 
+/** The patient one page prints: at least a name or a birth date. */
+export interface PagePatient {
+  page: number
+  name: string | null
+  dateOfBirth: PrintedDate | null
+}
+
 export interface ExtractedReport {
   /** text-pdf: every page has text; scan-pdf: every page is an image; mixed-pdf: both; photo: JPG/PNG/HEIC. */
   kind: 'text-pdf' | 'scan-pdf' | 'mixed-pdf' | 'photo'
@@ -57,6 +66,8 @@ export interface ExtractedReport {
   accession: string | null
   amended: boolean
   patient: { name: string | null; dateOfBirth: PrintedDate | null; sex: Sex | null }
+  /** Every page that prints a patient beside a label, in page order: a file can hold two people's reports. */
+  pagePatients?: PagePatient[]
   collected: PrintedDate | null
   reported: PrintedDate | null
   fasting: boolean | null

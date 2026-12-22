@@ -3,7 +3,7 @@
 // store each time a tick changes, drawn with pdf.js, so the preview is exactly the file that is saved.
 // Values are never typed or changed here; the renderer only sends back which ids are ticked.
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
+import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { ArrowLeft, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, FolderOpen, RefreshCw } from 'lucide-react'
 import { pickVisitReport, presetRange, visitCandidates, defaultSelection, normaliseRange, type VisitPreset } from '../../../core/visit'
 import { fmtDay, isDay } from '../../../core/days'
@@ -12,6 +12,7 @@ import { getApi } from '../api'
 import { errorText } from '../lib/errors'
 import { plural } from '../lib/format'
 import { loadPdfBytes } from '../lib/pdf'
+import { drawPdfPage } from '../lib/docs'
 import '../styles/visit-report.css'
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; data: VisitData }
@@ -100,9 +101,9 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
     []
   )
 
-  // Draw the current page at the width of the preview column.
+  // Every page of the PDF in one scrolling column, like a word processor, at the width of the preview column.
   const paper = useRef<HTMLDivElement>(null)
-  const canvas = useRef<HTMLCanvasElement>(null)
+  const pageEls = useRef<(HTMLCanvasElement | null)[]>([])
   const [fit, setFit] = useState(640)
   useLayoutEffect(() => {
     const el = paper.current
@@ -114,28 +115,61 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
     return () => ro.disconnect()
   }, [load.state])
   const doc = preview.doc
+  // Page sizes up front, so the column keeps its height while a new preview is drawn.
+  const [ratios, setRatios] = useState<number[]>([])
   useEffect(() => {
-    if (!doc || !canvas.current) return
-    let task: RenderTask | null = null
+    if (!doc) return
     let alive = true
-    void doc.getPage(Math.min(Math.max(1, page), doc.numPages)).then((p) => {
-      if (!alive || !canvas.current) return
-      const base = p.getViewport({ scale: 1 })
-      const ratio = window.devicePixelRatio || 1
-      const vp = p.getViewport({ scale: (fit / base.width) * ratio })
-      const c = canvas.current
-      c.width = Math.floor(vp.width)
-      c.height = Math.floor(vp.height)
-      c.style.width = `${vp.width / ratio}px`
-      c.style.height = `${vp.height / ratio}px`
-      task = p.render({ canvas: c, viewport: vp })
-      task.promise.catch(() => undefined)
-    })
+    Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1).then((p) => p.getViewport({ scale: 1 })))).then(
+      (vps) => alive && setRatios(vps.map((v) => v.height / v.width)),
+      () => undefined
+    )
     return () => {
       alive = false
-      task?.cancel()
     }
-  }, [doc, page, fit])
+  }, [doc])
+
+  // The page in view: the one under a line a third of the way down the visible part of the column (the last one once
+  // scrolled to the end). The column scrolls on its own in wide windows and with the window in narrow ones.
+  const frame = useRef(0)
+  const readPage = useCallback(() => {
+    const area = paper.current
+    const els = pageEls.current.filter((e): e is HTMLCanvasElement => !!e)
+    if (!area || !els.length) return
+    const r = area.getBoundingClientRect()
+    const barBottom = document.querySelector('.vr-toolbar')?.getBoundingClientRect().bottom ?? 0 // sticky above the pages in narrow windows
+    const top = Math.max(r.top, barBottom)
+    const bottom = Math.min(r.bottom, window.innerHeight)
+    const own = area.scrollHeight > area.clientHeight + 1
+    const root = document.scrollingElement ?? document.documentElement
+    const atEnd = own ? area.scrollTop > 2 && area.scrollTop + area.clientHeight >= area.scrollHeight - 2 : root.scrollTop > 2 && root.scrollTop + root.clientHeight >= root.scrollHeight - 2 && r.bottom <= window.innerHeight
+    let n = 1
+    if (atEnd) n = els.length
+    else {
+      const probe = top + (bottom - top) / 3
+      els.forEach((e, i) => {
+        if (e.getBoundingClientRect().top <= probe) n = i + 1
+      })
+    }
+    setPage(n)
+  }, [])
+  useEffect(() => {
+    const onScroll = (): void => {
+      cancelAnimationFrame(frame.current)
+      frame.current = requestAnimationFrame(readPage)
+    }
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      document.removeEventListener('scroll', onScroll, { capture: true })
+      window.removeEventListener('resize', onScroll)
+      cancelAnimationFrame(frame.current)
+    }
+  }, [readPage])
+  const goTo = (n: number): void => {
+    pageEls.current[n - 1]?.scrollIntoView({ block: 'start' })
+    setPage(n)
+  }
 
   // Free the last PDF when leaving the screen.
   const docRef = useRef<PDFDocumentProxy | null>(null)
@@ -403,13 +437,13 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
       <section className="vr-preview" aria-label="Report preview">
         <div className="vr-toolbar">
           <div className="vr-pager">
-            <button type="button" className="icon-btn vr-page-btn" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            <button type="button" className="icon-btn vr-page-btn" aria-label="Previous page" disabled={page <= 1} onClick={() => goTo(page - 1)}>
               <ChevronLeft aria-hidden="true" size={20} />
             </button>
             <span className="vr-page-count" aria-live="polite">
               {pages ? `Page ${Math.min(page, pages)} of ${pages}` : 'Page –'}
             </span>
-            <button type="button" className="icon-btn vr-page-btn" aria-label="Next page" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>
+            <button type="button" className="icon-btn vr-page-btn" aria-label="Next page" disabled={page >= pages} onClick={() => goTo(page + 1)}>
               <ChevronRight aria-hidden="true" size={20} />
             </button>
           </div>
@@ -448,12 +482,51 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
         )}
         <div className="vr-paper-area" ref={paper}>
           {doc ? (
-            <canvas ref={canvas} className={`vr-paper${preview.state !== 'ready' ? ' is-updating' : ''}`} role="img" aria-label={`Visit report, page ${Math.min(page, pages)} of ${pages}`} />
+            <div className="vr-pages">
+              {Array.from({ length: pages }, (_, i) => (
+                <VisitPage
+                  key={i}
+                  doc={doc}
+                  n={i + 1}
+                  width={fit}
+                  ratio={ratios[i] ?? 297 / 210}
+                  updating={preview.state !== 'ready'}
+                  label={`Visit report, page ${i + 1} of ${pages}`}
+                  canvasRef={(el) => {
+                    pageEls.current[i] = el
+                  }}
+                />
+              ))}
+            </div>
           ) : (
             preview.state !== 'error' && <p className="vr-making">Making the preview…</p>
           )}
         </div>
       </section>
     </div>
+  )
+}
+
+/** One page of the visit report preview, redrawn when the PDF changes. */
+function VisitPage({ doc, n, width, ratio, updating, label, canvasRef }: { doc: PDFDocumentProxy; n: number; width: number; ratio: number; updating: boolean; label: string; canvasRef: (el: HTMLCanvasElement | null) => void }) {
+  const canvas = useRef<HTMLCanvasElement | null>(null)
+  useEffect(() => {
+    const c = canvas.current
+    if (!c) return
+    const drawing = drawPdfPage(doc, n, c, width)
+    drawing.done.catch(() => undefined)
+    return () => drawing.cancel()
+  }, [doc, n, width])
+  return (
+    <canvas
+      ref={(el) => {
+        canvas.current = el
+        canvasRef(el)
+      }}
+      className={`vr-paper${updating ? ' is-updating' : ''}`}
+      style={{ width, height: Math.round(width * ratio) }}
+      role="img"
+      aria-label={label}
+    />
   )
 }

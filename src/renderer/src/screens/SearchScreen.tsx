@@ -61,16 +61,19 @@ function Marked({ text, words }: { text: string; words: string[] }) {
 }
 
 function ResultLine({ r }: { r: SearchResultLine }) {
-  const out = r.status === 'high' || r.status === 'low'
+  const partly = r.interval?.partly ?? null
+  const high = r.status === 'high' || partly === 'above'
+  const out = high || r.status === 'low' || partly === 'below'
+  const unit = r.measure?.unit ?? r.interval?.unit
   return (
     <li className="sr-result">
       <span className="sr-value tnum">
         {r.measure ? fmtValue(r.measure) : r.text}
-        {r.measure?.unit && <span className="sr-unit"> {unitLabel(r.measure.unit)}</span>}
+        {unit && <span className="sr-unit"> {unitLabel(unit)}</span>}
       </span>
       {out ? (
         <span className="sr-flag">
-          <span aria-hidden="true">{r.status === 'high' ? '▲' : '▼'}</span> {statusWords(r.status)}
+          <span aria-hidden="true">{high ? '▲' : '▼'}</span> {partly ? `Partly ${high ? 'high' : 'low'}` : statusWords(r.status)}
         </span>
       ) : r.status === 'normal' ? (
         <span className="sr-ok">In range</span>
