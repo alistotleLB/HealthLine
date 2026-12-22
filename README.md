@@ -50,6 +50,7 @@ It was made for one person's own records, kept on one computer.
 ## What you can do
 
 - **Import a report in seconds.** Drag PDF lab reports, scans or phone photos (JPG, PNG, HEIC) onto the window. HealthLine reads them on your computer, several at once. Reports already imported are refused, so nothing is counted twice.
+- **Blood, urine, semen and stool tests, kept apart.** Each report is labelled with its type, and a urine result is never mixed up with the blood test of the same name.
 - **Check every number against the page.** On **Review**, each result sits beside the original page, with the spot it came from outlined. Correct anything, then confirm. Lines HealthLine couldn't read are marked, never skipped quietly.
 - **See what changed.** **Latest** shows your newest report with a range bar per test, the change since last time and the rate per year. Red always comes with a word and an arrow (▲ High, ▼ Low).
 - **Follow one test over the years.** Click a test to see its full history as a chart and a table. Click any point to open the page it came from. Add the target range your doctor gave you.
@@ -126,7 +127,7 @@ Yes. HealthLine is free and open source (MIT licence). The optional AI uses your
 No. HealthLine shows your results clearly and says what changed. It does not diagnose or give medical advice. Talk to your doctor about your results.
 
 **Which reports can it read?**
-Lab reports in English and French: text PDFs, scanned PDFs and phone photos. It knows about 300 common tests (blood counts, cholesterol, thyroid, vitamins, hormones and more). A test it doesn't know is added under the lab's own name, never dropped. Reports written in Arabic can't be read yet; you can add those results by hand.
+Lab reports in English and French: text PDFs, scanned PDFs and phone photos. It knows about 300 common tests (blood counts, cholesterol, thyroid, vitamins, hormones, urine and semen tests and more). A test it doesn't know is added under the lab's own name, never dropped. Reports written in Arabic can't be read yet; you can add those results by hand.
 
 **What if it reads a number wrong?**
 That's what Review is for. Nothing appears in your charts until you have checked it against the page and confirmed it. You can correct a result later too.
