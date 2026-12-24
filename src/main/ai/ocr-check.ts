@@ -62,6 +62,26 @@ function onLine(text: string, items: TextItem[]): boolean {
   return false
 }
 
+/**
+ * Is this unit printed on the line as a whole unit? "g/L" inside "mg/L" is another unit, 1,000 times smaller (audit A4),
+ * and "/uL" inside "10^3/uL" is one 1,000 times larger. A unit glued to its number ("5.4mmol/L") counts.
+ */
+export function unitOnLine(unit: string | null, items: Pick<TextItem, 'str'>[]): boolean {
+  const u = compact(unit)
+  if (!u) return false
+  const text = items
+    .flatMap((i) => i.str.split(/\s+/))
+    .map(compact)
+    .filter(Boolean)
+    .join(' ')
+  const esc = (c: string): string => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
+  const body = [...u].map(esc).join(' ?')
+  // Before it: no letter of a longer unit, and no prefix read as a word of its own ("m g/L").
+  const before = /^\p{L}/u.test(u) ? '(?<![\\p{L}/%^*]|(?:^| )[munpkdf] )' : u.startsWith('/') ? '(?<![\\p{L}%]|[\\^*e]-?\\d{1,2}|(?<!\\d)10\\d{1,2})' : ''
+  const after = /[\p{L}\d]$/u.test(u) ? '(?![\\p{L}/^])' : ''
+  return new RegExp(before + body + after, 'u').test(text)
+}
+
 /** Compares one AI row with the OCR reading of its page (same straightened picture, so the same coordinates). */
 export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): OcrCheckResult {
   const why: string[] = []
@@ -85,12 +105,12 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
   }
   // Strict unit: the AI unit is not on the line, and OCR clearly reads another unit on it.
   const aiUnit = compact(row.unit)
-  const lineCompact = compact(line.map((i) => i.str).join(' '))
+  const unitFound = unitOnLine(row.unit, line)
   const unitTokens = line
     .filter((i) => (i.conf ?? 0) >= CLEAR)
     .map((i) => compact(i.str).replace(/^[\d.<>]+/, ''))
     .filter((u) => u && UNITISH.test(u))
-  if (row.column === 'current' && aiUnit && !lineCompact.includes(aiUnit) && unitTokens.length && !unitTokens.includes(aiUnit)) {
+  if (row.column === 'current' && aiUnit && !unitFound && unitTokens.length && !unitTokens.includes(aiUnit)) {
     strict = true
     why.push(`unit: OCR ${unitTokens.join('|')}`)
   }
@@ -109,7 +129,7 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
     loose = true
     why.push(`loose: comparator OCR ${ocr.numberText}`)
   }
-  if (row.column === 'current' && aiUnit && !lineCompact.includes(aiUnit)) {
+  if (row.column === 'current' && aiUnit && !unitFound) {
     loose = true
     why.push('loose: unit not on OCR line')
   }

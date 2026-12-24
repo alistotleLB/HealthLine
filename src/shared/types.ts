@@ -267,6 +267,12 @@ export type ImportOutcome =
   | { kind: 'unsupported'; fileName: string; message: string } // e.g. scans and photos before Stage 2
   | { kind: 'failed'; fileName: string; message: string; retryable: boolean }
 
+/** What Retry did with one file, by the file's place in its batch (FileProgress.index). */
+export interface RetryOutcome {
+  index: number
+  outcome: ImportOutcome
+}
+
 export type ReviewField = 'test' | 'value' | 'unit' | 'ref' | 'labFlag'
 
 export type IssueKind =
@@ -396,6 +402,10 @@ export interface ReviewView {
   otherPatients?: { page: number; name: string | null; dateOfBirth: string | null }[]
   /** The check for printed lines HealthLine did not read failed: the rows must be compared with the page by eye. */
   linesUnchecked?: boolean
+  /** An import or a Retry is still reading pages of this report: it can't be confirmed until that ends. */
+  stillReading?: boolean
+  /** The import whose Retry can read this report's missing pages, or null. */
+  retryBatchId?: string | null
   dateQuestions: DateQuestion[]
   rows: ReviewRow[] // meaning issues first, then check issues, then clear rows in printed order
   /** Plain sentences for whatever still blocks confirming (unanswered dates, unaccepted rows). Empty = can confirm. */

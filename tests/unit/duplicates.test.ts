@@ -181,7 +181,7 @@ describe('possible duplicates', () => {
     expect(() => answerDuplicate(store, a, store.listReportResults(a)[0].id, 'keep_both')).toThrow(/no duplicate question/)
     expect(() => answerDuplicate(store, a, 'x', 'merge')).toThrow(/keep_both or skip_new/)
     confirmReport(store, a, {})
-    expect(() => answerDuplicate(store, a, 'x', 'keep_both')).toThrow(/before the report is confirmed/)
+    expect(() => answerDuplicate(store, a, 'x', 'keep_both')).toThrow(/already in your records/)
     expect(findDuplicates(store, rami.id, 'missing')).toEqual([])
   })
 })

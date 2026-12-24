@@ -29,6 +29,7 @@ import type {
   CorrectionInput,
   ImportFile,
   ImportOutcome,
+  RetryOutcome,
   LatestResponse,
   ReminderRule,
   RemindersView,
@@ -101,7 +102,7 @@ export interface HealthlineApi {
     /** Batches with failed or interrupted items (kept across restarts). */
     unfinished(profileId: string): Promise<BatchProgress[]>
     /** Redoes only the failed or interrupted files and pages of a batch; finished files are left alone. */
-    retry(batchId: string): Promise<ImportOutcome[]>
+    retry(batchId: string): Promise<RetryOutcome[]>
     /** Clears a batch's failed items from the list without retrying. */
     dismiss(batchId: string): Promise<void>
   }

@@ -575,12 +575,14 @@ export function App() {
             </button>
           </div>
         )}
-        {importRunning && !importOpen && (
+        {importRunning && (!importOpen || imports.runs.length === 0) && (
           <div className="flash" role="status">
             <span>Importing {plural(imports.waitingFiles, 'file', 'files')}…</span>
-            <button type="button" className="link-button" onClick={() => setImportOpen(true)}>
-              Show progress
-            </button>
+            {imports.runs.length > 0 && (
+              <button type="button" className="link-button" onClick={() => setImportOpen(true)}>
+                Show progress
+              </button>
+            )}
           </div>
         )}
         {body}

@@ -219,7 +219,7 @@ describe('scans and photos with no results table', () => {
     const reportId = (out as { reportId: string }).reportId
     pageTwoFails = false
     const [batch] = unfinishedBatches(store, rami.id)
-    const [again] = await retryBatch(store, batch.batchId, { readDocument: scan })
+    const [{ outcome: again }] = await retryBatch(store, batch.batchId, { readDocument: scan })
     expect(again).toMatchObject({ kind: 'imported', reportId })
     expect(again).not.toHaveProperty('failedPages')
     expect(getReview(store, reportId).unreadLines.map((l) => [l.page, l.text])).toEqual([

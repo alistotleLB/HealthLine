@@ -4,7 +4,8 @@
 // The model only copies printed text: no arithmetic, unit conversion or correction. Numbers are parsed here,
 // by src/core/parse, from the printed text the model copied.
 import { PNG } from 'pngjs'
-import { parseNumber, parseRange, isQualitativeWord, stripRangeBrackets, type NumberOptions } from '../../core/parse'
+import { isPerFieldUnit, readInterval } from '../../core/interval'
+import { decimalStyleOf, parseNumber, parseRange, isQualitativeWord, stripRangeBrackets, type NumberOptions } from '../../core/parse'
 import { encodePng } from '../extract/image/decode'
 import { resize, type Raster } from '../extract/image/raster'
 import type { PageReading } from '../extract/page'
@@ -290,26 +291,17 @@ export function parseDetailsJson(json: unknown): VisionDetails | null {
   return { labName: out[0], collected: out[1], reported: out[2] }
 }
 
-/**
- * The page's decimal style, from the printed values and ranges: decimal commas ("13,1") against decimal points
- * ("5.4"). Comma groups of three digits ("11,450") say nothing. null when the page shows neither.
- */
+/** The decimal style these rows show in their printed values and ranges (core/parse decimalStyleOf); null when none. */
 export function decimalCommaOf(rows: VisionRow[]): boolean | null {
-  let comma = 0
-  let point = 0
-  for (const r of rows) {
-    for (const t of [r.value, r.reference ?? '']) {
-      comma += (t.match(/\d,\d{1,2}(?!\d)/g) ?? []).length
-      point += (t.match(/\d\.\d+(?!\d)/g) ?? []).length
-    }
-  }
-  if (comma === point) return null
-  return comma > point
+  return decimalStyleOf(rows.flatMap((r) => [r.value, r.reference]))
 }
 
-/** Model rows -> ExtractedRow, printed text kept (ranges as the table reader keeps them); numbers parsed by src/core/parse. */
-export function rowsToExtracted(rows: VisionRow[], page: number): ExtractedRow[] {
-  const opts: NumberOptions = { decimalComma: decimalCommaOf(rows) }
+/**
+ * Model rows -> ExtractedRow, printed text kept (ranges as the table reader keeps them); numbers parsed by src/core/parse.
+ * `decimalComma` is the whole report's style, decided once for all its pages (audit A5).
+ */
+export function rowsToExtracted(rows: VisionRow[], page: number, decimalComma: boolean | null = decimalCommaOf(rows)): ExtractedRow[] {
+  const opts: NumberOptions = { decimalComma }
   const sb = (b: [number, number, number, number]) => ({ page, x: b[0] / 1000, y: b[1] / 1000, w: (b[2] - b[0]) / 1000, h: (b[3] - b[1]) / 1000 })
   return rows.map((r, i) => {
     const n = parseNumber(r.value, opts)
@@ -323,7 +315,8 @@ export function rowsToExtracted(rows: VisionRow[], page: number): ExtractedRow[]
       value: n ? n.value : null,
       comparator: n ? n.comparator : null,
       decimals: n ? n.decimals : null,
-      qualitative: !n && isQualitativeWord(r.value) ? r.value : null,
+      // A word result, or a range of counts per field ("4-6" /HPF), as the table reader keeps it (audit A28).
+      qualitative: !n && (isQualitativeWord(r.value) || (readInterval(r.value) !== null && isPerFieldUnit(r.unit))) ? r.value : null,
       unit: r.unit,
       // As the table reader stores it: decorative outer brackets removed ("(0,70 - 1,10)" -> "0,70 - 1,10").
       refText: r.reference ? stripRangeBrackets(r.reference) || null : null,

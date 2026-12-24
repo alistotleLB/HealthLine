@@ -15,6 +15,7 @@ import { SourcePage, forgetPageImages } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { errorText } from '../lib/errors'
 import { fmtDate, fmtValue, isoParts, plural, rangeText, unitLabel } from '../lib/format'
+import { leftOut } from '../../../core/review-rules'
 import { sampleLabel } from '../../../core/sample'
 import { forgetSourcePdf } from '../lib/pdf'
 import {
@@ -154,8 +155,8 @@ export function ReviewScreen({
     el?.scrollIntoView({ block: 'nearest' })
   })
 
-  // While the AI check runs (started at import or here), look again every 2 seconds until it settles.
-  const aiRunning = view?.aiCheck.state === 'running'
+  // While the AI check or a Retry runs (started at import or here), look again every 2 seconds until it settles.
+  const aiRunning = view?.aiCheck.state === 'running' || view?.stillReading === true
   useEffect(() => {
     if (!aiRunning) return
     const t = window.setInterval(() => {
@@ -178,8 +179,11 @@ export function ReviewScreen({
       ? (field && row.fieldBoxes[field]) || row.box || (rowPage ? { page: rowPage, x: 0, y: 0, w: 0, h: 0 } : null)
       : null
   const marks = useMemo(() => unread.map((l, i) => ({ id: l.id, n: i + 1, box: l.box, answer: l.answer })).filter((m) => m.answer === null), [unread])
-  const uncertain = useMemo(() => uncertainFields(rows), [rows])
-  const clearIds = useMemo(() => clearRowIds(rows), [rows])
+  // Rows left out as a duplicate ask nothing more: not counted, stepped through or offered to accept (audit A35).
+  const leftOutIds = useMemo(() => leftOut(view?.duplicates ?? []), [view])
+  const live = useMemo(() => rows.filter((x) => !leftOutIds.has(x.resultId)), [rows, leftOutIds])
+  const uncertain = useMemo(() => uncertainFields(live), [live])
+  const clearIds = useMemo(() => clearRowIds(live), [live])
 
   const run = async (fn: () => Promise<ReviewView>): Promise<boolean> => {
     setActionError(null)
@@ -190,6 +194,21 @@ export function ReviewScreen({
       setActionError(errorText(e))
       return false
     }
+  }
+
+  /** Reads the missing pages again. The view shows "Reading again…" and looks every 2 seconds until it has ended. */
+  const retryPages = async (batchId: string): Promise<void> => {
+    setActionError(null)
+    const api = await getApi()
+    const done = api.import.retry(batchId)
+    // Shown once the main process has marked the pages as being read.
+    void api.review.get(reportId).then(setView).catch(() => undefined)
+    try {
+      await done
+    } catch (e) {
+      setActionError(errorText(e))
+    }
+    await api.review.get(reportId).then(setView).catch(() => undefined)
   }
 
   const accept = async (ids: string[]): Promise<void> => {
@@ -291,7 +310,7 @@ export function ReviewScreen({
       setSelectedId(next.resultId)
       setField(null)
       focusAfter.current = { resultId: next.resultId, field: null }
-    } else if ((e.key === 'a' || e.key === 'A') && !e.ctrlKey && !e.metaKey && !e.altKey && row && !row.accepted) {
+    } else if ((e.key === 'a' || e.key === 'A') && !e.ctrlKey && !e.metaKey && !e.altKey && row && !row.accepted && !leftOutIds.has(row.resultId)) {
       e.preventDefault()
       focusAfter.current = { resultId: row.resultId, field: null }
       void accept([row.resultId])
@@ -413,7 +432,8 @@ export function ReviewScreen({
   // N-018: a report already added (automatically) whose remaining rows wait here; none left = nothing to confirm.
   const isAdded = r.status === 'confirmed'
   const addedCount = rows.filter((x) => x.added).length
-  const waitingCount = rows.length - addedCount
+  const waitingCount = live.length - addedCount
+  const nothingLeft = isAdded && waitingCount === 0 && view.blockers.length === 0
   const removable = r.status === 'pending_review' || r.status === 'confirmed'
   const cq = view.dateQuestions.find((d) => d.field === 'collectedAt')
   const meta = [
@@ -568,8 +588,9 @@ export function ReviewScreen({
                 <p>
                   <strong>{dupRow?.testName ?? dupRow?.reportedName ?? 'A result'}</strong> may already be in your records: {d.existing.text}
                   {d.existing.unit ? ` ${unitLabel(d.existing.unit)}` : ''} from {d.existing.labName}, {fmtDate(d.existing.collectedAt)}. {d.reason}
-                  {d.answer && <span className="caption"> {d.answer === 'keep_both' ? 'You kept both.' : 'The new one will be left out.'}</span>}
+                  {d.answer && <span className="caption"> {d.answer === 'keep_both' ? (dupRow?.added ? 'Both are in your records.' : 'Both will be kept.') : isAdded ? 'The new one is left out.' : 'The new one will be left out.'}</span>}
                 </p>
+                {!dupRow?.added && (
                 <div className="notice-actions">
                   <button type="button" className="btn btn-secondary btn-small" aria-pressed={d.answer === 'keep_both'} onClick={() => void answerDuplicate(d.resultId, 'keep_both')}>
                     Keep both
@@ -578,6 +599,7 @@ export function ReviewScreen({
                     Leave out the new one
                   </button>
                 </div>
+                )}
               </div>
             )
           })}
@@ -586,8 +608,15 @@ export function ReviewScreen({
               <FileWarning aria-hidden="true" size={20} className="notice-icon" />
               <p>
                 {failedPages.length === 1 ? `Page ${failedPages[0].page} couldn't be read` : `Pages ${failedPages.map((p) => p.page).join(', ')} couldn't be read`}, so{' '}
-                {failedPages.length === 1 ? 'its' : 'their'} results are missing below. You can retry from the import list, or add them by hand.
+                {failedPages.length === 1 ? 'its' : 'their'} results are missing below.{' '}
+                {view.stillReading ? 'Reading again…' : view.retryBatchId ? 'Read them again, or add them by hand.' : 'Add them by hand.'}
               </p>
+              {view.retryBatchId && !view.stillReading && (
+                <button type="button" className="btn btn-secondary" onClick={() => void retryPages(view.retryBatchId!)}>
+                  <RefreshCw aria-hidden="true" size={16} />
+                  Retry
+                </button>
+              )}
             </div>
           )}
           {isAdded && (
@@ -632,7 +661,8 @@ export function ReviewScreen({
           <div className="panel table-panel">
             <div className="review-tools">
               <p className="caption">
-                {reviewCountLine(rows)} · <kbd>↑</kbd> <kbd>↓</kbd> rows, <kbd>←</kbd> <kbd>→</kbd> fields, <kbd>Tab</kbd> next to check, <kbd>Enter</kbd> edit,{' '}
+                {reviewCountLine(live)}
+                {leftOutIds.size > 0 && ` · ${leftOutIds.size} left out`} · <kbd>↑</kbd> <kbd>↓</kbd> rows, <kbd>←</kbd> <kbd>→</kbd> fields, <kbd>Tab</kbd> next to check, <kbd>Enter</kbd> edit,{' '}
                 <kbd>A</kbd> accept
                 {rows.some((x) => COLUMNS.some((c) => readingChoiceOpen(x, c))) && (
                   <>
@@ -808,7 +838,9 @@ export function ReviewScreen({
                                 <span className="sr-only">. {READ_ONCE_HELP}</span>
                               </span>
                             )}
-                            {x.added ? (
+                            {leftOutIds.has(x.resultId) ? (
+                              <span className="caption">Left out</span>
+                            ) : x.added && x.accepted ? (
                               <span className="accepted">
                                 <CircleCheck aria-hidden="true" size={16} strokeWidth={2.5} />
                                 Added
@@ -942,11 +974,11 @@ export function ReviewScreen({
                   {actionError}
                 </p>
               )}
-              {isAdded && waitingCount === 0 ? (
+              {nothingLeft ? (
                 <p>Every result from this report is in {profile ? `${profile.name}'s` : 'your'} records.</p>
               ) : canConfirm ? (
                 <p>
-                  Ready: {plural(isAdded ? waitingCount : rows.length, 'result', 'results')} will be added to {profile ? `${profile.name}'s` : 'your'} records.
+                  Ready: {plural(isAdded ? waitingCount : live.length, 'result', 'results')} will be added to {profile ? `${profile.name}'s` : 'your'} records.
                 </p>
               ) : (
                 <>
@@ -965,7 +997,7 @@ export function ReviewScreen({
                 <Trash2 aria-hidden="true" size={18} />
                 {isAdded ? 'Delete report' : 'Discard report'}
               </button>
-              {isAdded && waitingCount === 0 ? (
+              {nothingLeft ? (
                 <button type="button" className="btn btn-primary btn-large" onClick={onBack}>
                   Done
                 </button>

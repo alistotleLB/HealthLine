@@ -94,6 +94,33 @@ export function parseNumber(text: string, opts: NumberOptions = {}): ParsedNumbe
   return null
 }
 
+/**
+ * How a report writes decimals, from all its printed numbers together: true for commas ("13,1"), false for points
+ * ("5.4"), null when nothing tells. A separator before exactly three digits says nothing ("11,450" and "248.000" are
+ * as likely thousands), unless the number starts with 0 ("0,125") (audit A5).
+ */
+export function decimalStyleOf(texts: (string | null | undefined)[]): boolean | null {
+  let comma = 0
+  let point = 0
+  for (const t of texts) {
+    for (const [n] of (t ?? '').matchAll(/\d[\d.,]*\d/g)) {
+      const at = Math.max(n.lastIndexOf('.'), n.lastIndexOf(','))
+      if (at < 0) continue
+      const whole = n.slice(0, at)
+      // One kind of separator before three digits: thousands or a decimal. Both kinds ("1.234,5"): the last is the decimal.
+      if (!/[.,]/.test(whole.replaceAll(n[at], '')) && (n.length - at === 4 && Number(whole) !== 0 || whole.includes(n[at]))) continue
+      if (n[at] === ',') comma++
+      else point++
+    }
+  }
+  return comma === point ? null : comma > point
+}
+
+/** A printed number that is thousands or a decimal, on a report whose style is unknown: "1,250", "248.000" (audit A5). */
+export function unclearPrintedNumber(text: string | null | undefined, decimalComma: boolean | null | undefined): boolean {
+  return (decimalComma ?? null) === null && /(?<![\d.,])[1-9]\d{0,2}[.,]\d{3}(?![\d.,]*\d)/.test(text ?? '')
+}
+
 export interface ValueSplit {
   /** The numeric part exactly as printed, e.g. "8 300" or "<0.01". */
   numberText: string
@@ -294,7 +321,21 @@ export const DATE_PATTERN = new RegExp(
   'i'
 )
 
-const TIME_PATTERN = /(?:^|\s)(?:à\s+|a\s+|at\s+|-\s*)?(\d{1,2})\s*[:h]\s*(\d{2})(?:\s*(am|pm))?\b/i
+/** A printed time after a date: "07:55", "à 07h55", "3:30 PM", "3:30 p.m." -> "15:30"; null when there is none (audit A33). */
+export function readPrintedTime(after: string): string | null {
+  const t = TIME_PATTERN.exec(after)
+  if (!t) return null
+  let h = Number(t[1])
+  const min = Number(t[2])
+  if (t[3]) {
+    const pm = t[3].toLowerCase().startsWith('p')
+    if (pm && h < 12) h += 12
+    if (!pm && h === 12) h = 0
+  }
+  return h < 24 && min < 60 ? `${pad(h)}:${pad(min)}` : null
+}
+
+const TIME_PATTERN = /(?:^|\s)(?:à\s+|a\s+|at\s+|-\s*)?(\d{1,2})\s*[:h]\s*(\d{2})(?::\d{2})?(?!\d)(?:\s*(am|pm|a\.m\.?|p\.m\.?)(?!\p{L}))?/iu
 
 /**
  * Parse a printed date (with optional time). DD/MM vs MM/DD: when both readings are valid and
@@ -307,18 +348,7 @@ export function parseDate(text: string, order: DateOrder | null = null): ParsedD
   if (!m) return null
   const datePart = m[1]
   const after = printed.slice(m.index + m[0].length)
-  let time: string | null = null
-  const t = TIME_PATTERN.exec(after)
-  if (t) {
-    let h = Number(t[1])
-    const min = Number(t[2])
-    if (t[3]) {
-      const pm = t[3].toLowerCase() === 'pm'
-      if (pm && h < 12) h += 12
-      if (!pm && h === 12) h = 0
-    }
-    if (h < 24 && min < 60) time = `${pad(h)}:${pad(min)}`
-  }
+  const time = readPrintedTime(after)
   const withTime = (iso: string) => (time ? `${iso}T${time}` : iso)
 
   let ymd: [number, number, number][] = []

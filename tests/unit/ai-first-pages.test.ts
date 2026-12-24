@@ -171,6 +171,20 @@ describe('one file with two people in it', () => {
     expect(() => confirmReport(store, reportId, {})).toThrow(/Maya Khalil/)
   })
 
+  it('waits for Ali when a page names someone who cannot be compared with him (V3)', async () => {
+    const { reportId } = await importPages([
+      { title: 'Laboratory results', ...RAMI, rows: [GLUCOSE, TSH] },
+      { title: 'Laboratory results', patient: 'مايا خليل', rows: [FERRITIN, CREATININE] }
+    ])
+    expect(store.getReport(reportId)!.extract!.pagePatients!.map((p) => p.name)).toContain('مايا خليل')
+    expect(statuses(reportId)).toEqual(['pending', 'pending', 'pending', 'pending'])
+  })
+
+  it('names the other person when only the birth date is missing (V3)', async () => {
+    const { reportId } = await importPages([pages[0], { ...pages[1], dob: undefined }])
+    expect(getReview(store, reportId).patientWarning).toContain('Maya Khalil')
+  })
+
   it('warns with AI off too', async () => {
     const { reportId } = await importPages(pages, { ai: false })
     expect(getReview(store, reportId).patientWarning).toContain('Maya Khalil')
@@ -252,7 +266,11 @@ describe('rows matched again after Retry', () => {
     const chosen = row('Creatinine')
     store.correctResult(chosen, 'testId', 'creatinine')
     const unsure = row('Creatinine', [{ field: 'test', kind: 'low_confidence', severity: 'check', message: 'Not read clearly.' }] as never)
+    const plain = row('Creatinine')
     rematchSamples(store, reportId, 'Urinalysis\nCreatinine 110 mg/dL')
+    // A row already accepted never changes test without a question (audit A31).
+    expect(store.getResult(plain)).toMatchObject({ testId: 'urine-creatinine', accepted: false })
+    expect(store.getResult(plain)!.review!.issues.map((i) => i.message).join()).toMatch(/no longer read as Creatinine/)
     expect(store.getResult(suggested)).toMatchObject({ testId: 'creatinine', accepted: false })
     expect(store.getResult(suggested)!.review!.issues[0].message).toMatch(/urine test/)
     expect(store.getResult(chosen)).toMatchObject({ testId: 'creatinine', accepted: true })

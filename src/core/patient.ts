@@ -22,6 +22,17 @@ export function namesMatch(profileName: string, printed: string): boolean {
   return want.every((w) => have.some((h) => h === w || (w.length === 1 && h.startsWith(w))))
 }
 
+/**
+ * Whether something printed really shows the report is this person's: their birth date, or their name with at least one
+ * whole word in common. Unlike namesMatch, nothing readable, or a profile named only "M", is no proof (audit A6).
+ */
+export function printedForPerson(profile: { name: string; dateOfBirth: string }, printed: PrintedPerson): boolean {
+  if (printed.days.some((d) => d.slice(0, 10) === profile.dateOfBirth)) return true
+  const want = nameTokens(profile.name)
+  const have = nameTokens(printed.name ?? '')
+  return want.some((w) => w.length > 1 && have.includes(w)) && namesMatch(profile.name, printed.name ?? '')
+}
+
 /** A person as printed on a page. `days` are the possible birth dates (yyyy-mm-dd; two when day and month are unclear). */
 export interface PrintedPerson {
   name: string | null

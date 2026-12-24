@@ -5,6 +5,7 @@
 // Returns null whenever the AI reading cannot be used (no key, offline, a bad answer, no rows): the import then
 // falls back to the OCR reading as before. Never a partial reading of a document.
 import { DATE_PATTERN, parseDate } from '../../core/parse'
+import { localToday } from '../../core/days'
 import { normaliseUnit } from '../../core/units'
 import { ocrCheck } from '../ai/ocr-check'
 import type { AiModelProvider } from '../ai/types'
@@ -24,6 +25,8 @@ export interface AiReadOptions {
   /** Everything known about who the report is for, so lines printing it are blanked before a page is sent. */
   identity: PatientIdentity
   standIn?: boolean
+  /** How this report writes decimals, when an earlier reading of it settled that (Retry). */
+  decimalComma?: boolean | null
   signal?: AbortSignal
   /**
    * Called when the model was asked at least once (so the reading was paid for) and the reading still cannot be
@@ -125,7 +128,7 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
       previousDates: read.flatMap((r) => r.rows.map((x) => x.previousDate).filter((d): d is string => !!d)),
       birthDates: ai.identity.birthDates,
       ambiguousOnPage: ambiguousDatesOn(whole),
-      today: new Date().toISOString().slice(0, 10)
+      today: localToday()
     }
   )
   details = { ...details, ...merged }
@@ -134,20 +137,20 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
   const fasting = details.fasting ?? fastingNoteOf(allText)
   const samples = reportSamplesOf(allText)
   const rows: ExtractedRow[] = []
+  // One decimal style for the whole report, never page by page (audit A5): what an earlier reading of it settled, else
+  // every AI row together, else the OCR reading of all its pages.
+  const decimalComma = ai.decimalComma ?? decimalCommaOf(read.flatMap((r) => r.rows)) ?? details.decimalComma ?? null
   // Printed-text pages (a mixed PDF): the PDF text reader's own rows, exact.
   const textPages = new Set(doc.pages.filter((p) => p.source === 'text').map((p) => p.page))
   rows.push(...details.rows.filter((r) => r.box && textPages.has(r.box.page)))
-  let decimalComma = details.decimalComma ?? null
   for (const { page, rows: vrows } of read) {
-    const comma = decimalCommaOf(vrows)
-    decimalComma ??= comma
-    const extracted = checkReadRows(rowsToExtracted(vrows, page.page), opts, { labName: details.labName, fasting, decimalComma: comma, report: samples })
+    const extracted = checkReadRows(rowsToExtracted(vrows, page.page, decimalComma), opts, { labName: details.labName, fasting, decimalComma, report: samples })
     extracted.forEach((row, i) => {
       if (!row.current) {
         rows.push(row)
         return
       }
-      rows.push({ ...row, issues: [...row.issues, ...ocrIssues(vrows[i], page, comma)].sort(bySeverity) })
+      rows.push({ ...row, issues: [...row.issues, ...ocrIssues(vrows[i], page, decimalComma)].sort(bySeverity) })
     })
   }
   rows.sort((a, b) => (a.box?.page ?? 0) - (b.box?.page ?? 0))

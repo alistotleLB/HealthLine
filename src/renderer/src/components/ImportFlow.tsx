@@ -112,6 +112,9 @@ export function readingText(r: Pick<FileRow, 'pagesDone' | 'pageCount'>): string
   return `Reading page ${Math.min(r.pagesDone + 1, r.pageCount)} of ${r.pageCount}…`
 }
 
+/** The imports of one person. */
+export const runsOf = (runs: ImportRun[], profileId: string | null): ImportRun[] => runs.filter((r) => r.profileId === profileId)
+
 const isActive = (run: ImportRun): boolean => run.phase !== 'idle'
 
 /** The import state for App: start a batch, live progress, Retry and Clear, and batches left unfinished earlier. */
@@ -210,7 +213,6 @@ export function useImports(opts: { profileId: string | null; onChanged: () => Pr
       const run = runs.find((r) => r.key === key)
       const batchId = run?.batch?.batchId
       if (!run || !batchId || isActive(run)) return
-      // Outcomes come back in file order for the files Retry redoes (the main process's own list, see canRetry).
       const redo = fileRows(run).filter(canRetry).map((r) => r.index)
       patch(key, (r) => ({ ...r, phase: 'queued' }))
       enqueue(key, async () => {
@@ -218,9 +220,7 @@ export function useImports(opts: { profileId: string | null; onChanged: () => Pr
           const outcomes = await (await getApi()).import.retry(batchId)
           patch(key, (r) => {
             const next = { ...r.outcomes }
-            outcomes.forEach((o, i) => {
-              if (redo[i] !== undefined) next[redo[i]] = o
-            })
+            for (const o of outcomes) next[o.index] = o.outcome
             return { ...r, outcomes: next }
           })
         } catch (e) {
@@ -244,8 +244,10 @@ export function useImports(opts: { profileId: string | null; onChanged: () => Pr
     [runs]
   )
 
+  // The list shows the person on screen; another person's import goes on and is only counted (audit A41).
+  const shown = runsOf(runs, opts.profileId)
   const waitingFiles = runs.filter(isActive).reduce((n, r) => n + fileRows(r).filter((f) => !FINAL.has(f.state)).length, 0)
-  return { runs, start, retry, dismiss, running: runs.some(isActive), waitingFiles }
+  return { runs: shown, start, retry, dismiss, running: runs.some(isActive), waitingFiles }
 }
 
 function RowStatus({ row, onReview }: { row: FileRow; onReview: (reportId: string) => void }) {

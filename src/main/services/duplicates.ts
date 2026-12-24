@@ -87,8 +87,8 @@ function drawOf(report: Pick<StoredReport, 'collectedAt' | 'accession'>, r: Pick
 
 /**
  * Possible-duplicate questions for a report. While it waits for review every row is compared with the profile's
- * confirmed results (the report it amends, and other amendments of it, are left out: those rows are meant to repeat). After confirming, only the
- * questions Ali answered are shown, for the record.
+ * confirmed results (the report it amends, and other amendments of it, are left out: those rows are meant to repeat). After confirming, the rows
+ * still waiting are compared the same way, and the questions Ali answered are shown for the record.
  */
 export function findDuplicates(store: Store, profileId: string, reportId: string): DuplicateQuestion[] {
   const report = store.getReport(reportId)
@@ -96,8 +96,10 @@ export function findDuplicates(store: Store, profileId: string, reportId: string
   const answers = store.duplicateAnswers(reportId)
   const rows = store.listReportResults(reportId)
 
+  const out: DuplicateQuestion[] = []
+  // On an added report only the rows still waiting are compared (audit A32); the rest show what was answered.
+  const open = report.status === 'pending_review' ? rows : report.status === 'confirmed' ? rows.filter((r) => r.status === 'pending' && !answers.has(r.id)) : []
   if (report.status !== 'pending_review') {
-    const out: DuplicateQuestion[] = []
     for (const r of rows) {
       const a = answers.get(r.id)
       if (!a) continue
@@ -108,23 +110,22 @@ export function findDuplicates(store: Store, profileId: string, reportId: string
       const diffs = differences(drawOf(report, r), drawOf(er, e))
       out.push({ resultId: r.id, existing, reason: reasonFor(diffs, drawOf(report, r), drawOf(er, e), existing), answer: a.answer })
     }
-    return out
   }
+  if (open.length === 0) return out
 
   const day = report.collectedAt.slice(0, 10)
   // Rows of the report it amends, and of any other amendment in its family, are meant to repeat: confirming this
   // one settles which stays.
-  const family = new Set(report.supersedesReportId ? store.amendmentFamily(report.id) : [report.id])
+  const family = new Set(report.supersedesReportId || report.status === 'confirmed' ? store.amendmentFamily(report.id) : [report.id])
   const confirmed = store.confirmedResults(profileId).filter((c) => !family.has(c.reportId) && c.collectedAt.slice(0, 10) === day)
-  if (confirmed.length === 0) return []
+  if (confirmed.length === 0) return out
   const reports = new Map<string, StoredReport | null>()
   const reportOf = (id: string): StoredReport | null => {
     if (!reports.has(id)) reports.set(id, store.getReport(id))
     return reports.get(id) ?? null
   }
 
-  const out: DuplicateQuestion[] = []
-  for (const r of rows) {
+  for (const r of open) {
     if (r.testId === null || (r.value === null && r.qualitative === null)) continue
     let best: Match | null = null
     for (const c of confirmed) {
@@ -167,7 +168,7 @@ export function answerDuplicate(store: Store, reportId: unknown, resultId: unkno
   if (answer !== 'keep_both' && answer !== 'skip_new') throw new Error('Answer keep_both or skip_new.')
   const report = store.getReport(reportId)
   if (!report) throw new Error('That report is no longer in HealthLine.')
-  if (report.status !== 'pending_review') throw new Error('Duplicate questions can only be answered before the report is confirmed.')
+  if (report.status !== 'pending_review' && store.getResult(resultId)?.status !== 'pending') throw new Error('That result is already in your records. Remove it there if it is a repeat.')
   const q = findDuplicates(store, report.profileId, report.id).find((x) => x.resultId === resultId)
   if (!q) throw new Error('That row has no duplicate question.')
   store.saveDuplicateAnswer(resultId, q.existing.resultId, answer)

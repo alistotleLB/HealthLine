@@ -4,6 +4,7 @@
 // already here, misses pages, or has printed lines with a number that no row covers (N-014) waits whole on Review as
 // before, with its clear rows already accepted. Every added result stays linked
 // to its page and can be corrected or removed on Review.
+import { printedForPerson, samePerson } from '../../core/patient'
 import type { Store, StoredResult } from '../db/store'
 import { amendQuestionOf } from './amend'
 import { findDuplicates } from './duplicates'
@@ -37,9 +38,14 @@ export function holdReason(store: Store, reportId: string, failedPages: number[]
   if (amendQuestionOf(store, report)) return 'amended report'
   if (store.listDateQuestions(reportId).some((q) => !q.answer)) return 'date to check'
   if (patientWarning(profile, report.extract)) return 'patient to check'
-  // Nothing read to say whose report it is (audit A7): Ali checks it is his before anything is added.
+  // Nothing that really shows whose report it is (an unreadable birth date is no proof, audit A6): Ali checks it is his
+  // before anything is added.
   const printed = report.extract?.printedPatient
-  if (!printed?.name?.trim() && !printed?.dateOfBirth?.trim() && !printed?.dobIso) return 'patient to check'
+  if (!printed || !printedForPerson(profile, { name: printed.name, days: printed.dobIso ? [printed.dobIso] : printed.dobCandidates })) return 'patient to check'
+  // A page that names someone who can't be compared with this person (another alphabet, no birth date) may be another
+  // patient's (V3): only an answer from Ali settles it.
+  const own = { name: profile.name, days: [profile.dateOfBirth] }
+  if ((report.extract?.pagePatients ?? []).some((p) => p.name?.trim() && samePerson(p, own) === null)) return 'patient to check'
   // Printed lines the AI reading did not cover (audit A6): a missed row is never silently left out. A check that
   // could not finish (a full disk) counts the same.
   if (report.extract?.linesUnchecked) return 'lines to check'

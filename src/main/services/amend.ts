@@ -39,6 +39,14 @@ const normText = (s: string): string => s.replace(/\s+/g, '').replace(',', '.').
 /** Printed unit or range text compared loosely: spacing, case and the kind of dash ignored ("10 - 20" = "10–20"). */
 const looseText = (s: string | null | undefined): string => (s ?? '').replace(/\s+/g, '').replace(/[\u2010-\u2015\u2212]/g, '-').toLowerCase()
 
+/** What a printed flag says, however it is written: "H", "▲ High" and "Above range" are one flag, "HH" is another. */
+const flagMeaning = (flag: string | null | undefined): string => {
+  const f = norm(flag).replace(/^(high|haut|elevee?|hi|aboverange|above|abovenormal|مرتفعة?)$/, 'h').replace(/^(low|bas|basse|lo|belowrange|below|belownormal|منخفضة?)$/, 'l')
+  if (f) return f
+  const mark = (flag ?? '').trim()
+  return /^[↑▲]$/.test(mark) ? 'h' : /^[↓▼]$/.test(mark) ? 'l' : mark
+}
+
 const isAmended = (r: StoredReport): boolean => r.extract?.amended === true
 
 // ---------------------------------------------------------------------------
@@ -58,14 +66,16 @@ export function identicalReport(store: Store, profileId: string, ext: ExtractedR
   const days = collectedDays(ext)
   const rows = ext.rows.filter((r) => r.current)
   if (days.length === 0 || rows.length === 0) return null
-  // Name, value, unit and range as printed: a reprint that corrects only units or ranges is a new reading, not a repeat.
-  const key = (name: string, text: string, unit: string | null, ref: string | null): string => `${norm(name)}|${normText(text)}|${looseText(unit)}|${looseText(ref)}`
-  const want = rows.map((r) => key(r.reportedName, r.reportedText, r.unit, r.refText)).sort()
+  // Name, value, unit, range and flag as printed: a reprint that corrects only one of those is a new reading, not a repeat
+  // (audit A37).
+  const key = (name: string, text: string, unit: string | null, ref: string | null, flag: string | null): string =>
+    `${norm(name)}|${normText(text)}|${looseText(unit)}|${looseText(ref)}|${flagMeaning(flag)}`
+  const want = rows.map((r) => key(r.reportedName, r.reportedText, r.unit, r.refText, r.labFlag)).sort()
   for (const r of store.reportsByAccession(profileId, ext.accession)) {
     if (!sameLabAs(store, r.labName, ext.labName) || isAmended(r) !== ext.amended || !days.includes(r.collectedAt.slice(0, 10))) continue
     const have = store
       .listReportResults(r.id)
-      .map((x) => key(x.reportedName, x.reportedText, x.review ? x.review.printedUnit : x.unit, x.review ? x.review.printedRef : x.refText))
+      .map((x) => key(x.reportedName, x.reportedText, x.review ? x.review.printedUnit : x.unit, x.review ? x.review.printedRef : x.refText, x.review ? x.review.printedFlag : x.labFlag))
       .sort()
     if (have.length === want.length && have.every((k, i) => k === want[i])) return r
   }
@@ -175,6 +185,23 @@ const printed = (r: StoredResult): string => {
   return unit ? `${r.reportedText} ${unit}` : r.reportedText
 }
 
+const printedRange = (r: StoredResult): string | null => (r.review ? r.review.printedRef : r.refText)
+const printedFlag = (r: StoredResult): string | null => (r.review ? r.review.printedFlag : r.labFlag)
+
+/** Both printings of a row, with the lab range and the flag named only when they are what changed (audit A37). */
+function whatChanged(e: StoredResult, r: StoredResult): { before: string; after: string } | null {
+  const range = looseText(printedRange(e)) !== looseText(printedRange(r))
+  // A flag that moves with its value goes without saying.
+  const value = normText(printed(e)) !== normText(printed(r))
+  const flag = !value && flagMeaning(printedFlag(e)) !== flagMeaning(printedFlag(r))
+  if (!value && !range && !flag) return null
+  const say = (x: StoredResult): string => {
+    const extra = [range && `lab range ${printedRange(x)?.trim() || 'none'}`, flag && `flag ${printedFlag(x)?.trim() || 'none'}`].filter(Boolean)
+    return extra.length ? `${printed(x)} (${extra.join(', ')})` : printed(x)
+  }
+  return { before: say(e), after: say(r) }
+}
+
 const rowKey = (r: StoredResult): string => r.testId ?? `name:${norm(r.reportedName)}`
 
 /** What changed between two reports, row by row, as printed. Unchanged rows are left out. */
@@ -185,8 +212,9 @@ export function amendChanges(earlier: StoredResult[], amended: StoredResult[]): 
   for (const r of amended) {
     const list = before.get(rowKey(r))
     const e = list?.shift()
+    const change = e && whatChanged(e, r)
     if (!e) out.push({ testName: r.reportedName, kind: 'added', before: null, after: printed(r) })
-    else if (normText(printed(e)) !== normText(printed(r))) out.push({ testName: r.reportedName, kind: 'changed', before: printed(e), after: printed(r) })
+    else if (change) out.push({ testName: r.reportedName, kind: 'changed', ...change })
   }
   for (const list of before.values()) for (const e of list) out.push({ testName: e.reportedName, kind: 'removed', before: printed(e), after: null })
   return out

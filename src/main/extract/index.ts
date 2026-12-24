@@ -6,6 +6,7 @@ import { rangeStatus } from '../../core/calc'
 import { canLearnLabAlias, matchTest, normalizeLabel, type LabAlias } from '../../core/match'
 import {
   DATE_PATTERN,
+  decimalStyleOf,
   isFlagText,
   isQualitativeWord,
   parseDate,
@@ -13,6 +14,7 @@ import {
   parseRange,
   splitLeadingNumber,
   stripRangeBrackets,
+  unclearPrintedNumber,
   type NumberOptions
 } from '../../core/parse'
 import { checkPlausibility, checkUnit, isKnownUnit, plausibleBounds } from '../../core/plausibility'
@@ -871,9 +873,7 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
 
   // 3. Decimal comma or point, decided from the whole report.
   const numericTexts = tableLines.flat().filter((t) => t.anchor).flatMap((t) => [joinItems(t.cells.result ?? []), joinItems(t.cells.reference ?? [])])
-  const commaDec = numericTexts.filter((t) => /\d,\d{1,2}(?!\d)/.test(t)).length
-  const pointDec = numericTexts.filter((t) => /\d\.\d/.test(t)).length
-  const numOpts: NumberOptions = { decimalComma: commaDec > pointDec ? true : pointDec > commaDec ? false : null }
+  const numOpts: NumberOptions = { decimalComma: decimalStyleOf(numericTexts) }
 
   // 4. Anchors with their labels, sections and continuation fragments.
   const anchors: Anchor[] = []
@@ -1119,6 +1119,7 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
       issues.push(issueFor('test', 'unknown_test', 'check', `The label does not say fasting or random; HealthLine chose ${chosen} from the report's fasting note. Check it.`))
     }
     if (valueUnread) issues.push(issueFor('value', 'unparsed', 'meaning', `The value "${v.reportedText}" could not be read as a number.`))
+    issues.push(...unclearNumberIssues({ reportedText, refText, value: v.value }, numOpts.decimalComma))
     issues.push(...checkUnit(unit))
     const def = match.testId ? opts.catalogue.find((t) => t.id === match.testId) : null
     if (!unit && v.value !== null && def?.kind === 'quantitative' && def.defaultUnit && !isUnitlessUnit(def.defaultUnit)) {
@@ -1278,6 +1279,19 @@ export function fastingNoteOf(allText: string): boolean | null {
 }
 
 /**
+ * "1,250" or "248.000" on a report where nothing shows whether it writes decimals with a comma or a point: the value may
+ * be 1,000 times off either way, so it is always asked about (audit A5).
+ */
+function unclearNumberIssues(r: Pick<ExtractedRow, 'reportedText' | 'refText' | 'value'>, decimalComma: boolean | null | undefined): ReviewIssue[] {
+  const out: ReviewIssue[] = []
+  if (r.value !== null && unclearPrintedNumber(r.reportedText, decimalComma))
+    out.push(issueFor('value', 'missing_decimal', 'meaning', `"${r.reportedText}" can be read as thousands or as a decimal, and nothing else on the report settles it. Check the value.`))
+  if (unclearPrintedNumber(r.refText, decimalComma))
+    out.push(issueFor('ref', 'low_confidence', 'check', `The range "${r.refText}" can be read as thousands or as decimals. Check it.`))
+  return out
+}
+
+/**
  * The import checks for rows the AI rows reading produced (ai/vision-rows.ts rowsToExtracted), as readReport
  * gives its own rows: test identity, unit, range, plausibility and the reader checks (decimals that do not match
  * the range, a value far outside its own range, a unit this test is never reported in, an unreadable flag). A
@@ -1324,6 +1338,7 @@ export function checkReadRows(
     else if (/\?/.test(r.reportedText)) issues.push(issueFor('value', 'low_confidence', 'check', 'Part of the value could not be read; check it against the page.'))
     if (r.unit && /\?/.test(r.unit)) issues.push(issueFor('unit', 'low_confidence', 'check', 'Part of the unit could not be read; check it against the page.'))
     if (r.refText && /\?/.test(r.refText)) issues.push(issueFor('ref', 'low_confidence', 'check', 'Part of the range could not be read; check it against the page.'))
+    issues.push(...unclearNumberIssues(r, ctx.decimalComma))
     issues.push(...checkUnit(r.unit))
     const def = match.testId ? opts.catalogue.find((t) => t.id === match.testId) : null
     if (!r.unit && r.value !== null && def?.kind === 'quantitative' && def.defaultUnit && !isUnitlessUnit(def.defaultUnit)) {

@@ -7,9 +7,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { closeLab } from '../../core/labs'
+import { normalizeLabel } from '../../core/match'
+import { readPrintedTime } from '../../core/parse'
 import { normaliseUnit } from '../../core/units'
 import { localToday } from '../../core/days'
-import type { BatchProgress, DateQuestion, ImportFile, ImportOutcome, Lang, ReviewIssue, TestDef } from '../../shared/types'
+import type { BatchProgress, DateQuestion, ImportFile, ImportOutcome, Lang, RetryOutcome, ReviewIssue, TestDef } from '../../shared/types'
 import { type BatchFileRow, type LabLayout, type ReportExtract, type SourceKind, type Store } from '../db/store'
 import type { PageReading } from '../extract/page'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from '../extract/types'
@@ -22,7 +24,7 @@ import { autoAdd } from './autoadd'
 import { batchProgress, isRunning, markRunning, needsRetry } from './batch'
 import { findDuplicates } from './duplicates'
 import { joinItems, toLines } from '../extract/layout'
-import { rematchSamples } from './review'
+import { otherPeople, refreshNote, rematchSamples } from './review'
 import { refreshUnread, setLinesUnchecked } from './unread'
 
 const NOT_A_REPORT = 'HealthLine reads lab reports saved as PDF, JPG, PNG or HEIC files, and this file is none of these.'
@@ -97,9 +99,7 @@ export function readNumericDate(printed: string): NumericDate | null {
   if (!m) return null
   const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])
   const rest = printed.slice(m.index + m[0].length)
-  const t = /(\d{1,2})\s*[:hH]\s*(\d{2})/.exec(rest)
-  const time = t && Number(t[1]) < 24 && Number(t[2]) < 60 ? `${t[1].padStart(2, '0')}:${t[2]}` : null
-  return { a: Number(m[1]), b: Number(m[2]), y, time }
+  return { a: Number(m[1]), b: Number(m[2]), y, time: readPrintedTime(rest.replace(/^[^\d\s]+/, ' ')) }
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -216,8 +216,8 @@ type Ctx = { store: Store; profileId: string; batchId: string; deps: ImportDeps 
 
 function emit(ctx: Ctx): void {
   if (!ctx.deps.emit) return
-  const p = batchProgress(ctx.store, ctx.batchId)
   try {
+    const p = batchProgress(ctx.store, ctx.batchId)
     if (p) ctx.deps.emit(p)
   } catch {
     // A closed window must never stop an import.
@@ -310,6 +310,17 @@ function prepareFile(store: Store, batchId: string, idx: number, f: unknown): { 
   return { fileName, bytes, outcome: null }
 }
 
+/** An import has ended: whatever goes wrong while noting that (a full disk), the app is no longer busy (audit A39). */
+function endBatch(ctx: Ctx): void {
+  markRunning(ctx.batchId, false)
+  try {
+    ctx.store.finishBatch(ctx.batchId)
+  } catch {
+    // The files' own states are saved; an unfinished batch is closed at the next start (recoverBatches).
+  }
+  emit(ctx)
+}
+
 /** Imports files into a profile as one batch of pending reports. One outcome per file, in order; a failure never undoes the others. */
 export async function importFiles(store: Store, profileId: string, files: ImportFile[], deps: ImportDeps = {}): Promise<ImportOutcome[]> {
   if (typeof profileId !== 'string' || !store.getProfile(profileId)) throw new Error('That profile does not exist.')
@@ -335,14 +346,15 @@ export async function importFiles(store: Store, profileId: string, files: Import
     }
     return out
   } finally {
-    store.finishBatch(batch.id)
-    markRunning(batch.id, false)
-    emit(ctx)
+    endBatch(ctx)
   }
 }
 
-/** Retries the failed and interrupted files of a batch, and the failed pages of partly read reports. */
-export async function retryBatch(store: Store, batchId: string, deps: ImportDeps = {}): Promise<ImportOutcome[]> {
+/**
+ * Retries the failed and interrupted files of a batch, and the failed pages of partly read reports. Each outcome names
+ * its file by its place in the batch: which files are redone is only settled when Retry starts (audit A80).
+ */
+export async function retryBatch(store: Store, batchId: string, deps: ImportDeps = {}): Promise<RetryOutcome[]> {
   const b = store.getBatch(batchId)
   if (!b) throw new Error('That import is not in HealthLine.')
   if (isRunning(batchId)) throw new Error('This import is still running.')
@@ -352,20 +364,18 @@ export async function retryBatch(store: Store, batchId: string, deps: ImportDeps
   try {
     for (const f of todo) store.updateBatchFile(batchId, f.idx, { state: 'waiting', message: null })
     emit(ctx)
-    const out: ImportOutcome[] = []
-    for (const f of todo) out.push(await guarded(ctx, f.idx, f.fileName, () => retryOne(ctx, f)))
+    const out: RetryOutcome[] = []
+    for (const f of todo) out.push({ index: f.idx, outcome: await guarded(ctx, f.idx, f.fileName, () => retryOne(ctx, f)) })
     return out
   } finally {
-    store.finishBatch(batchId)
-    markRunning(batchId, false)
-    emit(ctx)
+    endBatch(ctx)
   }
 }
 
 async function retryOne(ctx: Ctx, f: BatchFileRow): Promise<ImportOutcome> {
   const report = f.reportId ? ctx.store.getReport(f.reportId) : null
-  if (report && report.status !== 'pending_review') {
-    // Confirmed meanwhile: nothing left to redo.
+  if (report && (report.status === 'superseded' || (report.status === 'confirmed' && f.failedPages.length === 0))) {
+    // Confirmed or replaced meanwhile: nothing left to redo.
     set(ctx, f.idx, { state: 'done', failedPages: [], message: null, retryable: false })
     return importedOutcome(ctx, f.fileName, report.id, [])
   }
@@ -538,7 +548,7 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
  * The AI rows reading of a document's scanned or photographed pages (N-018), or null to keep the OCR reading
  * (AI off or unavailable, no such pages, or an answer that could not be used).
  */
-async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: ReadOpts, onMiss?: (m: AiFirstMiss) => void, whole: PageReading[] = doc.pages): Promise<ExtractedReport | null> {
+async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: ReadOpts, onMiss?: (m: AiFirstMiss) => void, whole: PageReading[] = doc.pages, decimalComma: boolean | null = null): Promise<ExtractedReport | null> {
   const aiRows = ctx.deps.aiRows
   if (!aiRows || !doc.pages.some((p) => p.source === 'ocr')) return null
   let provider: AiModelProvider
@@ -550,7 +560,7 @@ async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: 
   const details = detailsOf(whole, opts)
   set(ctx, idx, { state: 'checking' })
   try {
-    const ext = await aiFirstReport(doc, details, opts, { provider, standIn: aiRows.standIn, identity: identityOf(ctx.store.getProfile(ctx.profileId), details), onMiss }, whole)
+    const ext = await aiFirstReport(doc, details, opts, { provider, standIn: aiRows.standIn, identity: identityOf(ctx.store.getProfile(ctx.profileId), details), decimalComma, onMiss }, whole)
     return ext ? { ...ext, aiFirst: true } : null
   } catch {
     return null // never fails the file: the OCR reading stands
@@ -616,25 +626,27 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
   // The whole report is read again so headers and columns found on other pages still apply; only the new pages' rows are added.
   const all = [...pageReadings(store, reportId).filter((p) => !fresh.has(p.page)), ...doc.pages].sort((a, b) => a.page - b.page)
   const savePages = ctx.deps.savePages ?? (await import('./pages')).savePages
-  const report = store.getReport(reportId)!
+  // The report as it is now, after the pages were read: it can have been replaced or discarded meanwhile (audit A9).
+  const report = store.getReport(reportId)
+  if (!report) throw new Error('That report is no longer in HealthLine.')
+  if (report.status === 'superseded') return finishImported(ctx, f.idx, f.fileName, reportId, [], false)
   const wholeText = all.flatMap((p) => toLines(p).map((l) => joinItems(l.items))).join('\n')
   if (report.extract?.aiFirst) {
     // A report read by the AI: its missing pages are read the same way; their rows go after the rows already here.
-    const aiExt = await readWithAi(ctx, f.idx, doc, opts, undefined, all)
+    const aiExt = await readWithAi(ctx, f.idx, doc, opts, undefined, all, report.extract?.decimalComma ?? null)
     if (aiExt) {
       store.transaction(() => {
         const tail = store.listReportResults(reportId).reduce((m, r) => Math.max(m, r.position + 1), 0)
         const fresh = aiExt.rows.filter((r) => r.current).map((r, i) => ({ ...r, position: tail + i }))
         rematchSamples(store, reportId, wholeText)
-        addRows(store, reportId, fresh, report.fasting ?? aiExt.fasting)
+        addRows(store, reportId, withLateChecks(store, reportId, aiExt, fresh), report.fasting ?? aiExt.fasting)
+        store.fillFasting(reportId, aiExt.fasting)
         savePages(store, reportId, { ...doc, pageCount: report.pages })
         setLinesUnchecked(store, reportId, true)
         // With the rows, so a stop right after never reads these pages (and adds their rows) a second time.
         store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
         mergeHeader(store, ctx.profileId, reportId, aiExt)
-        const open = store.listDateQuestions(reportId).filter((q) => !q.answer).length
-        const toCheck = store.listReportResults(reportId).filter((r) => (r.review?.issues.length ?? 0) > 0).length
-        if (store.getReport(reportId)?.status === 'pending_review') store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
+        refreshNote(store, store.getReport(reportId)!)
       })
       refreshUnread(store, reportId, aiExt) // A6: printed lines no AI row covers, on the pages read now too
       autoAdd(store, reportId, still)
@@ -678,17 +690,37 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
       if (position !== r.position) store.setResultPosition(r.id, position)
     }
     rematchSamples(store, reportId, wholeText, sections)
-    addRows(store, reportId, current.filter((r) => r.box !== null && fresh.has(r.box.page)), report.fasting ?? ext.fasting)
+    const late = current.filter((r) => r.box !== null && fresh.has(r.box.page))
+    addRows(store, reportId, withLateChecks(store, reportId, ext, late), report.fasting ?? ext.fasting)
+    store.fillFasting(reportId, ext.fasting)
     savePages(store, reportId, { ...doc, pageCount: report.pages })
     setLinesUnchecked(store, reportId, true)
     store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
     mergeHeader(store, ctx.profileId, reportId, ext)
-    const open = store.listDateQuestions(reportId).filter((q) => !q.answer).length
-    const toCheck = store.listReportResults(reportId).filter((r) => (r.review?.issues.length ?? 0) > 0).length
-    if (store.getReport(reportId)?.status === 'pending_review') store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
+    refreshNote(store, store.getReport(reportId)!)
   })
   refreshUnread(store, reportId, ext) // N-014
   return finishImported(ctx, f.idx, f.fileName, reportId, still, doc.pages.some((p) => p.source === 'ocr'))
+}
+
+/**
+ * Rows recovered for a report already in the records: whose they are and their date were settled without these pages, so
+ * a page printed for someone else, or with another collection date, is asked about on each of its rows (audit A9).
+ */
+function withLateChecks(store: Store, reportId: string, ext: ExtractedReport, rows: ExtractedRow[]): ExtractedRow[] {
+  const report = store.getReport(reportId)
+  const profile = report && store.getProfile(report.profileId)
+  if (!report || !profile || report.status !== 'confirmed') return rows
+  const others = report.extract ? otherPeople(profile, { ...report.extract, pagePatients: storedPagePatients(ext) }) : []
+  const days = (ext.collected?.iso ? [ext.collected.iso] : (ext.collected?.candidates ?? [])).map((d) => d.slice(0, 10))
+  const otherDay = days.length > 0 && !days.includes(report.collectedAt.slice(0, 10))
+  return rows.map((r) => {
+    const issues: ReviewIssue[] = []
+    const someone = others.find((p) => p.page === r.box?.page)
+    if (someone) issues.push({ field: 'value', kind: 'low_confidence', severity: 'meaning', message: `Page ${someone.page} is printed for ${someone.name ?? 'someone with another date of birth'}. Remove this row if it is not ${profile.name}'s.` })
+    if (otherDay) issues.push({ field: 'value', kind: 'low_confidence', severity: 'meaning', message: `The page read now prints another collection date (${ext.collected!.printed}). Check that this result belongs to this report.` })
+    return issues.length ? { ...r, issues: [...r.issues, ...issues] } : r
+  })
 }
 
 /**
@@ -712,8 +744,9 @@ function mergeHeader(store: Store, profileId: string, reportId: string, ext: Ext
     }
     // `ext` is a reading of the whole report, the recovered pages included.
     const pagePatients = ext.pagePatients ? storedPagePatients(ext) : known.pagePatients
-    if (JSON.stringify([printedPatient, pagePatients]) !== JSON.stringify([p, known.pagePatients]) || (known.amended !== true && ext.amended)) {
-      patch.extract = { ...known, printedPatient, ...(pagePatients ? { pagePatients } : {}), amended: known.amended || ext.amended }
+    const decimalComma = known.decimalComma ?? ext.decimalComma ?? null
+    if (JSON.stringify([printedPatient, pagePatients, decimalComma]) !== JSON.stringify([p, known.pagePatients, known.decimalComma ?? null]) || (known.amended !== true && ext.amended)) {
+      patch.extract = { ...known, decimalComma, printedPatient, ...(pagePatients ? { pagePatients } : {}), amended: known.amended || ext.amended }
     }
   }
   const labUnknown = !report.labName || report.labName === 'Unknown lab'
@@ -891,7 +924,8 @@ function addRows(store: Store, reportId: string, rows: ExtractedRow[], fasting: 
     // N-020: a name no catalogue test fits is the lab's own test, added like any other; an AI suggestion is
     // pre-selected and waits for Ali's one click.
     let testId = row.testId
-    if (!testId && row.reportedName.trim() && (row.ownTest || (row.candidates ?? []).length === 0))
+    // A name with no letter or digit to go by ("?") stays without a test and is asked about on Review (audit A12).
+    if (!testId && normalizeLabel(row.reportedName) && (row.ownTest || (row.candidates ?? []).length === 0))
       testId = store.ensureOwnTest(row.reportedName, row.unit, row.value === null && row.qualitative !== null ? 'qualitative' : 'quantitative')
     if (!testId && row.aiSuggested) testId = row.aiSuggested
     const issues = rowIssues({ ...row, testId, issues: row.aiSuggested && !row.testId ? [...row.issues.filter((i) => i.kind !== 'unknown_test'), suggestedIssue(row)] : row.issues })

@@ -291,7 +291,7 @@ Otherwise the report waits whole with its clear rows already accepted. Every row
 model reads (`sentImageSize`: Claude 4.7+ tier, 2576 px edge, 4784 visual tokens), and asks for one JSON row per
 printed value (section, label, value, unit, range, flag, current/previous column with its date, row and value boxes
 in pixels of the sent image, stored as 0-1000). `parseRowsJson` is strict (any malformed row fails the page);
-`rowsToExtracted` keeps the printed text and parses numbers with `core/parse` (decimal style from the page). The
+`rowsToExtracted` keeps the printed text and parses numbers with `core/parse` (decimal style from the whole report, audit A5). The
 opt-in real-API measurement is `tests/unit/ai-rows-real.test.ts` (`HEALTHLINE_REAL_AI=1`, skipped otherwise); it
 scores with `tests/unit/accuracy-score.ts`, the scorer shared with `extract-accuracy.test.ts`.
 
@@ -340,6 +340,29 @@ value is painted over.
 - `core/calc.ts` `refStrictness`: range words mean the same as signs ("below / less than / under 5.7" exclude 5.7
   like "< 5.7"; "above / over / more than" like "> 40"); "up to", "max", "at least", "min" include the bound (A20).
 - `core/chart.ts` `tickText` labels every chart's gridlines with as many decimals as the step needs, up to 10 (A10).
+
+### What keeps wrong data out (audit of 1.4.0, `tests/unit/audit-import.test.ts`)
+- **Units (A4):** `ocr-check.ts` `unitOnLine` compares whole units, so "g/L" is not found inside "mg/L".
+- **Decimal style (A5):** `core/parse.ts` `decimalStyleOf` decides once per report. A separator before exactly three digits
+  is no evidence ("248.000", "1,250"). With no evidence at all, `unclearPrintedNumber` rows wait on Review. Retry uses the
+  style already settled, and saves the one a recovered page settles.
+- **Whose report (A6):** automatic adding needs `core/patient.ts` `printedForPerson` (birth date, or a real name match). A
+  page naming someone who can't be compared (another alphabet, no birth date) also waits (V3).
+- **Accepting (A8, A27, A35):** a row without a value never counts as accepted (`core/review-rules.ts` `hasNoValue`); a
+  new warning after a correction cancels the acceptance, and shows on a result already added; left-out duplicates are not
+  counted or asked about (`waitingRows`, shared by main and the screen).
+- **Corrections (A29, A34):** a number replaces a word and the other way round. Value warnings only the page reader could
+  give stay until the value itself is corrected.
+- **Retry (A9, A30, A38):** `batch.ts` `stillReading` blocks confirming while pages are read. An added report can still be
+  retried (from Review: `retryBatchId`); its new rows wait on it, and `withLateChecks` asks when their page names someone
+  else or another collection date. Unread lines of such pages can be answered too. A fasting note found late is filled in.
+- **Test changed by a later page (A31):** an accepted row that `rematchSamples` moves to another test asks about it.
+- **Duplicates (A32, A36):** rows waiting on an added report are compared again. When the first copy is deleted, the row
+  left out because of it waits again and says why (`store.reopenLeftOut`).
+- **Reprints (A37):** the lab flag counts when deciding whether a report is the same one again; the list of changes names a
+  changed range or flag.
+- **Batches (A39, A41, A80):** an error while closing a batch never leaves the app busy; Retry's outcomes name their file by
+  index; the import list shows only the person on screen.
 
 ## Tests, units and labs (Stage 3)
 

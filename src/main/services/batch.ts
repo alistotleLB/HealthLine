@@ -29,8 +29,25 @@ const UNFINISHED_STATES = new Set(['waiting', 'reading', 'checking'])
 export function needsRetry(f: BatchFileRow, store: Store): boolean {
   if (f.state === 'interrupted') return true
   if (f.state === 'failed') return f.retryable
-  if (f.state === 'done' && f.failedPages.length > 0) return f.reportId !== null && store.getReport(f.reportId)?.status === 'pending_review'
+  // Also after the report was confirmed: the pages it misses can still be read, their rows wait on it (audit A38).
+  if (f.state === 'done' && f.failedPages.length > 0) return f.reportId !== null && ['pending_review', 'confirmed'].includes(store.getReport(f.reportId)?.status ?? '')
   return false
+}
+
+/** True while an import or a Retry is still reading pages into this report: it can't be confirmed yet (audit A9). */
+export function stillReading(store: Store, reportId: string): boolean {
+  return [...running].some((id) => store.getBatch(id)?.files.some((f) => f.reportId === reportId && UNFINISHED_STATES.has(f.state)) ?? false)
+}
+
+/** The import that can read this report's missing pages again (Retry on Review), or null. */
+export function retryBatchOf(store: Store, reportId: string): string | null {
+  const report = store.getReport(reportId)
+  if (!report) return null
+  for (const id of store.listBatchIds(report.profileId)) {
+    if (running.has(id)) continue
+    if (store.getBatch(id)?.files.some((f) => f.reportId === reportId && f.failedPages.length > 0 && needsRetry(f, store))) return id
+  }
+  return null
 }
 
 export function toProgress(b: StoredBatch, store?: Store): BatchProgress {
@@ -87,7 +104,8 @@ export function unfinishedBatches(store: Store, profileId: string): BatchProgres
   for (const id of store.listBatchIds(profileId)) {
     if (running.has(id)) continue
     const b = store.getBatch(id)
-    if (b && b.files.some((f) => needsRetry(f, store))) out.push(toProgress(b, store))
+    // A report confirmed without its missing pages is not brought up at every start; Review still offers Retry.
+    if (b && b.files.some((f) => needsRetry(f, store) && !(f.state === 'done' && f.reportId && store.getReport(f.reportId)?.status === 'confirmed'))) out.push(toProgress(b, store))
   }
   return out
 }

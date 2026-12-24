@@ -4,12 +4,12 @@
 import { rangeStatus } from '../../core/calc'
 import { fmtValue } from '../../core/format'
 import { isQualitativeWord, readTypedNumber, readTypedRange } from '../../core/parse'
-import { readInterval } from '../../core/interval'
+import { isPerFieldUnit, readInterval } from '../../core/interval'
 import { canLearnLabAlias, matchTest, unitContradictsTwin } from '../../core/match'
 import { reportSamplesOf, sampleOfTest } from '../../core/sample'
 import { namesMatch, nameTokens, samePerson } from '../../core/patient'
 import { checkPlausibility } from '../../core/plausibility'
-import { aiTestOpen, needsChecking } from '../../core/review-rules'
+import { aiTestOpen, hasNoValue, needsChecking, waitingNote, waitingRows } from '../../core/review-rules'
 import { convertMeasure, isUnitlessUnit, normaliseUnit } from '../../core/units'
 import type {
   AiCheckState,
@@ -19,7 +19,6 @@ import type {
   ReaderName,
   ReviewPage,
   DateQuestion,
-  DuplicateQuestion,
   Measure,
   Profile,
   RefRange,
@@ -33,6 +32,7 @@ import type {
 import { isRealPastDate, type CorrectableField, type ReportExtract, type StoredReport, type StoredResult, type Store } from '../db/store'
 import { removeOriginal } from '../files'
 import { supersedesView, amendQuestionOf } from './amend'
+import { retryBatchOf, stillReading } from './batch'
 import { duplicateBlocker, findDuplicates } from './duplicates'
 import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
 import { listPages, pageImagePaths } from './pages'
@@ -79,7 +79,8 @@ export function missingUnitIssue(defaultUnit: string): ReviewIssue {
   return { field: 'unit', kind: 'unknown_unit', severity: 'meaning', message: `Type the unit printed beside the result, such as ${defaultUnit}.` }
 }
 
-function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
+/** `asPrinted`: also with the value text as printed, to recognise a warning the import gave from the same checks. */
+function checkRow(r: StoredResult, test: TestDef | null, asPrinted = false): ReviewIssue[] {
   const out: ReviewIssue[] = []
   if (r.testId === null)
     out.push({ field: 'test', kind: 'unknown_test', severity: 'check', message: 'HealthLine could not tell which test this is. Choose one.' })
@@ -97,17 +98,18 @@ function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
       // The one plausibility table (core/plausibility.ts), on the value as it stands now (not the printed text,
       // which never changes): audit A32.
       const m = measureOf(r)
+      const value = r.value
       out.push(
-        ...checkPlausibility({
+        ...[m ? fmtValue(m) : String(value), ...(asPrinted ? [r.reportedText] : [])].flatMap((text) => checkPlausibility({
           testId: test.id,
-          value: r.value,
+          value,
           comparator: r.comparator,
-          text: m ? fmtValue(m) : String(r.value),
+          text,
           decimals: m?.decimals ?? null,
           unit: r.unit,
           refLow: r.refLow,
           refHigh: r.refHigh
-        })
+        }))
       )
     }
   }
@@ -118,6 +120,9 @@ function checkRow(r: StoredResult, test: TestDef | null): ReviewIssue[] {
 function isUnitContradiction(i: ReviewIssue): boolean {
   return i.field === 'test' && i.kind === 'unknown_test' && i.severity === 'meaning'
 }
+
+/** Warnings about the value that the page reader can give for reasons this file can't check again. */
+const READER_KINDS = new Set<ReviewIssue['kind']>(['implausible', 'missing_decimal', 'dropped_comparator', 'adjacent_row'])
 
 /** Which issue kinds a correction to a field makes HealthLine check again. */
 const RECHECK: Record<ReviewField, ReviewIssue['kind'][]> = {
@@ -245,7 +250,7 @@ function requireReport(store: Store, reportId: unknown): StoredReport {
   return report
 }
 
-export { aiTestOpen, needsChecking }
+export { aiTestOpen, needsChecking, waitingRows }
 
 export function getReview(store: Store, reportId: string): ReviewView {
   const report = requireReport(store, reportId)
@@ -287,8 +292,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
       fieldBoxes: r.review?.fieldBoxes ?? {},
       issues: [...(r.review?.issues ?? [])].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1)),
       corrected: REVIEW_FIELDS.filter((f) => corrected.has(f)),
-      // A row already in the record needs no accepting (it can still be corrected or removed).
-      accepted: r.accepted || r.status === 'confirmed',
+      // A row already in the record needs no accepting, unless a later correction raised a warning (audit A8).
+      accepted: r.accepted || (r.status === 'confirmed' && (r.review?.issues.length ?? 0) === 0),
       added: r.status === 'confirmed',
       ...readingOf(readings.get(r.id), aiCheck.state)
     }
@@ -300,6 +305,17 @@ export function getReview(store: Store, reportId: string): ReviewView {
   const unreadLines = unreadView(store, report.id)
   const amendQuestion = amendQuestionOf(store, report)
   const blockers: string[] = []
+  const reading = stillReading(store, report.id)
+  const unanswered = (): void => {
+    const dup = duplicateBlocker(duplicates)
+    if (dup) blockers.push(dup)
+    const unread = unreadBlocker(unreadLines)
+    // No results table was found on the scan or photo: every line holding a number is listed to add or dismiss.
+    if (unread) blockers.push(report.extract?.noTable ? NO_TABLE_NOTE : unread)
+    // Rows of a scan are only final once the AI check has settled them (or settled that it could not run).
+    if (aiCheck.state === 'running') blockers.push('The AI check is still reading the page images. Wait for it to finish.')
+    else if (reading) blockers.push('HealthLine is still reading pages of this report. Wait for it to finish.')
+  }
   if (report.status === 'pending_review') {
     for (const q of dateQuestions) {
       if (q.answer) continue
@@ -308,20 +324,15 @@ export function getReview(store: Store, reportId: string): ReviewView {
       else if (q.options.length > 1) blockers.push(`Choose the ${what}: "${q.printed}" can be read two ways.`)
       else blockers.push(`Enter the ${what}: HealthLine could not read one on the report.`)
     }
-    const open = rows.filter(needsChecking).length
+    const open = waitingRows(rows, duplicates).filter(needsChecking).length
     if (open > 0) blockers.push(`${open} ${open === 1 ? 'row still needs' : 'rows still need'} checking. Accept or correct each one.`)
     if (amendQuestion) blockers.push('Say whether this is another version of a report already in HealthLine.')
-    const dup = duplicateBlocker(duplicates)
-    if (dup) blockers.push(dup)
-    const unread = unreadBlocker(unreadLines)
-    // No results table was found on the scan or photo: every line holding a number is listed to add or dismiss.
-    if (unread) blockers.push(report.extract?.noTable ? NO_TABLE_NOTE : unread)
-    // Rows of a scan are only final once the AI check has settled them (or settled that it could not run).
-    if (aiCheck.state === 'running') blockers.push('The AI check is still reading the page images. Wait for it to finish.')
+    unanswered()
   } else if (report.status === 'confirmed') {
     // N-018: a report added automatically with rows waiting; each is accepted, corrected or removed, then added.
     const open = waitingRows(rows, duplicates).filter(needsChecking).length
     if (open > 0) blockers.push(`${open} ${open === 1 ? 'row still needs' : 'rows still need'} checking. Accept, correct or remove each one.`)
+    unanswered()
   }
 
   const p = report.extract?.printedPatient
@@ -351,6 +362,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
     patientWarning: report.status === 'pending_review' ? patientWarning(profile, report.extract) : null,
     otherPatients: report.status === 'pending_review' ? otherPeople(profile, report.extract).map((o) => ({ page: o.page, name: o.name, dateOfBirth: o.dateOfBirth })) : [],
     linesUnchecked: report.status === 'pending_review' && report.extract?.linesUnchecked === true,
+    stillReading: reading,
+    retryBatchId: retryBatchOf(store, report.id),
     dateQuestions,
     rows,
     blockers,
@@ -366,12 +379,6 @@ export function getReview(store: Store, reportId: string): ReviewView {
   }
 }
 
-/** Rows of an added report still waiting to be added (a row Ali left out as a duplicate never is). */
-export function waitingRows<R extends Pick<ReviewRow, 'resultId' | 'added'>>(rows: R[], duplicates: Pick<DuplicateQuestion, 'resultId' | 'answer'>[]): R[] {
-  const skipped = new Set(duplicates.filter((d) => d.answer === 'skip_new').map((d) => d.resultId))
-  return rows.filter((r) => !r.added && !skipped.has(r.resultId))
-}
-
 /** Review's note for a scan or photo imported without a results table (ReportExtract.noTable). */
 export const NO_TABLE_NOTE = 'HealthLine could not find the results table on this page. Add each result line below, or dismiss it.'
 
@@ -379,15 +386,14 @@ export function refreshNote(store: Store, report: StoredReport): void {
   if (report.status === 'confirmed') {
     // An added report with rows waiting (N-018): the note counts them until none is left.
     const view = getReview(store, report.id)
-    const n = waitingRows(view.rows, view.duplicates).length
-    store.setPendingNote(report.id, n > 0 ? `${n} ${n === 1 ? 'row' : 'rows'} to check` : null)
+    store.setPendingNote(report.id, waitingNote(waitingRows(view.rows, view.duplicates).length + view.unreadLines.filter((l) => l.answer === null).length))
     return
   }
   if (report.status !== 'pending_review') return
   const view = getReview(store, report.id)
   const open = view.dateQuestions.filter((q) => !q.answer).length
   // Printed lines not read count as rows to check on Latest's pending note.
-  const toCheck = view.rows.filter((r) => r.issues.length > 0 && needsChecking(r)).length + view.unreadLines.filter((l) => l.answer === null).length
+  const toCheck = waitingRows(view.rows, view.duplicates).filter((r) => r.issues.length > 0 && needsChecking(r)).length + view.unreadLines.filter((l) => l.answer === null).length
   store.setPendingNote(report.id, pendingNote(store, report.profileId, report.id, open, toCheck, report.supersedesReportId !== null))
 }
 
@@ -396,8 +402,12 @@ export function acceptRows(store: Store, reportId: string, resultIds: unknown): 
   if (!Array.isArray(resultIds) || resultIds.some((id) => typeof id !== 'string')) throw new Error('Row ids must be a list of text.')
   if (report.status === 'superseded') throw new Error('This report was replaced by an amended report.')
   if (report.status === 'pending_review' || report.status === 'confirmed') {
-    // On an added report only rows still waiting can be accepted.
-    const ids = report.status === 'confirmed' ? (resultIds as string[]).filter((id) => store.getResult(id)?.status === 'pending') : (resultIds as string[])
+    // A row with no value can't be accepted as it is (audit A27): alone it says so, among others it stays to be checked.
+    const ids = (resultIds as string[]).filter((id) => {
+      const r = store.getResult(id)
+      return !r || !hasNoValue({ measure: measureOf(r), qualitative: r.qualitative })
+    })
+    if (ids.length === 0 && resultIds.length > 0) throw new Error('This row has no result yet. Type the value printed on the report, or remove the row.')
     store.setAccepted(report.id, ids)
     refreshNote(store, report)
   }
@@ -442,11 +452,20 @@ export function correctRow(store: Store, input: unknown): ReviewView {
           set('qualitative', text.trim(), result.qualitative)
           break
         }
+        // The other way round: the row has a number and the report prints a word (or, per field, a range of counts).
+        if (result.value !== null && (isQualitativeWord(text) || (readInterval(text) && isPerFieldUnit(result.unit)))) {
+          set('value', null, result.value)
+          set('comparator', null, result.comparator)
+          set('qualitative', text, result.qualitative)
+          store.setValueDecimals(result.id, null)
+          break
+        }
         const parsed = readTypedNumber(text, decimalComma)
         if (parsed && 'error' in parsed) throw new Error(parsed.error)
         if (parsed) {
           set('value', parsed.value, result.value)
           set('comparator', parsed.comparator, result.comparator)
+          set('qualitative', null, result.qualitative) // a number replaces the word (audit A29)
           store.setValueDecimals(result.id, parsed.decimals)
         } else if (result.qualitative !== null && text) {
           set('qualitative', text, result.qualitative)
@@ -505,13 +524,18 @@ export function correctRow(store: Store, input: unknown): ReviewView {
     // A new unit can contradict the test (% on an absolute count) or settle that; every other question about which
     // test the row is stays.
     const again = (i: ReviewIssue): boolean => recheck.has(i.kind) || (c.field === 'unit' && isUnitContradiction(i))
-    const kept = (updated.review?.issues ?? []).filter((i) => i.field !== c.field && !again(i))
+    // A value warning only the reader could give (its decimals don't match the range, it may belong to the next row) can't
+    // be worked out again here, so it stays until its own field is corrected or the row accepted (audit A34).
+    const mine = checkRow(result, result.testId ? store.getTest(result.testId) : null, true)
+    const repeatable = (i: ReviewIssue): boolean => !READER_KINDS.has(i.kind) || mine.some((m) => m.kind === i.kind && m.message === i.message)
+    const kept = (updated.review?.issues ?? []).filter((i) => i.field !== c.field && !(again(i) && repeatable(i)))
     const fresh = checkRow(updated, updated.testId ? store.getTest(updated.testId) : null).filter(
       (i) => again(i) && (isUnitContradiction(i) || !kept.some((k) => k.kind === i.kind && k.field === i.field))
     )
     store.setReviewIssues(result.id, [...kept, ...fresh], result)
-    // An accepted row whose new unit does not fit its test must be looked at again: accepted rows ask nothing.
-    if (updated.accepted && updated.status === 'pending' && fresh.some(isUnitContradiction)) store.setAccepted(report.id, [result.id], false)
+    // A new warning must be looked at: accepted rows, and rows already in the records, show none (audit A8).
+    const known = (i: ReviewIssue): boolean => (result.review?.issues ?? []).some((b) => b.kind === i.kind && b.field === i.field && b.message === i.message)
+    if (updated.accepted && fresh.some((i) => isUnitContradiction(i) || !known(i))) store.setAccepted(report.id, [result.id], false)
   })
   refreshNote(store, report)
   return getReview(store, report.id)
@@ -546,7 +570,12 @@ export function rematchSamples(store: Store, reportId: string, pageText: string,
     const updated = store.getResult(r.id)!
     const kept = (updated.review?.issues ?? []).filter((i) => !RECHECK.test.includes(i.kind))
     const fresh = checkRow(updated, found.testId ? (store.getTest(found.testId) ?? null) : null).filter((i) => RECHECK.test.includes(i.kind) && !kept.some((k) => k.kind === i.kind && k.field === i.field))
-    store.setReviewIssues(r.id, [...kept, ...fresh])
+    // A row already accepted is never changed without asking (audit A31).
+    const asked: ReviewIssue[] =
+      r.accepted && ![...kept, ...fresh].some((i) => i.field === 'test')
+        ? [{ field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${samples.named[0]} test, so this row is no longer read as ${test.name}. Check the test.` }]
+        : []
+    store.setReviewIssues(r.id, [...kept, ...fresh, ...asked])
   }
 }
 
@@ -614,7 +643,7 @@ export function confirmReport(store: Store, reportId: string, opts: unknown): { 
     }
     store.confirmReport(report.id) // also marks the profile's AI summaries outdated
   })
-  return { confirmed: view.rows.length }
+  return { confirmed: waitingRows(view.rows, view.duplicates).length }
 }
 
 /** An added report's waiting rows, once each is checked, join the record (N-018). */

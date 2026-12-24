@@ -34,6 +34,7 @@ import { labKey } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
 import { normaliseUnit } from '../../core/units'
 import { reportSampleKinds } from '../../core/sample'
+import { waitingNote } from '../../core/review-rules'
 import { currentSchemaVersion, openDatabase } from './database'
 
 export type SourceKind = ReportSummary['sourceKind']
@@ -1049,11 +1050,53 @@ export class Store {
     return (rows as Row[]).map(toReport)
   }
 
+  /**
+   * Before results are deleted: rows of added reports that were left out only because they repeated one of them. The
+   * answer goes with the deleted result, so each such row waits again and says why, instead of coming back without a
+   * word (audit A36).
+   */
+  private reopenLeftOut(resultIds: string[], fromReportId: string): void {
+    const find = this.db.prepare(
+      `SELECT r.id AS id, r.report_id AS report FROM duplicate_answers d JOIN results r ON r.id = d.result_id JOIN reports p ON p.id = r.report_id
+         WHERE d.existing_result_id = ? AND d.answer = 'skip_new' AND r.status = 'pending' AND p.status = 'confirmed' AND p.id <> ?`
+    )
+    const reports = new Set<string>()
+    for (const gone of resultIds) {
+      for (const row of find.all(gone, fromReportId) as Row[]) {
+        const id = String(row.id)
+        const issues = this.getResult(id)?.review?.issues ?? []
+        this.setReviewIssues(id, [...issues, { field: 'value', kind: 'low_confidence', severity: 'check', message: 'You left this out because it repeated a result that has since been deleted. Accept it, or remove it.' }])
+        this.setAccepted(String(row.report), [id], false)
+        this.db.prepare('DELETE FROM duplicate_answers WHERE result_id = ?').run(id)
+        reports.add(String(row.report))
+      }
+    }
+    for (const id of reports) {
+      const n = this.db
+        .prepare("SELECT COUNT(*) AS n FROM results WHERE report_id = ? AND status = 'pending' AND id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new')")
+        .get(id) as Row
+      this.setPendingNote(id, waitingNote(Number(n.n)))
+    }
+  }
+
+  /** A fasting note read later (a page recovered by Retry): the report and its results learn it when they had none. */
+  fillFasting(reportId: string, fasting: boolean | null): void {
+    if (fasting === null) return
+    this.transaction(() => {
+      const report = this.getReport(reportId)
+      if (!report || report.fasting !== null) return
+      this.db.prepare('UPDATE reports SET fasting = ? WHERE id = ?').run(b2i(fasting), reportId)
+      this.db.prepare('UPDATE results SET fasting = ? WHERE report_id = ? AND fasting IS NULL').run(b2i(fasting), reportId)
+      if (report.status === 'confirmed') this.markAiOutdated(report.profileId)
+    })
+  }
+
   /** Removes one result (Ali: "Remove" on Review). Its corrections and reading info go with it. */
   deleteResult(resultId: string): void {
     this.transaction(() => {
       const r = this.getResult(resultId)
       if (!r) return
+      if (r.status === 'confirmed') this.reopenLeftOut([resultId], r.reportId)
       this.db.prepare('DELETE FROM results WHERE id = ?').run(resultId)
       if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
     })
@@ -1525,6 +1568,10 @@ export class Store {
       const report = this.getReport(reportId)
       if (!report) throw new Error('That report is not in HealthLine.')
       if (report.status !== 'confirmed') throw new Error('Only a report already in your records can be deleted. Use Discard report instead.')
+      this.reopenLeftOut(
+        this.listReportResults(reportId).map((r) => r.id),
+        reportId
+      )
       this.restoreAfterDelete(report)
       this.keepFamilyLinked(report)
       // Saved AI explanations of this report hold its values: they go with it, so later backups no longer carry them.
@@ -2052,14 +2099,14 @@ export class Store {
 
   /** Records Ali's answer to a possible-duplicate question (replacing an earlier answer). Nothing is merged or deleted. */
   /**
-   * Drops possible-duplicate answers of a row (or of every row of a report) while its report still waits for review:
+   * Drops possible-duplicate answers of a row (or of every row of a report) while its report, or the row itself, still waits:
    * the row or its collection date changed, so the old answer may no longer be about the same match. Answers on
    * confirmed reports are kept as the record of what Ali decided.
    */
   forgetPendingDuplicateAnswers(scope: 'result' | 'report', id: string): void {
     const rows =
       scope === 'result'
-        ? `SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE r.id = ? AND p.status = 'pending_review'`
+        ? `SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE r.id = ? AND (p.status = 'pending_review' OR r.status = 'pending')`
         : `SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE p.id = ? AND p.status = 'pending_review'`
     this.db.prepare(`DELETE FROM duplicate_answers WHERE result_id IN (${rows})`).run(id)
     // The same goes for answers other waiting reports gave about this row (or this report's rows) as the existing

@@ -147,9 +147,11 @@ function matchLine(store: Store, report: StoredReport, line: StoredUnreadLine, n
 export function answerUnread(store: Store, reportId: string, id: string, answer: 'dismissed' | 'add'): ReviewView {
   const report = store.getReport(reportId)
   if (!report) throw new Error('That report is no longer in HealthLine.')
-  if (report.status !== 'pending_review') throw new Error('Printed lines can only be answered before the report is confirmed.')
+  // On an added report too: Retry can read a missing page after it was confirmed (audit A38). The line's row then waits.
+  if (report.status === 'superseded') throw new Error('This report was replaced by an amended report and cannot be changed.')
   const line = store.getUnreadLine(id)
   if (!line || line.reportId !== reportId) throw new Error('That printed line is no longer on this report.')
+  if (report.status === 'confirmed' && line.answer !== null) throw new Error('A line answered before the report is confirmed stays as it was answered.')
   if (line.answer === 'added') {
     if (answer === 'add') return getReview(store, reportId)
     throw new Error('This line was already added as a result. Correct or remove that row instead.')

@@ -134,7 +134,7 @@ describe('import batches', () => {
     failing.file.clear()
     readDocument.mockClear()
     const again = await retryBatch(store, batch.batchId, deps)
-    expect(again).toEqual([expect.objectContaining({ kind: 'imported', fileName: 'two.pdf', rows: 1 })])
+    expect(again).toEqual([{ index: 1, outcome: expect.objectContaining({ kind: 'imported', fileName: 'two.pdf', rows: 1 }) }])
     expect(readDocument).toHaveBeenCalledTimes(1)
     expect(store.listReports(rami.id)).toHaveLength(3)
     expect(unfinishedBatches(store, rami.id)).toEqual([])
@@ -157,7 +157,7 @@ describe('import batches', () => {
 
     failing.pages.clear()
     readDocument.mockClear()
-    const [again] = await retryBatch(store, batch.batchId, deps)
+    const [{ outcome: again }] = await retryBatch(store, batch.batchId, deps)
     expect(readDocument).toHaveBeenCalledTimes(1)
     expect(readDocument.mock.calls[0][2]?.pages).toEqual([2])
     expect(again).toMatchObject({ kind: 'imported', reportId: o.reportId, rows: 4 })
@@ -183,7 +183,7 @@ describe('import batches', () => {
     expect(batch.files[0]).toMatchObject({ state: 'interrupted', message: expect.stringContaining('closed before') })
 
     const out = await retryBatch(store, id, deps)
-    expect(out).toEqual([expect.objectContaining({ kind: 'imported', fileName: 'one.pdf', rows: 2 })])
+    expect(out).toEqual([{ index: 0, outcome: expect.objectContaining({ kind: 'imported', fileName: 'one.pdf', rows: 2 }) }])
     expect(store.getBatch(id)!.files.map((f) => f.state)).toEqual(['done', 'unsupported'])
     expect(unfinishedBatches(store, rami.id)).toEqual([])
   })
