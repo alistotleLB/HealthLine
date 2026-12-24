@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store, type StoredResult } from '../../src/main/db/store'
 import { extractPdf } from '../../src/main/extract'
-import { amendChanges, sameLab } from '../../src/main/services/amend'
+import { amendChanges, answerAmendQuestion, sameLab } from '../../src/main/services/amend'
 import { deleteReport } from '../../src/main/services/delete-report'
 import { importFiles } from '../../src/main/services/import'
 import { acceptRows, answerDate, confirmReport, discardReport, getReview } from '../../src/main/services/review'
@@ -305,6 +305,144 @@ describe('amended reports', () => {
     confirmReport(store, b, {})
     expect(store.getReport(a)!.status).toBe('superseded')
     expect(ferritin()).toEqual(['81'])
+  })
+})
+
+describe('amended reports, unusual orders (audit of 1.4.0)', () => {
+  type Over = { accession?: string; labName?: string; collectedAt?: string; reportDate?: string | null; amended?: boolean; supersedes?: string | null; value?: number }
+  const EXTRACT = { language: 'en', printedPatient: { name: null, dateOfBirth: null, dobIso: null, dobCandidates: [], sex: null }, comments: [], previousRows: [] }
+  /** A made-up waiting report with one ferritin row. */
+  function make(o: Over = {}): string {
+    const id = store.createReport({
+      profileId: rami.id, labName: o.labName ?? 'Lab X', collectedAt: o.collectedAt ?? '2025-11-04', reportDate: o.reportDate ?? null, fasting: null,
+      status: 'pending_review', sourceKind: 'pdf', accession: o.accession ?? 'N-1', supersedesReportId: o.supersedes ?? null,
+      extract: { ...EXTRACT, amended: o.amended ?? false } as never
+    })
+    const v = o.value ?? 18
+    store.addResult({ reportId: id, testId: 'ferritin', reportedName: 'Ferritin', reportedText: String(v), value: v, unit: 'ng/mL', status: 'pending' } as never)
+    return id
+  }
+  const status = (id: string) => store.getReport(id)!.status
+
+  it('A1: an older amendment linked to the newer one and confirmed last does not replace it', () => {
+    const o = make({ reportDate: '2025-11-05' })
+    store.confirmReport(o)
+    const newer = make({ amended: true, supersedes: o, reportDate: '2025-11-09', value: 82 })
+    store.confirmReport(newer)
+    const older = make({ amended: true, supersedes: newer, reportDate: '2025-11-06', value: 81 })
+    store.confirmReport(older)
+    expect([o, newer, older].map(status)).toEqual(['superseded', 'confirmed', 'superseded'])
+    expect(ferritin()).toEqual(['82'])
+  })
+
+  it('A1: the same when the original was never imported, so the newer amendment has no link', () => {
+    const newer = make({ amended: true, reportDate: '2025-11-09', value: 82 })
+    store.confirmReport(newer)
+    const older = make({ amended: true, supersedes: newer, reportDate: '2025-11-06', value: 81 })
+    store.confirmReport(older)
+    expect([newer, older].map(status)).toEqual(['confirmed', 'superseded'])
+  })
+
+  it('A1: a newer amendment still waiting for review is not retired by an older one, and wins once confirmed', () => {
+    const newer = make({ amended: true, reportDate: '2025-11-09', value: 82 })
+    const older = make({ amended: true, supersedes: newer, reportDate: '2025-11-06', value: 81 })
+    store.confirmReport(older)
+    expect([newer, older].map(status)).toEqual(['pending_review', 'confirmed'])
+    store.confirmReport(newer)
+    expect([newer, older].map(status)).toEqual(['confirmed', 'superseded'])
+  })
+
+  it('A3: deleting the middle amendment keeps the family together, so one version stays active', () => {
+    const o = make({ reportDate: '2025-11-05' })
+    store.confirmReport(o)
+    const b = make({ amended: true, supersedes: o, reportDate: '2025-11-06', value: 81 })
+    store.confirmReport(b)
+    const c = make({ amended: true, supersedes: b, reportDate: '2025-11-09', value: 82 })
+    deleteReport(store, b)
+    expect(store.getReport(c)!.supersedesReportId).toBe(o)
+    expect(status(o)).toBe('confirmed')
+    store.confirmReport(c)
+    expect([o, c].map(status)).toEqual(['superseded', 'confirmed'])
+  })
+
+  it('A3: the same when the first of a family without an original is deleted, or a waiting one is discarded', () => {
+    const a = make({ amended: true, reportDate: '2025-11-05' })
+    store.confirmReport(a)
+    const b = make({ amended: true, supersedes: a, reportDate: '2025-11-06', value: 81 })
+    const c = make({ amended: true, supersedes: a, reportDate: '2025-11-09', value: 82 })
+    deleteReport(store, a)
+    store.confirmReport(c)
+    expect([b, c].map(status)).toEqual(['superseded', 'confirmed'])
+    const d = make({ amended: true, supersedes: c, reportDate: '2025-11-10', value: 83 })
+    const e = make({ amended: true, supersedes: d, reportDate: '2025-11-12', value: 84 })
+    discardReport(store, d)
+    store.confirmReport(e)
+    expect([c, e].map(status)).toEqual(['superseded', 'confirmed'])
+  })
+
+  const reading = async (over: { amended: boolean; collected?: string; labName?: string | null }) => {
+    const r = await extractPdf(sample(over.amended ? T07B : T07A), { catalogue: CATALOGUE })
+    const day = over.collected ?? '2025-11-04'
+    return { ...r, collected: { printed: day, iso: day, candidates: [] }, reported: null, ...(over.labName !== undefined ? { labName: over.labName } : {}) }
+  }
+  const bring = async (tag: string, over: Parameters<typeof reading>[0]) => {
+    const o = await importRaw(file(`${tag}.pdf`, fake(tag)), () => reading(over))
+    if (o.kind !== 'imported') throw new Error(`expected imported, got ${o.kind}`)
+    return o.reportId
+  }
+  const fake = (tag: string) => new TextEncoder().encode(`%PDF-1.7 ${tag}`)
+  const settle = (id: string) => acceptRows(store, id, getReview(store, id).rows.map((r) => r.resultId))
+
+  it('A2: the same number on another date is asked about, never replaced by itself', async () => {
+    const o = await bring('o', { amended: false, collected: '2024-01-10' })
+    settle(o)
+    confirmReport(store, o, {})
+    const a = await bring('a', { amended: true })
+    settle(a)
+    expect(store.getReport(a)!.supersedesReportId).toBeNull()
+    expect(getReview(store, a).amendQuestion).toMatchObject({ reportId: o, thisIsAmended: true, collectedAt: '2024-01-10' })
+    expect(() => confirmReport(store, a, {})).toThrow(/another version/)
+    answerAmendQuestion(store, a, false)
+    expect(getReview(store, a).amendQuestion).toBeNull()
+    confirmReport(store, a, {})
+    expect([o, a].map(status)).toEqual(['confirmed', 'confirmed'])
+  })
+
+  it('A2: answering "same report" links them, and confirming replaces the earlier one', async () => {
+    const o = await bring('o', { amended: false, collected: '2024-01-10' })
+    settle(o)
+    confirmReport(store, o, {})
+    const a = await bring('a', { amended: true })
+    settle(a)
+    answerAmendQuestion(store, a, true)
+    expect(status(o)).toBe('confirmed') // nothing changes before confirming
+    confirmReport(store, a, {})
+    expect([o, a].map(status)).toEqual(['superseded', 'confirmed'])
+  })
+
+  it('A2: an original on another date than a confirmed amendment waits for review and is asked about', async () => {
+    const a = await bring('a', { amended: true, labName: null })
+    settle(a)
+    confirmReport(store, a, {})
+    const o = await bring('o', { amended: false, collected: '2024-01-10' })
+    expect(status(o)).toBe('pending_review')
+    expect(getReview(store, o).amendQuestion).toMatchObject({ reportId: a, thisIsAmended: false })
+    answerAmendQuestion(store, o, true)
+    expect([a, o].map(status)).toEqual(['confirmed', 'superseded'])
+    expect(store.getReport(a)!.supersedesReportId).toBe(o)
+  })
+
+  it('A11: "leave out the new one" is forgotten when the report it was about is replaced', () => {
+    const o = make({ reportDate: '2025-11-05' })
+    store.confirmReport(o)
+    const other = make({ accession: 'N-2' })
+    const row = store.listReportResults(other)[0].id
+    store.saveDuplicateAnswer(row, store.listReportResults(o)[0].id, 'skip_new')
+    const amended = make({ amended: true, supersedes: o, reportDate: '2025-11-09', value: 81 })
+    store.confirmReport(amended)
+    expect(store.duplicateAnswers(other).size).toBe(0)
+    store.confirmReport(other)
+    expect(ferritin().sort()).toEqual(['18', '81'])
   })
 })
 

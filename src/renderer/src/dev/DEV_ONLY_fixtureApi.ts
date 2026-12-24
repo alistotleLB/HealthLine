@@ -416,7 +416,7 @@ export function createDevFixtureApi(): HealthlineApi {
       pages: r.pages,
       aiCheck: r.aiCheck,
       duplicates: r.duplicates.map((d) => ({ ...d })),
-      supersedes: null,
+      supersedes: null, amendQuestion: null,
       unreadLines: r.unreadLines.map((l) => ({ ...l })),
       autoAdded: null,
       aiFirst: false
@@ -824,6 +824,7 @@ export function createDevFixtureApi(): HealthlineApi {
         d.answer = answer
         return reviewView(r)
       },
+      answerAmendment: async (reportId) => reviewView(getReport(reportId)),
       answerUnread: async (reportId, lineId, answer) => {
         const r = getReport(reportId)
         const l = r.unreadLines.find((x) => x.id === lineId)

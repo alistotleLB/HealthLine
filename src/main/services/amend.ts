@@ -88,26 +88,39 @@ export interface AmendPlan {
   storeSuperseded: boolean
   /** The amendment to link to the new original (its supersedes link is empty). */
   linkAmendmentId: string | null
+  /** Same report number, but the lab or the collection date does not settle that it is the same report: asked on Review. */
+  askAboutId: string | null
 }
 
-/** What an incoming reading means for amendments: called by the import before the report is saved. */
-export function planAmendment(store: Store, profileId: string, ext: ExtractedReport): AmendPlan {
-  const none: AmendPlan = { supersedesReportId: null, storeSuperseded: false, linkAmendmentId: null }
+/** Days a stored report's collection date may be: every date still offered while the question is open. */
+function storedDays(store: Store, r: StoredReport): string[] {
+  const q = store.listDateQuestions(r.id).find((x) => x.field === 'collectedAt' && !x.answer)
+  return q ? q.options.map((o) => o.iso.slice(0, 10)) : [r.collectedAt.slice(0, 10)]
+}
+
+/**
+ * What an incoming reading means for amendments: called by the import before the report is saved, and by Retry when
+ * recovered pages change what is known (`selfId`, the report itself). Labs reuse numbers, so the number alone never
+ * replaces anything (audit A2): the lab must fit and the collection day must agree. Otherwise Review asks.
+ */
+export function planAmendment(store: Store, profileId: string, ext: ExtractedReport, selfId: string | null = null): AmendPlan {
+  const none: AmendPlan = { supersedesReportId: null, storeSuperseded: false, linkAmendmentId: null, askAboutId: null }
   if (!ext.accession) return none
-  const same = store.reportsByAccession(profileId, ext.accession).filter((r) => sameLabAs(store, r.labName, ext.labName))
+  const same = store.reportsByAccession(profileId, ext.accession).filter((r) => r.id !== selfId && r.status !== 'superseded' && sameLabAs(store, r.labName, ext.labName))
+  const days = collectedDays(ext)
+  const sure = same.filter((r) => storedDays(store, r).some((d) => days.includes(d)))
+  // The newest report first; a confirmed one before one waiting for review.
+  const pick = (list: StoredReport[]): StoredReport | null => list.find((r) => r.status === 'confirmed') ?? list[0] ?? null
   if (ext.amended) {
-    // The newest report it can replace: a confirmed one first, else one waiting for review.
-    const live = same.filter((r) => r.status !== 'superseded')
-    const target = live.find((r) => r.status === 'confirmed') ?? live[0] ?? null
-    return { ...none, supersedesReportId: target?.id ?? null }
+    const target = pick(sure)
+    return target ? { ...none, supersedesReportId: target.id } : { ...none, askAboutId: pick(same)?.id ?? null }
   }
-  const amendment = same.find((r) => isAmended(r) && r.status !== 'superseded')
-  if (!amendment) return none
+  const amendment = pick(sure.filter(isAmended))
+  if (!amendment) return { ...none, askAboutId: pick(same.filter(isAmended))?.id ?? null }
   const link = amendment.supersedesReportId ? null : amendment.id
   // Only an amendment already confirmed replaces the original at once. While the amendment still waits for review,
   // the original waits too: confirming the amendment supersedes it, and discarding the amendment leaves it usable.
-  if (amendment.status !== 'confirmed') return { supersedesReportId: null, storeSuperseded: false, linkAmendmentId: link }
-  return { supersedesReportId: null, storeSuperseded: true, linkAmendmentId: link }
+  return { ...none, storeSuperseded: amendment.status === 'confirmed', linkAmendmentId: link }
 }
 
 /** After the original is saved: point its amendment at it, so the review shows what changed. */
@@ -118,6 +131,37 @@ export function applyAmendLink(store: Store, plan: AmendPlan, newReportId: strin
 // ---------------------------------------------------------------------------
 // Review
 // ---------------------------------------------------------------------------
+
+/** The question still worth asking: the other report is still here and in use, and this one waits for review unlinked. */
+export function amendQuestionOf(store: Store, report: StoredReport): ReviewView['amendQuestion'] {
+  const q = report.extract?.amendQuestion
+  if (!q || q.different || report.status !== 'pending_review' || report.supersedesReportId) return null
+  const other = store.getReport(q.reportId)
+  if (!other || other.status === 'superseded' || other.supersedesReportId === report.id) return null
+  return { reportId: other.id, labName: other.labName, collectedAt: other.collectedAt, accession: report.accession, thisIsAmended: isAmended(report) }
+}
+
+/** Ali's answer: are the two reports versions of one report? The amended one replaces the other, never by itself before it is confirmed. */
+export function answerAmendQuestion(store: Store, reportId: unknown, same: unknown): void {
+  if (typeof reportId !== 'string') throw new Error('Report id must be text.')
+  if (typeof same !== 'boolean') throw new Error('Answer yes or no.')
+  const report = store.getReport(reportId)
+  if (!report?.extract) throw new Error('That report is no longer in HealthLine.')
+  const q = amendQuestionOf(store, report)
+  if (!q) return
+  const extract = { ...report.extract, amendQuestion: same ? null : { reportId: q.reportId, different: true } }
+  store.transaction(() => {
+    store.updateReportHeader(report.id, { extract })
+    if (!same) return
+    if (q.thisIsAmended) {
+      store.setSupersedes(report.id, q.reportId)
+      return
+    }
+    const other = store.getReport(q.reportId)!
+    if (!other.supersedesReportId) store.setSupersedes(other.id, report.id)
+    if (other.status === 'confirmed') store.supersede(report.id)
+  })
+}
 
 /** The earlier report this one amends (set at import), or null. */
 export function amendmentOf(store: Store, profileId: string, reportId: string): StoredReport | null {

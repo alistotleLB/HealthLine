@@ -32,7 +32,7 @@ import type {
 } from '../../shared/types'
 import { isRealPastDate, type CorrectableField, type ReportExtract, type StoredReport, type StoredResult, type Store } from '../db/store'
 import { removeOriginal } from '../files'
-import { supersedesView } from './amend'
+import { supersedesView, amendQuestionOf } from './amend'
 import { duplicateBlocker, findDuplicates } from './duplicates'
 import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
 import { listPages, pageImagePaths } from './pages'
@@ -298,6 +298,7 @@ export function getReview(store: Store, reportId: string): ReviewView {
   const dateQuestions = store.listDateQuestions(report.id)
   const duplicates = findDuplicates(store, report.profileId, report.id)
   const unreadLines = unreadView(store, report.id)
+  const amendQuestion = amendQuestionOf(store, report)
   const blockers: string[] = []
   if (report.status === 'pending_review') {
     for (const q of dateQuestions) {
@@ -309,6 +310,7 @@ export function getReview(store: Store, reportId: string): ReviewView {
     }
     const open = rows.filter(needsChecking).length
     if (open > 0) blockers.push(`${open} ${open === 1 ? 'row still needs' : 'rows still need'} checking. Accept or correct each one.`)
+    if (amendQuestion) blockers.push('Say whether this is another version of a report already in HealthLine.')
     const dup = duplicateBlocker(duplicates)
     if (dup) blockers.push(dup)
     const unread = unreadBlocker(unreadLines)
@@ -356,6 +358,7 @@ export function getReview(store: Store, reportId: string): ReviewView {
     aiCheck,
     duplicates,
     supersedes: supersedesView(store, report.id),
+    amendQuestion,
     unreadLines,
     autoAdded: report.extract?.autoAdded ?? null,
     aiFirst: report.extract?.aiFirst === true,

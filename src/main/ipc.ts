@@ -15,6 +15,7 @@ import { searchEverything } from './services/search'
 import { buildTestHistory, mergeOwnTest, setDisplayUnit, setTarget } from './services/history'
 import { buildAllResults, buildCompare } from './services/sheets'
 import { answerLab, renameLab } from './services/labs'
+import { answerAmendQuestion } from './services/amend'
 import { answerDuplicate } from './services/duplicates'
 import { answerUnread } from './services/unread'
 import { dismissBatch, recoverBatches, unfinishedBatches } from './services/batch'
@@ -60,7 +61,7 @@ import {
   type DocumentDeps
 } from './services/documents'
 import { addManual, addManualReport } from './services/manual'
-import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, removeRow } from './services/review'
+import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, refreshNote, removeRow } from './services/review'
 import { guardWhileRestarting } from './restart-guard'
 import { recoverInterruptedRestore } from './services/backup'
 import { deleteReport } from './services/delete-report'
@@ -254,6 +255,12 @@ export function registerIpc(): void {
 
   // Lab names (N-020)
   handle(IPC.labsRename, (_e, reportId: unknown, name: unknown) => renameLab(s, requireActiveReport(s, reportId), name))
+  handle(IPC.reviewAnswerAmendment, (_e, reportId: unknown, same: unknown) => {
+    const id = requireActiveReport(s, reportId)
+    answerAmendQuestion(s, id, same)
+    refreshNote(s, s.getReport(id)!)
+    return getReview(s, id)
+  })
   handle(IPC.labsAnswer, (_e, reportId: unknown, same: unknown) => answerLab(s, requireActiveReport(s, reportId), same))
 
   // AI (the service checks its own inputs too)

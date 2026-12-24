@@ -678,6 +678,19 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 
 - **Duplicate answers follow the row:** a "keep both" / "skip new" answer (`duplicate_answers`) is about the row as it was then. While the report waits for review, `store.correctResult` forgets the row's answer when its value, comparator, unit, qualitative text or test changes, and `setReportDate` / `updateReportHeader` forget every answer of the report when its collection date changes (`forgetPendingDuplicateAnswers`). The question is asked again if it still applies, so a "skip new" can never leave a corrected row out of the record without a question on screen. The same happens when the *existing* result an answer was about is corrected, or its report's collection date changes (1.1.1, Codex review). Answers on confirmed reports are kept as the record.
 - **Two amendments of one report:** both imported before either is confirmed point at the same original. Confirming one (`confirmReport` / `confirmReportRows`, `applyAmendment`, inside the transaction) supersedes the original and keeps only one confirmed amendment: the later-issued one by printed report date; with no dates to tell them apart, the one confirmed now. The other stays viewable, superseded. Rows of another amendment of the same original are not asked about as possible duplicates.
+- **Choosing the version that stays (audit of 1.4.0, A1):** `applyAmendment` picks the winner across the whole family
+  before it changes any status. A report counts as an amendment by its own "amended" mark (`extract.amended`) or its
+  link, because one imported without its original has no link. A later-issued amendment still waiting for review is
+  never retired by an older one. Every replaced report goes through `store.supersede`, which also forgets the
+  duplicate answers other waiting reports gave about its rows (A11).
+- **The report number alone replaces nothing (A2):** labs reuse numbers, so `planAmendment` links two reports only when
+  the lab fits and the collection day agrees (an open date question counts with every date offered). Otherwise
+  `ReportExtract.amendQuestion` is saved and Review asks "Same report / Different reports" (`answerAmendQuestion`); it
+  blocks confirming and automatic adding until answered.
+- **Retry plans amendments again (A10):** `mergeHeader` runs `planAmendment` whenever recovered pages change the
+  report's facts, also when the number was already known, and stores an original superseded when its amendment is confirmed.
+- **Deleting or discarding a report in the middle (A3):** `keepFamilyLinked` links the reports that amended it to what
+  it amended (or to the first of them), so the family still keeps exactly one confirmed report.
 - **Amendment families (1.1.1, Codex review):** an amendment imported after another was confirmed points at that amendment, so links can chain (original <- A, original <- B, B <- C). `store.amendmentFamily` follows the links both ways; `applyAmendment` keeps one confirmed report per family (an amendment beats the original; then the later report date; with no dates, the one confirmed now), and `findDuplicates` leaves the whole family out. `deleteConfirmedReport` (`restoreAfterDelete`) brings back the best report that had been confirmed: another amendment first (later report date, then last confirmed), else the original; with none, the replaced report waits for review again. Deleting a report also deletes its saved AI explanations (`ai_outputs.report_id`), so later backups don't carry its values.
 - **Identical report:** same lab, accession, collection day, amended flag and the same printed rows: name, value, unit and reference range (`identicalReport`; units and ranges compared ignoring spacing, case and dash style, so a scan of a PDF still matches). A reprint that corrects only units or ranges is imported, not refused.
 

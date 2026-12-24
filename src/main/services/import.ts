@@ -634,7 +634,7 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
         mergeHeader(store, ctx.profileId, reportId, aiExt)
         const open = store.listDateQuestions(reportId).filter((q) => !q.answer).length
         const toCheck = store.listReportResults(reportId).filter((r) => (r.review?.issues.length ?? 0) > 0).length
-        store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
+        if (store.getReport(reportId)?.status === 'pending_review') store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
       })
       refreshUnread(store, reportId, aiExt) // A6: printed lines no AI row covers, on the pages read now too
       autoAdd(store, reportId, still)
@@ -685,7 +685,7 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
     mergeHeader(store, ctx.profileId, reportId, ext)
     const open = store.listDateQuestions(reportId).filter((q) => !q.answer).length
     const toCheck = store.listReportResults(reportId).filter((r) => (r.review?.issues.length ?? 0) > 0).length
-    store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
+    if (store.getReport(reportId)?.status === 'pending_review') store.setPendingNote(reportId, pendingNote(store, ctx.profileId, reportId, open, toCheck, store.getReport(reportId)?.supersedesReportId != null))
   })
   refreshUnread(store, reportId, ext) // N-014
   return finishImported(ctx, f.idx, f.fileName, reportId, still, doc.pages.some((p) => p.source === 'ocr'))
@@ -742,16 +742,23 @@ function mergeHeader(store: Store, profileId: string, reportId: string, ext: Ext
     }
   }
   if (Object.keys(patch).length === 0) return
-  // An accession read only now: link an amendment (either way round) as the import would have. Planned before
-  // the accession is stored, so the report never finds itself.
+  // What is known now may show that this is an amendment, or the original of one (audit A10): the number, the
+  // "amended" mark, the lab or the date can each come from the recovered page. Planned as the import would have.
+  const accession = report.accession ?? patch.accession ?? null
   const plan =
-    patch.accession && !report.supersedesReportId
-      ? planAmendment(store, profileId, { ...ext, labName: patch.labName ?? report.labName, amended: patch.extract?.amended ?? known?.amended ?? ext.amended })
+    accession && !report.supersedesReportId && !store.amendmentFamily(reportId).some((id) => id !== reportId)
+      ? planAmendment(store, profileId, { ...ext, accession, labName: patch.labName ?? report.labName, amended: patch.extract?.amended ?? known?.amended ?? ext.amended }, reportId)
       : null
+  if (plan && known) {
+    const asked = known.amendQuestion
+    const ask = plan.askAboutId && asked?.reportId !== plan.askAboutId ? { reportId: plan.askAboutId } : plan.askAboutId ? asked : null
+    if (ask || asked) patch.extract = { ...(patch.extract ?? known), amendQuestion: ask }
+  }
   store.updateReportHeader(reportId, patch)
   if (plan) {
     if (plan.supersedesReportId) store.setSupersedes(reportId, plan.supersedesReportId)
     applyAmendLink(store, plan, reportId)
+    if (plan.storeSuperseded) store.supersede(reportId)
   }
 }
 
@@ -838,6 +845,7 @@ function saveReport(
 
   // An amended report replaces the earlier one when confirmed; an original whose amendment is already here is stored replaced.
   const amend = planAmendment(store, profileId, ext)
+  if (amend.askAboutId) extractInfo.amendQuestion = { reportId: amend.askAboutId }
 
   // N-020: the lab is filed under the name Ali gave it (or a known lab with the same spelling); a close spelling of a
   // known lab is asked about once.

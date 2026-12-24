@@ -130,6 +130,8 @@ export interface HealthlineApi {
     /** Runs the AI vision cross-check on a scanned report's pages now (when it did not run at import). */
     checkWithAi(reportId: string): Promise<ReviewView>
     answerDuplicate(reportId: string, resultId: string, answer: 'keep_both' | 'skip_new'): Promise<ReviewView>
+    /** Whether this report and the one with the same number are versions of one report (ReviewView.amendQuestion). */
+    answerAmendment(reportId: string, same: boolean): Promise<ReviewView>
     /** A printed line HealthLine did not read: 'add' makes a row from its text to correct; 'dismissed' = not a result. */
     answerUnread(reportId: string, id: string, answer: 'dismissed' | 'add'): Promise<ReviewView>
   }
@@ -305,6 +307,7 @@ export const IPC = {
   manualAddReport: 'manual:addReport',
   reviewCheckWithAi: 'review:checkWithAi',
   reviewAnswerDuplicate: 'review:answerDuplicate',
+  reviewAnswerAmendment: 'review:answerAmendment',
   reviewAnswerUnread: 'review:answerUnread',
   filesPageImage: 'files:pageImage',
   reviewGet: 'review:get',

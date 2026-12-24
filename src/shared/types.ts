@@ -407,6 +407,8 @@ export interface ReviewView {
   duplicates: DuplicateQuestion[]
   /** Set when this report is an amendment of an earlier one; confirming it supersedes that report. */
   supersedes: { reportId: string; labName: string; collectedAt: string; changes: AmendChange[] } | null
+  /** Same report number as another report, but the lab or date does not settle whether they are versions of one report (audit A2). */
+  amendQuestion: { reportId: string; labName: string; collectedAt: string; accession: string | null; thisIsAmended: boolean } | null
   /** Printed lines holding a number that HealthLine did not read into a row (N-014). Unanswered ones block confirming. */
   unreadLines: UnreadLine[]
   /** N-018: rows HealthLine added automatically when the report was imported (null when it did not). */

@@ -5,6 +5,7 @@
 // before, with its clear rows already accepted. Every added result stays linked
 // to its page and can be corrected or removed on Review.
 import type { Store, StoredResult } from '../db/store'
+import { amendQuestionOf } from './amend'
 import { findDuplicates } from './duplicates'
 import { patientWarning } from './review'
 
@@ -33,6 +34,7 @@ export function holdReason(store: Store, reportId: string, failedPages: number[]
   if (!profile) return 'no profile'
   if (failedPages.length > 0) return 'pages missing'
   if (report.supersedesReportId || report.extract?.amended) return 'amended report'
+  if (amendQuestionOf(store, report)) return 'amended report'
   if (store.listDateQuestions(reportId).some((q) => !q.answer)) return 'date to check'
   if (patientWarning(profile, report.extract)) return 'patient to check'
   // Nothing read to say whose report it is (audit A7): Ali checks it is his before anything is added.

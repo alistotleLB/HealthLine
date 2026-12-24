@@ -229,6 +229,42 @@ describe('import batches', () => {
     expect(store.getReport(o.reportId)).toMatchObject({ labName: 'Cedar Test Lab', accession: 'CT-1', collectedAt: '2025-03-01' })
   })
 
+  /** 'one.pdf' is confirmed first; then 'long.pdf' arrives without page 1, which Retry reads. Both print CT-9. */
+  async function recoverFirstPage(one: { amended: boolean }, long: { numberOnEveryPage: boolean; amended: boolean }): Promise<[string, string]> {
+    const failing = { file: new Set<string>(), pages: new Map([['long.pdf', new Set([1])]]) }
+    const { deps } = fakeReader(failing)
+    const base = deps.readReport!
+    deps.readReport = (pages, opts) => {
+      const ext = base(pages, opts)
+      if (!pages.some((p) => p.items.some((i) => i.str === 'Creatinine=0.80'))) return { ...ext, accession: 'CT-9', amended: one.amended }
+      const first = pages.some((p) => p.page === 1)
+      return { ...ext, accession: first || long.numberOnEveryPage ? 'CT-9' : null, amended: first && long.amended }
+    }
+    const [a] = await importFiles(store, rami.id, [file('one.pdf')], deps)
+    if (a.kind !== 'imported') throw new Error('expected imported')
+    store.confirmReport(a.reportId)
+    const [b] = await importFiles(store, rami.id, [file('long.pdf')], deps)
+    if (b.kind !== 'imported') throw new Error('expected imported')
+    expect(store.getReport(b.reportId)).toMatchObject({ status: 'pending_review', supersedesReportId: null })
+    failing.pages.clear()
+    const [batch] = unfinishedBatches(store, rami.id)
+    await retryBatch(store, batch.batchId, deps)
+    return [a.reportId, b.reportId]
+  }
+
+  it('A10: Retry finds the "amended" mark of a report whose number was already known', async () => {
+    const [original, amended] = await recoverFirstPage({ amended: false }, { numberOnEveryPage: true, amended: true })
+    expect(store.getReport(amended)!.supersedesReportId).toBe(original)
+    store.confirmReport(amended)
+    expect(store.getReport(original)!.status).toBe('superseded')
+  })
+
+  it('A10: Retry finds that the report is the original of an amendment already confirmed', async () => {
+    const [amended, original] = await recoverFirstPage({ amended: true }, { numberOnEveryPage: false, amended: false })
+    expect(store.getReport(original)).toMatchObject({ status: 'superseded', pendingNote: null })
+    expect(store.getReport(amended)).toMatchObject({ status: 'confirmed', supersedesReportId: original })
+  })
+
   it('a photo that can never be decoded fails for good with the reason, keeps no original and offers no Retry', async () => {
     const { deps } = fakeReader({ file: new Set(), pages: new Map() })
     const real = deps.readDocument!

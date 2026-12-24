@@ -96,6 +96,9 @@ export interface ReportExtract {
   printedLabName?: string | null
   /** A known lab this report's lab name looks like (N-020): Ali is asked once whether they are the same lab. */
   labQuestion?: { sameAs: string } | null
+  /** Another report with the same number that may be another version of this one, but whose lab or collection date
+   *  does not settle it (audit A2). Asked on Review; `different` once Ali said they are not the same report. */
+  amendQuestion?: { reportId: string; different?: boolean } | null
 }
 
 export interface StoredReport extends ReportSummary {
@@ -945,26 +948,56 @@ export class Store {
     })
   }
 
+  /** An amended report: marked so by the lab, or linked to the report it amends. The link alone is not enough to go
+   *  by: an amendment imported without its original has none (audit A1). */
+  private isAmendment(r: StoredReport): boolean {
+    return r.extract?.amended === true || r.supersedesReportId !== null
+  }
+
   /**
-   * Inside a confirm: an amendment supersedes the report it amends. Two amendments of the same report may both have
-   * been imported before either was confirmed; only one may stay confirmed, or both would feed charts and the AI.
-   * The later-issued one (by printed report date) wins; with no dates to tell them apart, the one confirmed now wins.
-   * The loser keeps its rows for the record, superseded like an original.
+   * Inside a confirm: exactly one report of an amendment family stays confirmed, or two versions would feed charts
+   * and the AI. An amendment beats an original; of two amendments the later-issued one (by printed report date) wins;
+   * with no dates to tell them apart, the one confirmed now wins. The winner is chosen before any status changes
+   * (audit A1). The losers keep their rows for the record, superseded.
    */
   private applyAmendment(report: StoredReport): void {
-    if (!report.supersedesReportId) return
-    this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(report.supersedesReportId)
-    // The whole family counts, not only reports amending the same one: a later amendment may amend an amendment
-    // (Codex review of 1.1.0: confirming an older amendment last left two confirmed).
-    const siblings = this.amendmentFamily(report.id)
+    const others = this.amendmentFamily(report.id)
       .filter((id) => id !== report.id)
       .map((id) => this.getReport(id))
-      .filter((r): r is StoredReport => r !== null && r.status === 'confirmed')
-    if (siblings.length === 0) return
+      .filter((r): r is StoredReport => r !== null)
+    if (others.length === 0) return
+    const day = (r: StoredReport): string => r.reportDate?.slice(0, 10) ?? ''
+    const later = (a: StoredReport, b: StoredReport): boolean => day(a) !== '' && day(b) !== '' && day(a) > day(b)
     let winner = report
-    for (const s of siblings) if (s.supersedesReportId && s.reportDate && winner.reportDate && s.reportDate.slice(0, 10) > winner.reportDate.slice(0, 10)) winner = s
-    const supersede = this.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?")
-    for (const r of [report, ...siblings]) if (r.id !== winner.id) supersede.run(r.id)
+    for (const o of others) {
+      if (o.status !== 'confirmed' || !this.isAmendment(o)) continue
+      if (!this.isAmendment(winner) || later(o, winner)) winner = o
+    }
+    if (!this.isAmendment(winner)) return
+    for (const r of [report, ...others]) {
+      if (r.id === winner.id || r.status === 'superseded') continue
+      // A report still waiting for review is replaced too when it is the original, or the one this report amends,
+      // unless it was issued later than the winner: that one waits for its own review.
+      const waiting = r.status === 'pending_review' && r.id !== report.id
+      if (waiting && this.isAmendment(r) && (r.id !== report.supersedesReportId || later(r, winner))) continue
+      this.supersede(r.id)
+    }
+  }
+
+  /** Marks a report replaced. Answers other waiting reports gave about its results no longer apply: "leave out the
+   *  new one" about a replaced result would drop the new row with nothing on screen (audit A11). */
+  supersede(reportId: string): void {
+    this.forgetPendingDuplicateAnswers('report', reportId)
+    this.db.prepare("UPDATE reports SET status = 'superseded', pending_note = NULL WHERE id = ?").run(reportId)
+  }
+
+  /** Before a report is deleted: the reports amending it stay one family (audit A3). They now amend what it amended;
+   *  when it amended nothing, the first of them takes its place. */
+  private keepFamilyLinked(report: StoredReport): void {
+    const children = (this.db.prepare('SELECT id FROM reports WHERE supersedes_report_id = ? ORDER BY created_at, rowid').all(report.id) as Row[]).map((r) => String(r.id))
+    if (children.length === 0) return
+    const parent = report.supersedesReportId ?? children[0]
+    for (const id of children) this.setSupersedes(id, id === parent ? null : parent)
   }
 
   /**
@@ -1439,6 +1472,7 @@ export class Store {
       const report = this.getReport(reportId)
       if (!report) throw new Error('Report not found.')
       if (report.status !== 'pending_review') throw new Error('Only a report still waiting for review can be discarded.')
+      this.keepFamilyLinked(report)
       this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
       this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)
       let storedPath: string | null = null
@@ -1476,7 +1510,7 @@ export class Store {
       .filter((r) => r.status === 'superseded' && r.confirmedAt)
       .sort(
         (a, b) =>
-          Number(!!b.supersedesReportId) - Number(!!a.supersedesReportId) || day(b).localeCompare(day(a)) || (b.confirmedAt ?? '').localeCompare(a.confirmedAt ?? '')
+          Number(this.isAmendment(b)) - Number(this.isAmendment(a)) || day(b).localeCompare(day(a)) || (b.confirmedAt ?? '').localeCompare(a.confirmedAt ?? '')
       )
     if (earlier.length > 0) {
       this.db.prepare("UPDATE reports SET status = 'confirmed' WHERE id = ?").run(earlier[0].id)
@@ -1492,6 +1526,7 @@ export class Store {
       if (!report) throw new Error('That report is not in HealthLine.')
       if (report.status !== 'confirmed') throw new Error('Only a report already in your records can be deleted. Use Discard report instead.')
       this.restoreAfterDelete(report)
+      this.keepFamilyLinked(report)
       // Saved AI explanations of this report hold its values: they go with it, so later backups no longer carry them.
       this.db.prepare('DELETE FROM ai_outputs WHERE report_id = ?').run(reportId)
       this.db.prepare("DELETE FROM document_links WHERE target_type = 'report' AND target_id = ?").run(reportId)

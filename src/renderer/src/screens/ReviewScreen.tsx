@@ -247,6 +247,11 @@ export function ReviewScreen({
     await run(() => api.review.answerDuplicate(reportId, resultId, answer))
   }
 
+  const answerAmendment = async (same: boolean): Promise<void> => {
+    const api = await getApi()
+    await run(() => api.review.answerAmendment(reportId, same))
+  }
+
   const startEdit = (r: ReviewRow, f: ReviewField): void => {
     setSelectedId(r.resultId)
     setField(f)
@@ -505,6 +510,26 @@ export function ReviewScreen({
             </div>
           )}
 
+          {view.amendQuestion && (
+            <div className="notice notice-ask" role="group" aria-label="Same report?">
+              <History aria-hidden="true" size={20} className="notice-icon" />
+              <p>
+                {view.amendQuestion.thisIsAmended
+                  ? 'This is an amended report. Does it replace the report'
+                  : 'An amended report with the same number is already in HealthLine. Is this the earlier version of the report'}{' '}
+                from <strong>{view.amendQuestion.labName}</strong>, {fmtDate(view.amendQuestion.collectedAt)}?{' '}
+                <span className="caption">Both have the number {view.amendQuestion.accession}, but the lab or the collection date doesn't settle it.</span>
+              </p>
+              <div className="notice-actions">
+                <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerAmendment(true)}>
+                  Same report
+                </button>
+                <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerAmendment(false)}>
+                  Different reports
+                </button>
+              </div>
+            </div>
+          )}
           {view.supersedes && (
             <div className="notice notice-ask notice-stack">
               <History aria-hidden="true" size={20} className="notice-icon" />
