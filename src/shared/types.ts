@@ -1208,6 +1208,8 @@ export interface BackupSummary {
   documents: number
   /** Stored files (original reports, documents, page pictures). */
   files: number
+  /** Names of stored files its database points at that are not in it (they were already missing when it was made). */
+  missingFiles: string[]
   sizeBytes: number
 }
 

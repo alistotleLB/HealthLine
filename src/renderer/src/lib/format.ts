@@ -123,3 +123,8 @@ export function reportsInARow(points: { collectedAt: string; labName: string; st
   for (let i = points.length - 1; i >= 0 && points[i].status === status; i--) seen.add(`${points[i].collectedAt} ${points[i].labName}`)
   return seen.size
 }
+
+/** A link opened an item this person doesn't have: it has gone, or it is another person's (audit V1). */
+export function notHereText(what: 'entry' | 'document', name: string): string {
+  return what === 'entry' ? `That entry is not on ${name}'s timeline.` : `That document is not in ${name}'s documents.`
+}

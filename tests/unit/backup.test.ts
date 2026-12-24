@@ -18,6 +18,7 @@ import {
   FOLDER_MISSING,
   RestoreRecoveryError,
   backupFileName,
+  copyId,
   databaseFacts,
   isDue,
   latestSchemaVersion,
@@ -35,9 +36,17 @@ import {
 } from '../../src/main/services/backup'
 
 /** Names of files whose flush to disk, and whose removal, fail (a full or failing disk). */
-const broken = vi.hoisted(() => ({ flush: null as string | null, remove: null as string | null, fds: new Set<number>() }))
+const broken = vi.hoisted(() => ({
+  flush: null as string | null,
+  remove: null as string | null,
+  /** Unpacked files whose writing fails with an error, or silently loses its bytes. */
+  write: null as string | null,
+  lose: null as string | null,
+  fds: new Set<number>()
+}))
 vi.mock('node:fs', async (original) => {
   const fs = await original<typeof import('node:fs')>()
+  const { Writable } = await import('node:stream')
   const io = (): never => {
     throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })
   }
@@ -52,6 +61,15 @@ vi.mock('node:fs', async (original) => {
       broken.fds.delete(fd)
       fs.closeSync(fd)
     },
+    createWriteStream: ((path: string, ...rest: []) => {
+      const hit = (end: string | null): boolean => end !== null && String(path).includes('restore-incoming') && String(path).endsWith(end)
+      if (hit(broken.write)) return new Writable({ write: (_c, _e, cb) => cb(Object.assign(new Error('EIO: i/o error'), { code: 'EIO' })) })
+      if (hit(broken.lose)) {
+        fs.writeFileSync(path, '')
+        return new Writable({ write: (_c, _e, cb) => cb() })
+      }
+      return fs.createWriteStream(path, ...rest)
+    }) as unknown as typeof fs.createWriteStream,
     fsyncSync: (fd: number) => (broken.fds.has(fd) ? io() : fs.fsyncSync(fd)),
     rmSync: ((path: string, o?: object) => (broken.remove && String(path).endsWith(broken.remove) ? io() : fs.rmSync(path, o))) as typeof fs.rmSync
   }
@@ -74,6 +92,8 @@ beforeEach(() => {
 afterEach(() => {
   broken.flush = null
   broken.remove = null
+  broken.write = null
+  broken.lose = null
   store?.close()
   rmSync(work, { recursive: true, force: true })
 })
@@ -357,7 +377,7 @@ describe('automatic backups', () => {
       const r = await runAutomaticBackup({ store, appVersion: '0.13.1', tempDir: join(work, 'tmp'), defaultFolder: join(work, 'default'), now })
       expect(r).toMatchObject({ ran: true, ok: true })
       utimesSync(r.path!, now, now)
-      pruneBackups(folder, 'auto')
+      await pruneBackups(folder, 'auto', copyId(dataDir))
     }
     const left = readdirSync(folder).sort()
     expect(left.filter((n) => madeBy('auto', n))).toEqual([3, 4, 5, 6, 7].map((d) => `HealthLine automatic backup 2026-12-0${d} 0900.hlbackup`))
@@ -438,5 +458,178 @@ describe('restore notices work that finished during the safety copy (Codex revie
       store.close()
       rmSync(dataDir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('audit of 1.4.0: backups', () => {
+  const auto = (st: Store, folder: string, now: Date, force = true) =>
+    runAutomaticBackup({ store: st, appVersion: '1.4.0', tempDir: join(work, 'tmp'), defaultFolder: folder, now, force })
+  /** One automatic backup on a day of May 2026, with that day as its file date. */
+  const autoOn = async (st: Store, folder: string, day: number): Promise<string> => {
+    const now = new Date(2026, 4, day, 9, 0)
+    const r = await auto(st, folder, now)
+    expect(r).toMatchObject({ ran: true, ok: true })
+    utimesSync(r.path!, now, now)
+    return r.path!
+  }
+  /** A backup file with its list of contents changed. */
+  const rewrite = (from: string, to: string, change: (m: Record<string, unknown>) => void): void => {
+    const raw = gunzipSync(readFileSync(from))
+    const len = raw.readUInt32LE(12)
+    const m = JSON.parse(raw.subarray(16, 16 + len).toString('utf8')) as Record<string, unknown>
+    change(m)
+    const json = Buffer.from(JSON.stringify(m))
+    const head = Buffer.from(raw.subarray(0, 16))
+    head.writeUInt32LE(json.length, 12)
+    writeFileSync(to, gzipSync(Buffer.concat([head, json, raw.subarray(16 + len)])))
+  }
+  const storedFile = (sourceFileId: string): string => join(dataDir, 'files', store.getSourceFile(sourceFileId)!.storedPath)
+
+  it('A20: a file that could not be written while unpacking stops the restore', async () => {
+    seed()
+    const target = join(work, 'a20.hlbackup')
+    await backup(target)
+    for (const how of ['write', 'lose'] as const) {
+      broken[how] = '.pdf'
+      await expect(prepareRestore(target, dataDir)).rejects.toThrow(BackupError)
+      expect(existsSync(join(dataDir, 'restore-incoming'))).toBe(false)
+      broken[how] = null
+    }
+    expect((await prepareRestore(target, dataDir)).summary.results).toBeGreaterThan(0)
+  })
+
+  it('A21: incomplete automatic backups never push out the last complete one', async () => {
+    const { sourceFileId } = seed()
+    const folder = join(work, 'auto')
+    setFrequency(store, 'daily')
+    await autoOn(store, folder, 1)
+    const complete = await autoOn(store, folder, 2)
+    rmSync(storedFile(sourceFileId))
+    const incomplete: string[] = []
+    for (let d = 3; d <= 9; d++) incomplete.push(await autoOn(store, folder, d))
+    const left = readdirSync(folder).sort().map((n) => join(folder, n))
+    expect(left).toEqual([complete, ...incomplete.slice(-5)])
+    expect(readSchedule(store, folder).last?.message).toContain('ferritin.pdf')
+  })
+
+  it('A21, A70: restoring says which originals are missing and counts what the database holds, for older backups too', async () => {
+    const { sourceFileId } = seed()
+    const before = (await backup(join(work, 'whole.hlbackup'))).summary
+    expect(before.missingFiles).toEqual([])
+    rmSync(storedFile(sourceFileId))
+    const target = join(work, 'incomplete.hlbackup')
+    const made = await backup(target)
+    expect(made.manifest.missingFiles).toEqual(['ferritin.pdf'])
+    expect((await prepareRestore(target, dataDir)).summary.missingFiles).toEqual(['ferritin.pdf'])
+    // A backup from before the mark, whose list of contents gives other counts.
+    const old = join(work, 'older.hlbackup')
+    rewrite(target, old, (m) => {
+      delete m.missingFiles
+      m.profiles = [{ name: 'Rami Haddad', results: 999, documents: 999 }]
+    })
+    const { summary } = await prepareRestore(old, dataDir)
+    expect(summary.missingFiles).toEqual(['ferritin.pdf'])
+    expect(summary.profiles).toEqual(before.profiles)
+    expect(summary.results).toBe(before.results)
+  })
+
+  it('A70: results of a replaced report are not counted', async () => {
+    const { resultId } = seed()
+    const rami = async (name: string) => (await backup(join(work, name))).summary.profiles.find((p) => p.name === 'Rami Haddad')!
+    expect((await rami('one.hlbackup')).results).toBe(1)
+    store.db.prepare("UPDATE reports SET status = 'superseded' WHERE id = ?").run(store.getResult(resultId)!.reportId)
+    expect((await rami('two.hlbackup')).results).toBe(0)
+  })
+
+  it('A67: two copies sharing a folder only delete their own old backups, and leave the ones they cannot tell apart', async () => {
+    seed()
+    const folder = join(work, 'shared')
+    mkdirSync(folder)
+    const portable = Store.open(join(work, 'portable'))
+    try {
+      portable.createProfile({ name: 'Lina Haddad', dateOfBirth: '1990-05-05', sex: 'female' })
+      setFrequency(store, 'daily')
+      setFrequency(portable, 'daily')
+      // Made before this version: no mark of the copy that made it.
+      const old = join(folder, backupFileName('auto', new Date(2026, 3, 1, 9, 0)))
+      await backup(old)
+      utimesSync(old, new Date(2026, 3, 1), new Date(2026, 3, 1))
+      const theirs: string[] = []
+      for (let d = 1; d <= 5; d++) theirs.push(await autoOn(portable, folder, d))
+      const mine: string[] = []
+      for (let d = 6; d <= 12; d++) mine.push(await autoOn(store, folder, d))
+      const left = readdirSync(folder).sort().map((n) => join(folder, n))
+      expect(left).toEqual([old, ...theirs, ...mine.slice(-5)])
+    } finally {
+      portable.close()
+    }
+  })
+
+  it('A67: the mark belongs to the data folder, so restoring the other copy\u2019s backup does not take it over', async () => {
+    seed()
+    const mine = copyId(dataDir)
+    expect(mine).toMatch(/^[0-9a-f-]{36}$/)
+    const target = join(work, 'theirs.hlbackup')
+    await backup(target)
+    await prepareRestore(target, dataDir)
+    store.close()
+    swapInRestore(dataDir)
+    store = Store.open(dataDir)
+    expect(copyId(dataDir)).toBe(mine)
+    expect(copyId(join(work, 'elsewhere'))).toBeNull() // no folder to keep it in: nothing can be told apart
+  })
+
+  it('A69: a folder inside the app\u2019s own data is refused, and backups already in there are not backed up again', async () => {
+    seed()
+    const inside = join(dataDir, 'files', 'my backups')
+    mkdirSync(inside)
+    expect(() => setFolder(store, inside)).toThrow(/own data folder/)
+    expect(() => setFolder(store, dataDir.toUpperCase())).toThrow(/own data folder/)
+    expect(readSchedule(store, 'x').folder).toBeNull()
+    setFolder(store, `${dataDir} safety`) // a folder beside it is fine
+    // Chosen before this version: still saved there, with a warning, and never inside the next one.
+    store.setSetting('backup.folder', inside)
+    setFrequency(store, 'daily')
+    await autoOn(store, inside, 1)
+    const r = await auto(store, inside, new Date(2026, 4, 2, 9, 0))
+    expect(readSchedule(store, 'x').last?.message).toMatch(/own data folder/)
+    const { manifest } = await readBackup(r.path!, { workDir: join(work, 'check'), extractFiles: false })
+    expect(manifest.entries.filter((e) => e.name.includes('.hlbackup'))).toEqual([])
+  })
+
+  it('A71: a file nothing refers to any more is not backed up again; anything else in the folder is', async () => {
+    const { sourceFileId } = seed()
+    const left = writeOriginal(store, textPdf([['Deleted']]), 'application/pdf', 'deleted.pdf')
+    writeFileSync(join(dataDir, 'files', 'page-00000000-0000-4000-8000-000000000000.png'), 'x')
+    writeFileSync(join(dataDir, 'files', 'put here by hand.txt'), 'mine')
+    // The kept original of an import that failed is still needed for its Retry.
+    const p = store.listProfiles()[0]
+    const waiting = writeOriginal(store, textPdf([['Waiting']]), 'application/pdf', 'waiting.pdf')
+    store.db.prepare("INSERT INTO import_batches (id, profile_id, started_at) VALUES ('b1', ?, '2026-01-01')").run(p.id)
+    store.db.prepare("INSERT INTO import_batch_files (batch_id, idx, file_name, stored_path, state) VALUES ('b1', 0, 'waiting.pdf', ?, 'failed')").run(waiting)
+    const names = (await backup(join(work, 'a71.hlbackup'))).manifest.entries.map((e) => e.name)
+    expect(names).not.toContain(`files/${left}`)
+    expect(names.some((n) => n.startsWith('files/page-00000000'))).toBe(false)
+    expect(names).toContain('files/put here by hand.txt')
+    expect(names).toContain(`files/${waiting}`)
+    expect(names).toContain(`files/${store.getSourceFile(sourceFileId)!.storedPath}`)
+  })
+
+  it('A72: a new folder gets its first backup straight away, and only then waits for the next one', async () => {
+    seed()
+    const first = join(work, 'first')
+    const second = join(work, 'second')
+    mkdirSync(first)
+    setFrequency(store, 'weekly')
+    setFolder(store, first)
+    expect((await auto(store, first, new Date(2026, 4, 1, 9, 0), false)).ran).toBe(true)
+    setFolder(store, first) // the same folder again changes nothing
+    expect((await auto(store, first, new Date(2026, 4, 1, 10, 0), false)).ran).toBe(false)
+    setFolder(store, second) // not there yet (a drive not plugged in): still owed
+    expect(await auto(store, first, new Date(2026, 4, 1, 11, 0), false)).toMatchObject({ ran: true, ok: false })
+    mkdirSync(second)
+    expect(await auto(store, first, new Date(2026, 4, 1, 12, 0), false)).toMatchObject({ ran: true, ok: true })
+    expect(readdirSync(second)).toHaveLength(1)
+    expect((await auto(store, first, new Date(2026, 4, 1, 13, 0), false)).ran).toBe(false)
   })
 })

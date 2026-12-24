@@ -11,6 +11,8 @@ import { LEFT_OUT_TITLE } from '../../core/file-limits'
 import { receiveDrop } from './lib/drop'
 import { errorText } from './lib/errors'
 import { fmtDate, plural } from './lib/format'
+import { leaveOrAsk } from './lib/leaving'
+import { hasUnsavedWork } from './lib/updates'
 import { HistoryScreen } from './screens/HistoryScreen'
 import { AllResultsScreen } from './screens/AllResultsScreen'
 import { CompareScreen } from './screens/CompareScreen'
@@ -101,6 +103,9 @@ function useHashRoute(): [Route, (hash: string) => void] {
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; data: LatestResponse }
 type Message = { title: string; body: string }
 
+/** Any dialog, the app's own <dialog> without a role included. */
+const dialogOpen = (): boolean => document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]') !== null
+
 const hasFiles = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes('Files')
 
 // The style tile and its sample data are development tools only: left out of the built app (1.4.0, no demo data ships).
@@ -123,6 +128,10 @@ export function App() {
   const [whatsNew, setWhatsNew] = useState<{ entries: ChangelogEntry[]; update: { version: string; notes: string[] } | null } | null>(null)
   const [tourOpen, setTourOpen] = useState(false)
   const [homepage, setHomepage] = useState<string | null>(null)
+  // Waiting for "Leave without saving?": what to do when the person leaves (audit A22).
+  const [leaving, setLeaving] = useState<{ proceed: () => void } | null>(null)
+  /** Every way off a screen goes through here, so results typed in Add by hand are never dropped without asking. */
+  const leave = useCallback((proceed: () => void): boolean => leaveOrAsk(proceed, (p) => setLeaving({ proceed: p })), [])
   const introAsked = useRef(false)
   // "Delete profile…": the profile asked about, and whether the delete is running.
   const [deleting, setDeleting] = useState<{ profile: Profile; busy: boolean; error: string | null } | null>(null)
@@ -229,35 +238,43 @@ export function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
-      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return
-      // Not from Add by hand: it would leave typed results unsaved without asking.
-      if (window.location.hash === '#/manual') return
+      if (dialogOpen()) return
       e.preventDefault()
       const box = document.getElementById('search-page-input') as HTMLInputElement | null
       if (box) {
         box.focus()
         box.select()
-      } else go('#/search')
+      } else leave(() => go('#/search'))
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [go])
+  }, [go, leave])
 
   // Alt+Left / Alt+Right: back and forward through the screens, as in a browser (Search -> a test's history -> Back).
-  // Not while a dialog is open or from Add by hand (typed results would be left unsaved without asking), and not when
-  // a screen already used the key (e.g. Review's field keys, the timeline lanes).
+  // Not while a dialog is open, and not when a screen already used the key (e.g. Review's field keys, the timeline
+  // lanes). The mouse's own back and forward buttons work by themselves; they are only stopped to ask first.
   useEffect(() => {
+    const move = (back: boolean): void => {
+      leave(() => (back ? window.history.back() : window.history.forward()))
+    }
+    const onMouse = (e: MouseEvent): void => {
+      if ((e.button !== 3 && e.button !== 4) || !hasUnsavedWork()) return
+      e.preventDefault()
+      if (!dialogOpen()) move(e.button === 3)
+    }
     const onKey = (e: KeyboardEvent): void => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return
-      if (e.defaultPrevented || document.querySelector('[role="dialog"], [role="alertdialog"]')) return
-      if (window.location.hash === '#/manual') return
+      if (e.defaultPrevented || dialogOpen()) return
       e.preventDefault()
-      if (e.key === 'ArrowLeft') window.history.back()
-      else window.history.forward()
+      move(e.key === 'ArrowLeft')
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+    window.addEventListener('mouseup', onMouse)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('mouseup', onMouse)
+    }
+  }, [leave])
 
   // ----- import -----
   const imports = useImports({ profileId: profile?.id ?? null, onChanged: () => reload(true), onOpen: () => setImportOpen(true) })
@@ -414,10 +431,12 @@ export function App() {
 
   const openReview = useCallback(
     (reportId: string) => {
-      setImportOpen(false)
-      go(`#/review/${encodeURIComponent(reportId)}`)
+      leave(() => {
+        setImportOpen(false)
+        go(`#/review/${encodeURIComponent(reportId)}`)
+      })
     },
-    [go]
+    [go, leave]
   )
 
   const nav: NavKey | null =
@@ -446,7 +465,7 @@ export function App() {
     body = (
       <ManualEntryScreen
         profile={profile}
-        onBack={backToLatest}
+        onBack={() => leave(backToLatest)}
         onSaved={(count, collectedAt) => {
           go('#/')
           void reload(true).then(() => setFlash(`${plural(count, 'result', 'results')} from ${fmtDate(collectedAt)} added by hand.`))
@@ -560,17 +579,20 @@ export function App() {
         current={nav}
         profile={profile}
         showSearch={route.name !== 'search'}
-        onSearch={(q, replace) => {
-          const hash = q ? `#/search/${encodeURIComponent(q)}` : '#/search'
-          if (replace) window.location.replace(hash)
-          else go(hash)
-        }}
+        onNavigate={(href) => leave(() => go(href))}
+        onSearch={(q, replace) =>
+          leave(() => {
+            const hash = q ? `#/search/${encodeURIComponent(q)}` : '#/search'
+            if (replace) window.location.replace(hash)
+            else go(hash)
+          })
+        }
         onImport={() => (importRunning ? setImportOpen(true) : void pickAndImport())}
         onAddByHand={openManual}
-        onSwitchProfile={(id) => void switchProfile(id)}
-        onNewProfile={() => setNeedProfile({ files: null, then: 'stay', mode: 'new' })}
-        onDeleteProfile={(p) => setDeleting({ profile: p, busy: false, error: null })}
-        onOpenSettings={() => go('#/settings')}
+        onSwitchProfile={(id) => leave(() => void switchProfile(id))}
+        onNewProfile={() => leave(() => setNeedProfile({ files: null, then: 'stay', mode: 'new' }))}
+        onDeleteProfile={(p) => leave(() => setDeleting({ profile: p, busy: false, error: null }))}
+        onOpenSettings={() => leave(() => go('#/settings'))}
         onOpenAbout={() => setAboutOpen(true)}
         onWhatsNew={() => void openWhatsNew(true)}
       />
@@ -654,6 +676,31 @@ export function App() {
       )}
       {whatsNew && <WhatsNewDialog entries={whatsNew.entries} update={whatsNew.update} homepage={homepage} onClose={() => setWhatsNew(null)} />}
       {tourOpen && <Tour onEnd={endTour} />}
+      {leaving && (
+        <Dialog
+          title="Leave without saving?"
+          onClose={() => setLeaving(null)}
+          actions={
+            <>
+              <button type="button" className="btn btn-secondary" autoFocus onClick={() => setLeaving(null)}>
+                Keep typing
+              </button>
+              <button
+                type="button"
+                className="btn btn-ink"
+                onClick={() => {
+                  setLeaving(null)
+                  leaving.proceed()
+                }}
+              >
+                Leave and discard
+              </button>
+            </>
+          }
+        >
+          <p>What you typed on this page has not been saved and will be lost.</p>
+        </Dialog>
+      )}
       {message && (
         <Dialog title={message.title} onClose={() => setMessage(null)}>
           <p>{message.body}</p>

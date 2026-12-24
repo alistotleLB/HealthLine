@@ -12,7 +12,7 @@ import { CATALOGUE } from './db/catalogue'
 import { Store } from './db/store'
 import { readOriginal } from './files'
 import { PickedFiles } from './picked'
-import { requireActiveReport, requireProfile, requireReportOf } from './profile-check'
+import { requireActiveItem, requireActiveReport, requireProfile, requireReportOf } from './profile-check'
 import { searchEverything } from './services/search'
 import { buildTestHistory, mergeOwnTest, setDisplayUnit, setTarget } from './services/history'
 import { buildAllResults, buildCompare } from './services/sheets'
@@ -321,26 +321,26 @@ export function registerIpc(): void {
   handle(IPC.aiAskHistory, (_e, profileId: unknown, alsoIds: unknown) => ai.askHistory(requireProfile(s, profileId), Array.isArray(alsoIds) ? alsoIds.filter((x): x is string => typeof x === 'string') : []))
   handle(IPC.questionsList, (_e, profileId: unknown) => listQuestions(s, requireProfile(s, profileId)))
   handle(IPC.questionsAdd, (_e, profileId: unknown, q: unknown, key: unknown) => addQuestion(s, requireProfile(s, profileId), q, key))
-  handle(IPC.questionsUpdate, (_e, id: unknown, q: unknown) => updateQuestion(s, id, q))
-  handle(IPC.questionsRemove, (_e, id: unknown) => removeQuestion(s, id))
-  handle(IPC.questionsMove, (_e, id: unknown, by: unknown) => moveQuestion(s, id, by))
+  handle(IPC.questionsUpdate, (_e, id: unknown, q: unknown) => updateQuestion(s, requireActiveItem(s, 'question', id), q))
+  handle(IPC.questionsRemove, (_e, id: unknown) => removeQuestion(s, requireActiveItem(s, 'question', id)))
+  handle(IPC.questionsMove, (_e, id: unknown, by: unknown) => moveQuestion(s, requireActiveItem(s, 'question', id), by))
   handle(IPC.remindersList, (_e, profileId: unknown) => listReminders(s, requireProfile(s, profileId)))
   handle(IPC.remindersSet, (_e, profileId: unknown, testId: unknown, rule: unknown) => setReminder(s, requireProfile(s, profileId), testId, rule))
   handle(IPC.remindersRemove, (_e, profileId: unknown, testId: unknown) => removeReminder(s, requireProfile(s, profileId), testId))
   handle(IPC.timelineGet, (_e, profileId: unknown) => buildTimeline(s, requireProfile(s, profileId)))
   handle(IPC.timelineAddEvent, (_e, profileId: unknown, input: unknown) => addEvent(s, requireProfile(s, profileId), input))
-  handle(IPC.timelineUpdateEvent, (_e, id: unknown, input: unknown) => updateEvent(s, id, input))
-  handle(IPC.timelineRemoveEvent, (_e, id: unknown) => removeEvent(s, id))
+  handle(IPC.timelineUpdateEvent, (_e, id: unknown, input: unknown) => updateEvent(s, requireActiveItem(s, 'event', id), input))
+  handle(IPC.timelineRemoveEvent, (_e, id: unknown) => removeEvent(s, requireActiveItem(s, 'event', id)))
   handle(IPC.timelineAddMedicine, (_e, profileId: unknown, input: unknown) => addMedicine(s, requireProfile(s, profileId), input))
-  handle(IPC.timelineUpdateMedicine, (_e, id: unknown, input: unknown) => updateMedicine(s, id, input))
-  handle(IPC.timelineChangeDose, (_e, id: unknown, input: unknown) => changeDose(s, id, input))
-  handle(IPC.timelineStopMedicine, (_e, id: unknown, on: unknown) => stopMedicine(s, id, on))
-  handle(IPC.timelineUpdateSpan, (_e, id: unknown, input: unknown) => updateSpan(s, id, input))
-  handle(IPC.timelineRemoveLastSpan, (_e, id: unknown) => removeLastSpan(s, id))
-  handle(IPC.timelineRemoveMedicine, (_e, id: unknown) => removeMedicine(s, id))
+  handle(IPC.timelineUpdateMedicine, (_e, id: unknown, input: unknown) => updateMedicine(s, requireActiveItem(s, 'medicine', id), input))
+  handle(IPC.timelineChangeDose, (_e, id: unknown, input: unknown) => changeDose(s, requireActiveItem(s, 'medicine', id), input))
+  handle(IPC.timelineStopMedicine, (_e, id: unknown, on: unknown) => stopMedicine(s, requireActiveItem(s, 'medicine', id), on))
+  handle(IPC.timelineUpdateSpan, (_e, id: unknown, input: unknown) => updateSpan(s, requireActiveItem(s, 'dose', id), input))
+  handle(IPC.timelineRemoveLastSpan, (_e, id: unknown) => removeLastSpan(s, requireActiveItem(s, 'medicine', id)))
+  handle(IPC.timelineRemoveMedicine, (_e, id: unknown) => removeMedicine(s, requireActiveItem(s, 'medicine', id)))
   handle(IPC.timelineAddMeasurement, (_e, profileId: unknown, input: unknown) => addMeasurement(s, requireProfile(s, profileId), input))
-  handle(IPC.timelineUpdateMeasurement, (_e, id: unknown, input: unknown) => updateMeasurement(s, id, input))
-  handle(IPC.timelineRemoveMeasurement, (_e, id: unknown) => removeMeasurement(s, id))
+  handle(IPC.timelineUpdateMeasurement, (_e, id: unknown, input: unknown) => updateMeasurement(s, requireActiveItem(s, 'measurement', id), input))
+  handle(IPC.timelineRemoveMeasurement, (_e, id: unknown) => removeMeasurement(s, requireActiveItem(s, 'measurement', id)))
 
   // Documents (Stage 6 part 2). Text is read in the background; every open window hears when one is done.
   const docDeps: DocumentDeps = {
@@ -352,14 +352,14 @@ export function registerIpc(): void {
   handle(IPC.documentsList, (_e, profileId: unknown) => buildDocuments(s, requireProfile(s, profileId)))
   handle(IPC.documentsPickFiles, (e) => pickFiles(BrowserWindow.fromWebContents(e.sender), 'documents'))
   handle(IPC.documentsAdd, (_e, profileId: unknown, items: unknown) => addDocuments(s, requireProfile(s, profileId), resolveItems(items), docDeps))
-  handle(IPC.documentsUpdate, (_e, id: unknown, input: unknown) => updateDocument(s, id, input))
-  handle(IPC.documentsRemove, (_e, id: unknown) => removeDocument(s, id))
-  handle(IPC.documentsReadAgain, (_e, id: unknown) => readTextAgain(s, id, docDeps))
+  handle(IPC.documentsUpdate, (_e, id: unknown, input: unknown) => updateDocument(s, requireActiveItem(s, 'document', id), input))
+  handle(IPC.documentsRemove, (_e, id: unknown) => removeDocument(s, requireActiveItem(s, 'document', id)))
+  handle(IPC.documentsReadAgain, (_e, id: unknown) => readTextAgain(s, requireActiveItem(s, 'document', id), docDeps))
   handle(IPC.documentsSuggestDate, (_e, file: unknown) => suggestDate(picked.resolve([file])[0], docDeps))
-  handle(IPC.documentsLink, (_e, id: unknown, target: unknown) => linkDocument(s, id, target))
-  handle(IPC.documentsUnlink, (_e, id: unknown, target: unknown) => unlinkDocument(s, id, target))
-  handle(IPC.documentsText, (_e, id: unknown) => documentText(s, id))
-  handle(IPC.documentsOriginal, (_e, id: unknown) => documentOriginal(s, id))
+  handle(IPC.documentsLink, (_e, id: unknown, target: unknown) => linkDocument(s, requireActiveItem(s, 'document', id), target))
+  handle(IPC.documentsUnlink, (_e, id: unknown, target: unknown) => unlinkDocument(s, requireActiveItem(s, 'document', id), target))
+  handle(IPC.documentsText, (_e, id: unknown) => documentText(s, requireActiveItem(s, 'document', id)))
+  handle(IPC.documentsOriginal, (_e, id: unknown) => documentOriginal(s, requireActiveItem(s, 'document', id)))
   handle(IPC.documentsSearch, (_e, profileId: unknown, query: unknown) => searchDocuments(s, requireProfile(s, profileId), query))
   handle(IPC.searchEverything, (_e, profileId: unknown, query: unknown) => searchEverything(s, requireProfile(s, profileId), query))
   handle(IPC.visitData, (_e, profileId: unknown) => buildVisitData(s, requireProfile(s, profileId)))

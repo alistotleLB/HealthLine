@@ -2,7 +2,7 @@
 // check for automatic backups, and the restart after a restore). The work itself is in services/backup.ts.
 // No message boxes: every result goes back to the Settings screen.
 import { existsSync, mkdirSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { app, BrowserWindow, dialog, shell } from 'electron'
 import { markRestarting } from './restart-guard'
 import { holdUpdateInstall } from './updater'
@@ -12,6 +12,7 @@ import {
   BACKUP_EXT,
   BackupError,
   backupFileName,
+  checkBackupFolder,
   discardRestore,
   freePath,
   newToken,
@@ -71,6 +72,7 @@ export async function saveBackupNow(store: Store, parent: BrowserWindow | null):
   if (res.canceled || !res.filePath) return { kind: 'cancelled' }
   const target = res.filePath.toLowerCase().endsWith(BACKUP_EXT) ? res.filePath : `${res.filePath}${BACKUP_EXT}`
   try {
+    checkBackupFolder(store.dataDir, dirname(target)) // audit A69
     const { path, summary, missingFiles } = await exclusive(() => writeBackup({ store, appVersion: app.getVersion(), target, tempDir: tempDir(), now }))
     lastSaved = path
     return { kind: 'saved', fileName: basename(path), path, summary, missingFiles }
@@ -139,7 +141,7 @@ export async function restoreBackup(store: Store, token: string, closeStore: () 
       try {
         mkdirSync(folder, { recursive: true })
         await writeBackup({ store, appVersion: app.getVersion(), target: freePath(folder, backupFileName('safety', new Date())), tempDir: tempDir() })
-        pruneBackups(folder, 'safety')
+        await pruneBackups(folder, 'safety')
       } catch (err) {
         throw new BackupError(`Nothing was changed: HealthLine could not save a copy of your current data first. ${plainFsError(err)}`)
       }

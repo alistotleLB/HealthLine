@@ -9,8 +9,8 @@ import { readTypedNumber, readTypedRange } from '../../../core/parse'
 import { unitChoices } from '../../../core/units'
 import type { ManualLineCheck, ManualReportOutcome, Measure, Profile, RefRange, TestDef } from '../../../shared/types'
 import { getApi } from '../api'
+import { manualHasTyped } from '../lib/leaving'
 import { registerUnsavedWork } from '../lib/updates'
-import { Dialog } from '../components/Dialog'
 import { Ruler } from '../components/Ruler'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
@@ -167,7 +167,6 @@ export function ManualEntryScreen({ profile, onBack, onSaved }: { profile: Profi
   // The last check from the main process, with the line values it was made for (so a stale flag is never shown).
   const [checked, setChecked] = useState<{ sent: string[]; lineKeys: number[]; outcome: ManualReportOutcome } | null>(null)
   const [save, setSave] = useState<SaveState>({ kind: 'idle' })
-  const [leaving, setLeaving] = useState(false)
   const nextKey = useRef(1)
   const seq = useRef(0)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -293,15 +292,10 @@ export function ManualEntryScreen({ profile, onBack, onSaved }: { profile: Profi
     }
   }
 
-  // "Restart to update" asks first while anything typed here is unsaved.
+  // Every way out (App's `leave`) and "Restart to update" ask first while anything typed here is unsaved.
   const unsaved = useRef(false)
-  unsaved.current = typedCount > 0 || !!lab.trim() || !!date
+  unsaved.current = manualHasTyped({ date, lab, fasting, lines })
   useEffect(() => registerUnsavedWork(() => unsaved.current), [])
-
-  const back = (): void => {
-    if (typedCount > 0 || lab.trim() || date) setLeaving(true)
-    else onBack()
-  }
 
   const focusNext = (from: HTMLInputElement): void => {
     const li = from.closest('li')
@@ -331,7 +325,7 @@ export function ManualEntryScreen({ profile, onBack, onSaved }: { profile: Profi
   return (
     <div className="mn">
       <div className="mn-bar">
-        <button type="button" className="btn btn-secondary" onClick={back}>
+        <button type="button" className="btn btn-secondary" onClick={onBack}>
           <ArrowLeft aria-hidden="true" size={18} />
           Latest results
         </button>
@@ -566,25 +560,6 @@ export function ManualEntryScreen({ profile, onBack, onSaved }: { profile: Profi
           {toCheck > 0 && <p className="caption">Saving waits until each flagged line is fixed or marked right.</p>}
         </aside>
       </div>
-
-      {leaving && (
-        <Dialog
-          title="Leave without saving?"
-          onClose={() => setLeaving(false)}
-          actions={
-            <>
-              <button type="button" className="btn btn-secondary" autoFocus onClick={() => setLeaving(false)}>
-                Keep typing
-              </button>
-              <button type="button" className="btn btn-ink" onClick={onBack}>
-                Leave and discard
-              </button>
-            </>
-          }
-        >
-          <p>What you typed on this page has not been saved and will be lost.</p>
-        </Dialog>
-      )}
     </div>
   )
 }

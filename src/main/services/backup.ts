@@ -3,7 +3,6 @@
 // Entries are a consistent copy of the database (VACUUM INTO, never the live file) and every file under files/.
 // Nothing else: the AI key lives in Windows Credential Manager and is not backed up.
 // No electron import: every path is passed in, so unit tests run this in plain Node.
-import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   createReadStream,
@@ -11,7 +10,9 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   closeSync,
@@ -21,8 +22,8 @@ import {
   statfsSync,
   writeFileSync
 } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
-import { finished, pipeline } from 'node:stream/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { createGunzip, createGzip } from 'node:zlib'
 import { missingFilesSentence } from '../../shared/backup-words'
@@ -53,6 +54,10 @@ export interface BackupManifest {
   /** Row count of every table in the database copy; checked again on every read. */
   tables: Record<string, number>
   entries: BackupEntry[]
+  /** Names of stored files that were missing when it was made: an incomplete backup when not empty (audit A21). Absent in backups made by 1.4.0 or earlier. */
+  missingFiles?: string[]
+  /** The copy of HealthLine that made an automatic backup (see copyId, audit A67). Absent in backups made by 1.4.0 or earlier. */
+  copyId?: string
 }
 
 /** A failure with a sentence that can be shown as it is. */
@@ -127,6 +132,50 @@ export function safetyFolder(dataDir: string): string {
   return join(dirname(dataDir), `${basename(dataDir)} safety backups`)
 }
 
+const COPY_ID_FILE = 'backup-copy-id'
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+
+/**
+ * A random mark for this data folder, so the installed and the portable copy can share a backup folder and each
+ * delete only its own old backups (audit A67). It is a file of its own, not a setting: a restore replaces the
+ * settings, and would hand one copy's mark to the other. Null when it cannot be kept: then nothing is ever deleted.
+ */
+export function copyId(dataDir: string): string | null {
+  const path = join(dataDir, COPY_ID_FILE)
+  try {
+    if (existsSync(path)) {
+      const id = readFileSync(path, 'utf8').trim()
+      if (new RegExp(`^${UUID}$`).test(id)) return id
+    }
+    const id = randomUUID()
+    writeFileSync(path, id)
+    return id
+  } catch {
+    return null
+  }
+}
+
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+const INSIDE_DATA = "HealthLine's own data folder, where a restore could delete it"
+
+/** True for the data folder itself and anything in it (also through a link or in other letter case). */
+export function insideDataFolder(dataDir: string, folder: string): boolean {
+  const rel = relative(realPath(dataDir), realPath(folder))
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
+}
+
+/** Backups never go into the app's own data folder: each one would hold the earlier ones (audit A69). */
+export function checkBackupFolder(dataDir: string, folder: string): void {
+  if (insideDataFolder(dataDir, folder)) throw new BackupError(`That folder is inside ${INSIDE_DATA}. Choose another folder.`)
+}
+
 // ---------- database facts ----------
 
 let knownSchema: number | null = null
@@ -169,7 +218,8 @@ export function databaseFacts(path: string): DbFacts {
     const profiles = (
       db
         .prepare(
-          `SELECT p.name AS name, (SELECT COUNT(*) FROM results r WHERE r.profile_id = p.id AND r.status = 'confirmed') AS results, ${docs} AS documents
+          `SELECT p.name AS name, (SELECT COUNT(*) FROM results r JOIN reports q ON q.id = r.report_id
+             WHERE r.profile_id = p.id AND r.status = 'confirmed' AND q.status = 'confirmed') AS results, ${docs} AS documents
            FROM profiles p ORDER BY p.created_at, p.name`
         )
         .all() as { name: string; results: number; documents: number }[]
@@ -222,28 +272,49 @@ export interface WriteBackupOptions {
   /** A folder for the database copy (deleted afterwards). */
   tempDir: string
   now?: Date
+  /** Automatic backups: the mark of the copy that makes it (copyId). */
+  copyId?: string | null
 }
 
-/**
- * Stored files the database points at that are not in the files folder (deleted or moved by hand): the backup is
- * still saved, and their names are reported so the person knows they are not in it. Page pictures are named by page.
- */
-function missingStoredFiles(dbPath: string, onDisk: Set<string>): string[] {
+/** Every stored file the database points at. `name` is what the person calls it (page pictures are named by page);
+ *  null for the kept original of an unfinished import, which is not part of the records. */
+function storedFiles(dbPath: string): { path: string; name: string | null }[] {
   const db = new DatabaseSync(dbPath, { readOnly: true })
   try {
     const tables = new Set((db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name))
-    const rows: { path: string; name: string }[] = []
+    const rows: { path: string; name: string | null }[] = []
     const add = (table: string, sql: string) => {
-      if (tables.has(table)) rows.push(...(db.prepare(sql).all() as { path: string; name: string }[]))
+      if (tables.has(table)) rows.push(...(db.prepare(sql).all() as { path: string; name: string | null }[]))
     }
     add('source_files', 'SELECT stored_path AS path, original_name AS name FROM source_files')
     add('documents', 'SELECT stored_path AS path, original_name AS name FROM documents')
     add('report_pages', "SELECT image_path AS path, 'Page ' || page || ' picture' AS name FROM report_pages WHERE image_path IS NOT NULL")
-    const missing = rows.filter((r) => !onDisk.has(basename(r.path))).map((r) => r.name)
-    return [...new Set(missing)]
+    add('import_batch_files', 'SELECT stored_path AS path, NULL AS name FROM import_batch_files WHERE stored_path IS NOT NULL')
+    return rows
   } finally {
     db.close()
   }
+}
+
+/**
+ * Stored files the database points at that are not there (deleted or moved by hand): a backup is still saved, and
+ * their names are reported so the person knows they are not in it.
+ */
+function missingStoredFiles(dbPath: string, there: Set<string>): string[] {
+  const missing = storedFiles(dbPath).flatMap((r) => (r.name !== null && !there.has(basename(r.path)) ? [r.name] : []))
+  return [...new Set(missing)]
+}
+
+const OWN_FILE = new RegExp(`^(?:page-)?${UUID}\\.[a-z0-9.]+$`)
+
+/**
+ * Whether a file in the files folder goes into a backup. One that HealthLine named itself and nothing refers to any
+ * more is left over from a deletion Windows refused: it must not come back with a restore (audit A71). Backups saved
+ * in there are left out too (audit A69). Anything else is kept.
+ */
+function belongsInBackup(rel: string, inUse: Set<string>): boolean {
+  const name = basename(rel)
+  return inUse.has(name) || !(OWN_FILE.test(name) || /\.hlbackup(?:\.part)?$/i.test(name))
 }
 
 /** Writes a backup, then checks it from disk. Resolves only when it is saved and checked; on failure no file is left. */
@@ -257,7 +328,8 @@ export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: str
     store.db.exec(`VACUUM INTO '${dbCopy.replace(/'/g, "''")}'`)
     const facts = databaseFacts(dbCopy)
     const plan: { name: string; path: string }[] = [{ name: DB_FILE, path: dbCopy }]
-    const onDisk = listFiles(store.filesDir)
+    const inUse = new Set(storedFiles(dbCopy).map((r) => basename(r.path)))
+    const onDisk = listFiles(store.filesDir).filter((rel) => belongsInBackup(rel, inUse))
     for (const rel of onDisk) plan.push({ name: `files/${rel}`, path: join(store.filesDir, ...rel.split('/')) })
     const missingFiles = missingStoredFiles(dbCopy, new Set(onDisk))
     const entries: BackupEntry[] = []
@@ -270,7 +342,9 @@ export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: str
       createdAt: (opts.now ?? new Date()).toISOString(),
       profiles: facts.profiles,
       tables: facts.tables,
-      entries
+      entries,
+      missingFiles,
+      ...(opts.copyId ? { copyId: opts.copyId } : {})
     }
     const json = Buffer.from(JSON.stringify(manifest), 'utf8')
     const head = Buffer.alloc(MAGIC.length + 8)
@@ -297,7 +371,7 @@ export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: str
     }
     if (JSON.stringify(checked.manifest) !== JSON.stringify(manifest)) throw failedCheck
     renameSync(part, target)
-    return { path: target, manifest, summary: summarize(manifest, statSync(target).size), missingFiles }
+    return { path: target, manifest, summary: summarize(manifest, statSync(target).size, facts.profiles, missingFiles), missingFiles }
   } catch (err) {
     rmSync(part, { force: true })
     throw err instanceof BackupError ? err : new BackupError(plainFsError(err))
@@ -306,15 +380,17 @@ export async function writeBackup(opts: WriteBackupOptions): Promise<{ path: str
   }
 }
 
-export function summarize(m: BackupManifest, sizeBytes: number): BackupSummary {
+/** Counts and missing files come from the database in the backup, never from its list of contents (audit A70). */
+function summarize(m: BackupManifest, sizeBytes: number, profiles: BackupManifest['profiles'], missingFiles: string[]): BackupSummary {
   return {
     createdAt: m.createdAt,
     appVersion: m.appVersion,
     schemaVersion: m.schemaVersion,
-    profiles: m.profiles,
-    results: m.profiles.reduce((a, p) => a + p.results, 0),
-    documents: m.profiles.reduce((a, p) => a + p.documents, 0),
+    profiles,
+    results: profiles.reduce((a, p) => a + p.results, 0),
+    documents: profiles.reduce((a, p) => a + p.documents, 0),
     files: m.entries.length - 1,
+    missingFiles,
     sizeBytes
   }
 }
@@ -391,6 +467,56 @@ function checkManifest(raw: unknown): BackupManifest {
   return m
 }
 
+/** The start of a backup: its format and its list of contents, checked. */
+async function readContents(reader: ByteReader): Promise<BackupManifest> {
+  let head: Buffer
+  try {
+    head = await reader.exact(MAGIC.length + 8)
+  } catch {
+    throw new BackupError('This is not a HealthLine backup file.')
+  }
+  if (!head.subarray(0, MAGIC.length).equals(MAGIC)) throw new BackupError('This is not a HealthLine backup file.')
+  const format = head.readUInt32LE(MAGIC.length)
+  if (format > BACKUP_FORMAT) throw new BackupError('This backup was made by a newer version of HealthLine. Update HealthLine first, then restore it.')
+  const len = head.readUInt32LE(MAGIC.length + 4)
+  if (len === 0 || len > MAX_MANIFEST_BYTES) throw damaged('its list of contents is not readable')
+  let raw: unknown
+  try {
+    raw = JSON.parse((await reader.exact(len)).toString('utf8'))
+  } catch (err) {
+    if (err instanceof BackupError) throw err
+    throw damaged('its list of contents is not readable')
+  }
+  return checkManifest(raw)
+}
+
+/** Unpacks a backup file as a stream; `done` closes it. */
+function unpack(file: string): { reader: ByteReader; done: () => void } {
+  const src = createReadStream(file)
+  const gz = createGunzip()
+  src.on('error', (e) => gz.destroy(e))
+  src.pipe(gz)
+  return {
+    reader: new ByteReader(gz as AsyncIterable<Buffer>),
+    done: () => {
+      gz.destroy()
+      src.destroy()
+    }
+  }
+}
+
+/** Only the list of contents, without checking the rest; null when it can't be read. */
+async function manifestOf(file: string): Promise<BackupManifest | null> {
+  const { reader, done } = unpack(file)
+  try {
+    return await readContents(reader)
+  } catch {
+    return null
+  } finally {
+    done()
+  }
+}
+
 export interface ReadOptions {
   /** The database copy is written here as healthline.db (and the files under files/ when extractFiles). */
   workDir: string
@@ -407,31 +533,9 @@ export async function readBackup(file: string, opts: ReadOptions): Promise<{ man
   } catch (err) {
     throw new BackupError(`The backup file could not be read. ${plainFsError(err)}`)
   }
-  const src = createReadStream(file)
-  const gz = createGunzip()
-  src.on('error', (e) => gz.destroy(e))
-  src.pipe(gz)
+  const { reader, done } = unpack(file)
   try {
-    const reader = new ByteReader(gz as AsyncIterable<Buffer>)
-    let head: Buffer
-    try {
-      head = await reader.exact(MAGIC.length + 8)
-    } catch {
-      throw new BackupError('This is not a HealthLine backup file.')
-    }
-    if (!head.subarray(0, MAGIC.length).equals(MAGIC)) throw new BackupError('This is not a HealthLine backup file.')
-    const format = head.readUInt32LE(MAGIC.length)
-    if (format > BACKUP_FORMAT) throw new BackupError('This backup was made by a newer version of HealthLine. Update HealthLine first, then restore it.')
-    const len = head.readUInt32LE(MAGIC.length + 4)
-    if (len === 0 || len > MAX_MANIFEST_BYTES) throw damaged('its list of contents is not readable')
-    let raw: unknown
-    try {
-      raw = JSON.parse((await reader.exact(len)).toString('utf8'))
-    } catch (err) {
-      if (err instanceof BackupError) throw err
-      throw damaged('its list of contents is not readable')
-    }
-    const manifest = checkManifest(raw)
+    const manifest = await readContents(reader)
     if (opts.knownSchema !== undefined && manifest.schemaVersion > opts.knownSchema)
       throw new BackupError(
         `This backup was made by a newer version of HealthLine (${manifest.appVersion}). Update HealthLine first, then restore it.`
@@ -455,24 +559,27 @@ export async function readBackup(file: string, opts: ReadOptions): Promise<{ man
     for (const e of manifest.entries) {
       const isDb = e.name === DB_FILE
       const dest = isDb ? join(opts.workDir, DB_FILE) : opts.extractFiles ? join(opts.workDir, ...e.name.split('/')) : null
-      if (dest) mkdirSync(dirname(dest), { recursive: true })
-      const out = dest ? createWriteStream(dest) : null
       const h = createHash('sha256')
       let n = 0
-      try {
+      const bytes = async function* (): AsyncGenerator<Buffer> {
         for await (const chunk of reader.take(e.size)) {
           h.update(chunk)
           n += chunk.length
           if (n > e.size) throw damaged('a stored file is larger than it says') // take() never yields more; kept as a guard
-          if (out && !out.write(chunk)) await once(out, 'drain')
-        }
-      } finally {
-        if (out) {
-          out.end()
-          await finished(out).catch(() => undefined)
+          yield chunk
         }
       }
+      if (dest) {
+        mkdirSync(dirname(dest), { recursive: true })
+        await pipeline(bytes, createWriteStream(dest)) // a failed write stops everything here (audit A20)
+      } else for await (const chunk of bytes()) void chunk
       if (n !== e.size || h.digest('hex') !== e.sha256) throw damaged(`${isDb ? 'the database' : 'a stored file'} does not match its check sum`)
+      if (dest) {
+        // What was read from the backup is right; what reached the disk is read back and must be the same.
+        const written = await hashFile(dest)
+        if (written.size !== e.size || written.sha256 !== e.sha256)
+          throw new BackupError('A file from the backup was not saved whole on this computer. Check the drive and its free space, then try again.')
+      }
     }
     if (!(await reader.atEnd())) throw damaged('it has extra data at the end')
 
@@ -481,10 +588,10 @@ export async function readBackup(file: string, opts: ReadOptions): Promise<{ man
       throw damaged('the database does not match its list of contents')
     if (opts.knownSchema !== undefined && facts.schemaVersion > opts.knownSchema)
       throw new BackupError(`This backup was made by a newer version of HealthLine (${manifest.appVersion}). Update HealthLine first, then restore it.`)
-    return { manifest, summary: summarize(manifest, size) }
+    const names = new Set(manifest.entries.map((e) => basename(e.name)))
+    return { manifest, summary: summarize(manifest, size, facts.profiles, missingStoredFiles(join(opts.workDir, DB_FILE), names)) }
   } finally {
-    gz.destroy()
-    src.destroy()
+    done()
   }
 }
 
@@ -639,21 +746,36 @@ export function recoverInterruptedRestore(dataDir: string): void {
 
 // ---------- automatic backups ----------
 
-/** Deletes the oldest files this feature made beyond the newest `keep`. Other files in the folder are never touched. */
-export function pruneBackups(folder: string, kind: 'auto' | 'safety', keep = KEEP_AUTOMATIC): string[] {
-  if (!existsSync(folder)) return []
-  const mine = readdirSync(folder, { withFileTypes: true })
-    .filter((e) => e.isFile() && madeBy(kind, e.name))
-    .map((e) => ({ name: e.name, t: statSync(join(folder, e.name)).mtimeMs }))
-    .sort((a, b) => b.t - a.t || b.name.localeCompare(a.name))
+/**
+ * Deletes the oldest backups this copy of HealthLine made beyond the newest `keep`, but always keeps its last complete
+ * one (audit A21). Never touched: other files, another copy's automatic backups, and automatic ones that don't say
+ * who made them (made by 1.4.0 or earlier, or not readable): they can't be told apart (audit A67). "Before restore" copies
+ * have a folder per data folder, so all of them are this copy's. Never throws: tidying up must not fail a backup.
+ */
+export async function pruneBackups(folder: string, kind: 'auto' | 'safety', owner: string | null = null, keep = KEEP_AUTOMATIC): Promise<string[]> {
   const removed: string[] = []
-  for (const f of mine.slice(keep)) {
-    try {
-      rmSync(join(folder, f.name), { force: true })
-      removed.push(f.name)
-    } catch {
-      // In use or read-only: try again after the next backup.
+  try {
+    const mine: { name: string; t: number; complete: boolean }[] = []
+    for (const e of readdirSync(folder, { withFileTypes: true })) {
+      if (!e.isFile() || !madeBy(kind, e.name)) continue
+      const path = join(folder, e.name)
+      const m = await manifestOf(path)
+      if (kind === 'auto' && (owner === null || m?.copyId !== owner)) continue
+      mine.push({ name: e.name, t: statSync(path).mtimeMs, complete: m !== null && !(Array.isArray(m.missingFiles) && m.missingFiles.length > 0) })
     }
+    mine.sort((a, b) => b.t - a.t || b.name.localeCompare(a.name))
+    const lastComplete = mine.find((f) => f.complete)
+    for (const f of mine.slice(keep)) {
+      if (f === lastComplete) continue
+      try {
+        rmSync(join(folder, f.name), { force: true })
+        removed.push(f.name)
+      } catch {
+        // In use or read-only: try again after the next backup.
+      }
+    }
+  } catch {
+    // The folder went away meanwhile: nothing more to tidy.
   }
   return removed
 }
@@ -662,6 +784,8 @@ const KEY_FREQUENCY = 'backup.frequency'
 const KEY_FOLDER = 'backup.folder'
 const KEY_LAST = 'backup.lastAuto'
 const KEY_LAST_SAVED = 'backup.lastAutoSavedAt'
+/** '1' after the folder changed, until a backup is saved in the new one: due whatever the schedule says (audit A72). */
+const KEY_NEW_FOLDER = 'backup.newFolder'
 export const FOLDER_MISSING = "couldn't save, the folder isn't there"
 
 type LastAuto = NonNullable<BackupSchedule['last']>
@@ -689,7 +813,10 @@ export function setFrequency(store: Store, frequency: BackupFrequency): void {
   store.setSetting(KEY_FREQUENCY, frequency)
 }
 
+/** Refuses a folder inside the app's own data folder. */
 export function setFolder(store: Store, folder: string): void {
+  checkBackupFolder(store.dataDir, folder)
+  if (folder !== store.getSetting(KEY_FOLDER)) store.setSetting(KEY_NEW_FOLDER, '1')
   store.setSetting(KEY_FOLDER, folder)
 }
 
@@ -718,7 +845,7 @@ export async function runAutomaticBackup(opts: AutoOptions): Promise<{ ran: bool
   const { store } = opts
   const now = opts.now ?? new Date()
   const sched = readSchedule(store, opts.defaultFolder)
-  if (sched.frequency === 'off' || (!opts.force && !isDue(sched.frequency, sched.lastSavedAt, now))) return { ran: false, ok: false, path: null }
+  if (sched.frequency === 'off' || (!opts.force && store.getSetting(KEY_NEW_FOLDER) !== '1' && !isDue(sched.frequency, sched.lastSavedAt, now))) return { ran: false, ok: false, path: null }
   const folder = sched.folder ?? opts.defaultFolder
   const record = (last: LastAuto): void => store.setSetting(KEY_LAST, JSON.stringify(last))
   if (sched.folder === null) {
@@ -733,10 +860,15 @@ export async function runAutomaticBackup(opts: AutoOptions): Promise<{ ran: bool
     return { ran: true, ok: false, path: null }
   }
   try {
-    const { path, missingFiles } = await writeBackup({ store, appVersion: opts.appVersion, target: freePath(folder, backupFileName('auto', now)), tempDir: opts.tempDir, now })
-    record({ at: now.toISOString(), ok: true, fileName: basename(path), message: missingFiles.length ? missingFilesSentence(missingFiles) : null })
+    const owner = copyId(store.dataDir)
+    const { path, missingFiles } = await writeBackup({ store, appVersion: opts.appVersion, target: freePath(folder, backupFileName('auto', now)), tempDir: opts.tempDir, now, copyId: owner })
+    // A folder inside the data folder, chosen before that was refused: a backup there is better than none, with a warning.
+    const warnings = [missingFilesSentence(missingFiles), insideDataFolder(store.dataDir, folder) ? `This folder is inside ${INSIDE_DATA}. Choose another folder.` : ''].filter(Boolean)
+    record({ at: now.toISOString(), ok: true, fileName: basename(path), message: warnings.length ? warnings.join(' ') : null })
     store.setSetting(KEY_LAST_SAVED, now.toISOString())
-    pruneBackups(folder, 'auto')
+    // Only once the folder in use is the one just saved to: it may have been changed again meanwhile.
+    if ((readSchedule(store, opts.defaultFolder).folder ?? opts.defaultFolder) === folder) store.setSetting(KEY_NEW_FOLDER, '0')
+    await pruneBackups(folder, 'auto', owner)
     return { ran: true, ok: true, path }
   } catch (err) {
     const msg = plainFsError(err)
