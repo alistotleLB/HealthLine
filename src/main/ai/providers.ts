@@ -192,16 +192,9 @@ export class LocalProvider implements AiModelProvider {
   }
 }
 
-const STATUS_WORDS: Record<string, string> = { low: 'below the lab range', high: 'above the lab range', normal: 'within the lab range', unknown: 'without a range comparison' }
-
-function valueText(r: { value: number | null; comparator: string | null; unit: string | null; qualitative?: string | null }): string {
-  if (r.value === null) return r.qualitative ?? 'not a number'
-  return `${r.comparator ?? ''}${r.value}${r.unit ? ` ${r.unit}` : ''}`
-}
-
 /**
  * Deterministic offline model for tests and e2e (HEALTHLINE_AI_STANDIN=1). Answers only from the input,
- * citing only ids it was given, and copies numbers without doing any arithmetic.
+ * citing only ids it was given; values, statuses and changes are placeholders, as the prompts ask.
  */
 export class StandInProvider implements AiModelProvider {
   readonly kind = 'anthropic' as const
@@ -222,7 +215,9 @@ export class StandInProvider implements AiModelProvider {
     const compared = (r: InputResult): number => (r.testId && byTest.get(r.testId)?.calculated.changeFromPrevious ? 0 : 1)
     const ordered = [...(input.results ?? [])].sort((a, b) => rank(a) - rank(b) || compared(a) - compared(b))
     for (const r of ordered.slice(0, 6)) {
-      sentences.push({ text: `${r.testName} was ${valueText(r)}, ${r.partlyOutside ? `partly ${r.partlyOutside}` : (STATUS_WORDS[r.status] ?? STATUS_WORDS.unknown)}.`, evidence: [r.resultId] })
+      const compared = r.partlyOutside || r.status !== 'unknown'
+      const hasValue = r.value !== null || r.qualitative
+      sentences.push({ text: `${r.testName} was ${hasValue ? `[value:${r.resultId}]` : 'not a number'}, ${compared ? `[status:${r.resultId}]` : 'without a range comparison'}.`, evidence: [r.resultId] })
       const h = r.testId ? byTest.get(r.testId) : undefined
       const ch = h?.calculated.changeFromPrevious
       if (h && ch) {
@@ -232,12 +227,12 @@ export class StandInProvider implements AiModelProvider {
         const usual = uv ? (uv.beyondUsual ? ' That is bigger than usual day-to-day variation.' : ' That is within usual day-to-day variation.') : ''
         const basis = `${usual}${pat.kind === 'two_results' ? ` These are two results ${pat.monthsApart} months apart, which cannot show a trend.` : ''}`
         sentences.push({
-          text: `Compared with ${prev ? humanDate(prev.collectedOn) : 'the previous result'}, ${r.testName} ${ch.abs < 0 ? 'fell' : 'rose'} by ${Math.abs(ch.abs)} ${ch.unit}.${basis}`,
+          text: `Compared with ${prev ? humanDate(prev.collectedOn) : 'the previous result'}, ${r.testName} [change:${r.resultId}].${basis}`,
           evidence: [ch.previousResultId, r.resultId]
         })
       }
     }
-    for (const c of input.calculated ?? []) sentences.push({ text: `The app calculated ${c.name} as ${c.value} ${c.unit} (${c.formula}).`, evidence: c.basedOnResultIds })
+    for (const c of input.calculated ?? []) sentences.push({ text: `The app calculated ${c.name} as [value:${c.id}] (${c.formula}).`, evidence: c.basedOnResultIds })
     return { kind: 'ok', json: { sentences }, model: this.model }
   }
 }

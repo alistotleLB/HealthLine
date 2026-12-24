@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { allowedNumbers, changesIn, findingNumbers, numbersAllowed, recordNumbers } from '../../src/main/ai/guard'
+import { allowedNumbers, changesIn, numbersAllowed } from '../../src/main/ai/guard'
 
 // A number used as a change must be a change HealthLine worked out, not any number in the input (Sol review, 1.1.2).
 describe('number guard: changes', () => {
@@ -25,7 +25,7 @@ describe('number guard: changes', () => {
   })
 
   it('keeps a change HealthLine worked out', () => {
-    const allowed = recordNumbers(history)
+    const allowed = allowedNumbers(history)
     expect(numbersAllowed('LDL rose by 12 mg/dL since the last report.', allowed)).toBe(true)
     expect(numbersAllowed('That is an increase of 9.2%.', allowed)).toBe(true)
     expect(numbersAllowed('It is rising by about 11.8 mg/dL a year.', allowed)).toBe(true)
@@ -34,14 +34,14 @@ describe('number guard: changes', () => {
 
   it('drops a change that only matches some other number', () => {
     // 12 is a change here, 30 is only a count: "down by 30" is a change the app never worked out.
-    const allowed = recordNumbers(noChanges)
+    const allowed = allowedNumbers(noChanges)
     expect(numbersAllowed('LDL rose from 130 to 142 over 12 months.', allowed)).toBe(true)
     expect(numbersAllowed('LDL rose by 12 mg/dL.', allowed)).toBe(false)
     expect(numbersAllowed('A drop of 30 points.', allowed)).toBe(false)
     expect(numbersAllowed('It is 130 higher than before.', allowed)).toBe(false)
     expect(numbersAllowed('Change: +12.', allowed)).toBe(false)
     // The months (12) can't stand in for the change, even when the change itself is known.
-    expect(numbersAllowed('LDL rose by 142 mg/dL.', recordNumbers(history))).toBe(false)
+    expect(numbersAllowed('LDL rose by 142 mg/dL.', allowedNumbers(history))).toBe(false)
   })
 
   it('takes a change printed in the app wording', () => {
@@ -52,23 +52,22 @@ describe('number guard: changes', () => {
   })
 
   it('lets a negative value stand as itself', () => {
-    const allowed = recordNumbers({ results: [{ value: -2 }] })
+    const allowed = allowedNumbers({ results: [{ value: -2 }] })
     expect(numbersAllowed('Base excess was -2 mmol/L.', allowed)).toBe(true)
     expect(numbersAllowed('Base excess was +2 mmol/L.', allowed)).toBe(false)
   })
 
-  it('keeps changes through a finding scope, less the uncited values', () => {
-    const f = { appWording: 'TSH went down from 3.4 to 1.9 (-1.5).', results: 4 }
-    const own = findingNumbers(f, new Set([3.4]))
-    expect(own.changes.has(1.5)).toBe(true)
-    expect(own.has(3.4)).toBe(false)
-    expect(numbersAllowed('TSH went down by 1.5.', recordNumbers({}).addAll(own))).toBe(true)
+  // Audit A57: a random code such as "a130-..." must not make 130 usable.
+  it('never takes numbers from internal codes', () => {
+    const allowed = allowedNumbers({ findings: [{ key: 'ldl:sustained:314', resultIds: ['aa-271'], evidence: [{ resultId: 'bb-828', value: '5' }] }] })
+    for (const n of [314, 271, 828]) expect(numbersAllowed(`It was ${n}.`, allowed)).toBe(false)
+    expect(numbersAllowed('It was 5.', allowed)).toBe(true)
   })
 })
 
 // 1.2.0 (Opus review): a change must agree in direction and kind, and only the change fields themselves count.
 describe('number guard: direction and kind of a change', () => {
-  const fall = recordNumbers({ changeFromPrevious: { by: -88, percent: -70 } })
+  const fall = allowedNumbers({ changeFromPrevious: { by: -88, percent: -70 } })
 
   it('keeps a change stated the way HealthLine worked it out', () => {
     expect(numbersAllowed('Ferritin fell by 88 ng/mL.', fall)).toBe(true)
@@ -85,7 +84,7 @@ describe('number guard: direction and kind of a change', () => {
   })
 
   it('counts, months, limits and their explanation are not changes', () => {
-    const input = recordNumbers({
+    const input = allowedNumbers({
       rate: { perYear: 11.8, n: 4, months: 20 },
       changeFromPrevious: { abs: 5, pct: 26.3, usualVariation: { beyondUsual: false, risePct: 49, fallPct: -33, basis: 'a change beyond +49% or \u221233%' } }
     })
@@ -107,11 +106,11 @@ describe('number guard: direction and kind of a change', () => {
 
 describe('number guard: tests measured in %', () => {
   it('an amount of a % test may be written with %, and "percent" counts as %', () => {
-    const a1c = recordNumbers({ unit: '%', results: [{ value: '5.5' }, { value: '5.6', changeFromPrevious: { by: 0.1, percent: 2 } }] })
+    const a1c = allowedNumbers({ unit: '%', results: [{ value: '5.5' }, { value: '5.6', changeFromPrevious: { by: 0.1, percent: 2 } }] })
     expect(numbersAllowed('HbA1c went up by 0.1 %, which is a change of 2 percent.', a1c)).toBe(true)
     expect(numbersAllowed('HbA1c went down by 0.1 %.', a1c)).toBe(false)
     // In another unit a % still has to be HealthLine's percentage.
-    const ldl = recordNumbers({ unit: 'mg/dL', results: [{ changeFromPrevious: { by: 6, percent: 4 } }] })
+    const ldl = allowedNumbers({ unit: 'mg/dL', results: [{ changeFromPrevious: { by: 6, percent: 4 } }] })
     expect(numbersAllowed('LDL rose by 6%.', ldl)).toBe(false)
     expect(numbersAllowed('LDL rose by 4 percent.', ldl)).toBe(true)
   })

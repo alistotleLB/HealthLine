@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawn } from 'node:child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store } from '../../src/main/db/store'
@@ -18,6 +19,7 @@ import {
   type ModelRequest,
   StandInProvider,
   type SummaryInput,
+  type StartHelper,
   WindowsCredentialStore
 } from '../../src/main/ai'
 
@@ -209,7 +211,7 @@ describe('AI service', () => {
     const s = seed(store)
     const inner = new MemoryCredentialStore('sk-ant-api03-test-not-real')
     const reads = vi.spyOn(inner, 'get')
-    const fetch = okFetch({ sentences: [{ text: 'Glucose was 6.2 mmol/L.', evidence: [s.g2] }] })
+    const fetch = okFetch({ sentences: [{ text: `Glucose was [value:${s.g2}].`, evidence: [s.g2] }] })
     const ai = createAiService(store, { credentials: inner, fetch, standIn: false })
     for (let i = 0; i < 5; i++) expect((await ai.status()).state).toBe('ready')
     expect((await ai.settings()).hasKey).toBe(true)
@@ -261,7 +263,7 @@ describe('AI service', () => {
   it('sends the Messages API request with the key in a header and structured JSON output', async () => {
     const store = freshStore()
     const s = seed(store)
-    const fetch = okFetch({ sentences: [{ text: 'Glucose was 6.2 mmol/L.', evidence: [s.g2] }] })
+    const fetch = okFetch({ sentences: [{ text: `Glucose was [value:${s.g2}].`, evidence: [s.g2] }] })
     const ai = createAiService(store, { credentials: new MemoryCredentialStore('sk-ant-api03-test-not-real'), fetch, standIn: false })
     expect(await ai.status()).toEqual({ state: 'ready', provider: 'anthropic', model: 'claude-opus-5-6' })
     const res = await ai.summarize(s.profile.id, s.r2)
@@ -287,7 +289,7 @@ describe('AI service', () => {
     const s = seed(store)
     const fetch = okFetch({
       sentences: [
-        { text: 'Fasting glucose was 6.2 mmol/L, above the lab range.', evidence: [s.g2] },
+        { text: `Fasting glucose was [value:${s.g2}], [status:${s.g2}].`, evidence: [s.g2] },
         { text: 'Invented claim.', evidence: [s.g2, 'not-an-id'] },
         { text: 'Pending value leak.', evidence: [s.p3] },
         { text: 'No evidence at all.', evidence: [] },
@@ -302,7 +304,7 @@ describe('AI service', () => {
     expect(lines).toHaveLength(3)
     expect(res.summary.text).not.toMatch(/Invented|leak|No evidence/)
     expect(res.summary.evidence.map((e) => e.resultIds)).toEqual([[s.k2], [s.g2], [s.g1, s.g2]])
-    expect(checkClaims({ sentences: 'nope' }, new Set())).toEqual([])
+    expect(checkClaims({ sentences: 'nope' }, new Set(), {})).toEqual([])
   })
 
   // Audit A12 (2026-12-13): a number must belong to the result the sentence cites.
@@ -341,16 +343,51 @@ describe('AI service', () => {
       criticalFlags: []
     }
     const ids = new Set(['ldl-a', 'ldl-b', 'crea-b'])
-    const kept = (text: string, evidence: string[]) => checkClaims({ sentences: [{ text, evidence }] }, ids, input).length === 1
-    expect(kept('Your latest LDL cholesterol was 100 mg/dL.', ['ldl-b'])).toBe(false)
-    expect(kept('Your latest LDL cholesterol was 120 mg/dL, under the limit of 130.', ['ldl-b'])).toBe(true)
+    const say = (text: string, evidence: string[]) => checkClaims({ sentences: [{ text, evidence }] }, ids, input)[0]?.text ?? null
+    expect(say('Your latest LDL cholesterol was [value:ldl-b], with a lab range of [range:ldl-b].', ['ldl-b'])).toBe('Your latest LDL cholesterol was 120 mg/dL, with a lab range of <130 mg/dL.')
+    // Audit A18: a typed value, right or wrong, and a range limit as the value.
+    expect(say('Your latest LDL cholesterol was 100 mg/dL.', ['ldl-b'])).toBeNull()
+    expect(say('Your latest LDL cholesterol is 130 mg/dL, in range.', ['ldl-b'])).toBeNull()
+    expect(say('Your latest LDL cholesterol is 130.', ['ldl-b'])).toBeNull()
     // The app's own change and pattern for the cited result's test stay usable.
-    expect(kept('LDL cholesterol rose by 20 mg/dL (20%); two results 18 months apart cannot show a trend.', ['ldl-b'])).toBe(true)
-    expect(kept('Compared with 2 May 2025, LDL cholesterol rose from 100 to 120 mg/dL.', ['ldl-a', 'ldl-b'])).toBe(true)
-    // A value the app calculated from the cited result.
-    expect(kept('The app calculated eGFR as 97 mL/min/1.73m² (CKD-EPI 2021).', ['crea-b'])).toBe(true)
-    expect(kept('The app calculated eGFR as 97.', ['ldl-b'])).toBe(false)
-    expect(kept('Creatinine was 120 mg/dL.', ['crea-b'])).toBe(false)
+    expect(say('LDL cholesterol [change:ldl-b]; two results 18 months apart cannot show a trend.', ['ldl-b'])).toBe('LDL cholesterol rose by 20 mg/dL (20%); two results 18 months apart cannot show a trend.')
+    expect(say('Compared with 2 May 2025, LDL cholesterol rose from [value:ldl-a] to [value:ldl-b].', ['ldl-a', 'ldl-b'])).toBe('Compared with 2 May 2025, LDL cholesterol rose from 100 mg/dL to 120 mg/dL.')
+    // A value the app calculated from the cited result: cites what it rests on.
+    expect(checkClaims({ sentences: [{ text: 'The app calculated eGFR as [value:egfr] (CKD-EPI 2021).', evidence: ['crea-b'] }] }, ids, input)).toEqual([
+      { text: 'The app calculated eGFR as 97 mL/min/1.73m² (CKD-EPI 2021).', resultIds: ['crea-b'] }
+    ])
+    expect(say('LDL cholesterol was [value:egfr].', ['ldl-b'])).toBeNull()
+    expect(say('Creatinine was [value:ldl-b].', ['crea-b'])).toBeNull()
+    // Nothing to fill in: no change, no range, no comparison.
+    expect(say('Creatinine [change:crea-b].', ['crea-b'])).toBeNull()
+    expect(say('LDL cholesterol had a range of [range:ldl-a].', ['ldl-a'])).toBeNull()
+  })
+
+  // Audit A56: the model citing the result does not mean it said that the lab marked it.
+  it('always says that the lab marked a result critical, even when the model only gave its value', async () => {
+    const store = freshStore()
+    const s = seed(store)
+    const run = async (sentences: unknown[]) => {
+      const ai = createAiService(store, { credentials: new MemoryCredentialStore('sk-ant-api03-test-not-real'), fetch: okFetch({ sentences }), standIn: false })
+      const res = await ai.summarize(s.profile.id, s.r2)
+      if (res.kind !== 'ok') throw new Error('expected ok')
+      return res.summary.text.split('\n')
+    }
+    const flag = 'The lab marked Potassium with the flag "HH" on this report.'
+    expect(await run([{ text: `Potassium was [value:${s.k2}].`, evidence: [s.k2] }])).toEqual([flag, 'Potassium was 6.9 mmol/L.'])
+    // Said once, not twice.
+    expect(await run([{ text: 'The lab marked Potassium with the flag "HH".', evidence: [s.k2] }])).toEqual([flag])
+  })
+
+  // Audit A58: citing a result does not make advice acceptable.
+  it('drops advice from a summary', async () => {
+    const store = freshStore()
+    const s = seed(store)
+    const fetch = okFetch({ sentences: [{ text: 'You should cut down on sugar.', evidence: [s.g2] }, { text: 'It may be worth asking your doctor about your glucose.', evidence: [s.g2] }] })
+    const res = await createAiService(store, { credentials: new MemoryCredentialStore('sk-ant-api03-test-not-real'), fetch, standIn: false }).summarize(s.profile.id, s.r2)
+    if (res.kind !== 'ok') throw new Error('expected ok')
+    expect(res.summary.text).not.toMatch(/sugar/)
+    expect(res.summary.text).toMatch(/worth asking your doctor/)
   })
 
   it('offline, timeout, 401, 429 and 5xx give accurate unavailable statuses', async () => {
@@ -446,6 +483,17 @@ describe('AI service', () => {
   })
 })
 
+// Audit V6: a helper that stops at once, before reading the key, must give an error, not crash HealthLine.
+describe('Windows credential store with a helper that stops at once', () => {
+  const helper = (code: string): StartHelper => () => spawn(process.execPath, ['-e', code], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  // Big enough that the pipe can't take it before the helper is gone.
+  const secret = 'k'.repeat(20_000_000)
+  it('reports the failure, also when the helper claims success', async () => {
+    await expect(new WindowsCredentialStore('t', 30_000, helper('process.exit(3)')).set(secret)).rejects.toThrow('Could not save the key')
+    await expect(new WindowsCredentialStore('t', 30_000, helper('process.exit(0)')).set(secret)).rejects.toThrow('closed too early')
+  }, 60_000)
+})
+
 // Touches the real Windows Credential Manager with a throwaway target; opt in with HEALTHLINE_TEST_WINCRED=1.
 describe.runIf(process.platform === 'win32' && process.env.HEALTHLINE_TEST_WINCRED === '1')('Windows credential store', () => {
   it('writes, reads and deletes a secret', async () => {
@@ -461,6 +509,25 @@ describe.runIf(process.platform === 'win32' && process.env.HEALTHLINE_TEST_WINCR
 })
 
 describe('summary written while the data changed', () => {
+  // Audit A60: the answer holds the deleted report's values, so it must not be stored even as outdated.
+  it('is not saved when a report was deleted during the model call', async () => {
+    const store = freshStore()
+    const s = seed(store)
+    const standIn = new StandInProvider()
+    const slow: AiModelProvider = {
+      kind: standIn.kind,
+      model: standIn.model,
+      status: () => standIn.status(),
+      generate: async (req) => {
+        store.deleteConfirmedReport(s.r1)
+        return standIn.generate(req)
+      }
+    }
+    const res = await createAiService(store, { provider: slow }).summarize(s.profile.id, s.r2)
+    expect(res).toMatchObject({ kind: 'failed', status: { message: expect.stringMatching(/deleted while/) } })
+    expect(store.latestAiOutput(s.profile.id, 'report_summary', s.r2)).toBeNull()
+  })
+
   it('is saved outdated when markAiOutdated ran during the model call', async () => {
     const store = freshStore()
     const s = seed(store)

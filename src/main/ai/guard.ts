@@ -1,6 +1,6 @@
-// Number guard for everything the model writes: a sentence may only use numbers that appear in the data it was
-// given (values, counts, months, dates). A number the model worked out, rounded differently or made up fails the
-// check and the sentence is dropped. "Accuracy of every number shown" (PROJECT.md).
+// Number guard: a text may only use numbers that appear in the data it is checked against. Used for "can't answer"
+// sentences in Ask my records (against the person's question) and for the AI wording in the visit report. Sentences
+// about results are checked by the job each number does (result-tokens.ts, audit A18), which is stricter.
 // A number used as a change ("up by 12", "a drop of 30", "-12") must also be a change HealthLine worked out or
 // printed (a change from the previous result, a rate per year, a signed change in the app's wording), so a value,
 // count or month that happens to be the same number cannot stand in for one the model worked out (Sol review).
@@ -22,15 +22,6 @@ export class AllowedNumbers extends Set<number> {
   addChange(kind: ChangeKind, dir: ChangeDir, n: number): void {
     this.changes.add(n)
     this.facts.add(fact(kind, dir, n))
-  }
-  /** Adds every number (and change) of another set. */
-  addAll(other: Set<number>): this {
-    for (const n of other) this.add(n)
-    if (other instanceof AllowedNumbers) {
-      for (const n of other.changes) this.changes.add(n)
-      for (const f of other.facts) this.facts.add(f)
-    }
-    return this
   }
   /** True when HealthLine worked out this change: same size and kind, and the same direction when both are known. */
   hasChange(c: { n: number; kind: ChangeKind; dir: ChangeDir }): boolean {
@@ -99,20 +90,8 @@ export function changesIn(text: string): { n: number; minus: boolean; kind: Chan
   return out
 }
 
-/** Every number found anywhere in the input: numeric fields (and their absolute values) and digits inside text
- *  such as dates ("2026-05-12" gives 2026, 5 and 12) or printed values ("<0.01"). */
-export function allowedNumbers(input: unknown): AllowedNumbers {
-  return collect(input, false)
-}
-
 /** Keys that hold HealthLine's own ids (resultId, entryIds, a finding's key...): never shown, so never a source. */
 const ID_KEY = /^(id|key)$|Ids?$/
-
-/** Like allowedNumbers, but digits inside ids (random UUIDs, entry keys) are not counted: the scoped checks below
- *  use it so that a stray digit run in an id never lets a number through. */
-export function recordNumbers(input: unknown): AllowedNumbers {
-  return collect(input, true)
-}
 
 /** Keys whose numbers are changes HealthLine worked out: changeFromPrevious, rate (perYear), delta, difference. */
 const CHANGE_KEY = /change|rate|delta|diff/i
@@ -125,7 +104,10 @@ const NOT_CHANGE_TEXT = /^(?:basis|source|formula)$/
 /** A test measured in % (HbA1c, haematocrit): its amounts are written with % too ("up by 0.1 %"). */
 const PERCENT_UNIT = (o: Record<string, unknown>): boolean => typeof o.unit === 'string' && o.unit.trim() === '%'
 
-function collect(input: unknown, skipIds: boolean): AllowedNumbers {
+/** Every number found in the input: numeric fields (and their absolute values) and digits inside text such as dates
+ *  ("2026-05-12" gives 2026, 5 and 12) or printed values ("<0.01"). Digits inside HealthLine's own codes (random
+ *  ids, finding keys) never count (audit A57). */
+export function allowedNumbers(input: unknown): AllowedNumbers {
   const set = new AllowedNumbers()
   const walk = (v: unknown, inChange: boolean, key: string, unitPct = false): void => {
     if (typeof v === 'number') {
@@ -150,25 +132,11 @@ function collect(input: unknown, skipIds: boolean): AllowedNumbers {
     } else if (v && typeof v === 'object') {
       const o = v as Record<string, unknown>
       const pctHere = unitPct || PERCENT_UNIT(o)
-      for (const [k, x] of Object.entries(o)) if (!skipIds || !ID_KEY.test(k)) walk(x, inChange || CHANGE_KEY.test(k), k, pctHere)
+      for (const [k, x] of Object.entries(o)) if (!ID_KEY.test(k)) walk(x, inChange || CHANGE_KEY.test(k), k, pctHere)
     }
   }
   walk(input, false, '')
   return set
-}
-
-/** A finding's own wording and counts for a sentence that cites some of its results. The wording also prints values
- *  of the finding's results ("rose from 100 to 120"); a value of a result the sentence does not cite is left out,
- *  so it can only be stated by citing that result too (audit A12). */
-export function findingNumbers(finding: unknown, uncitedValues: Set<number>): AllowedNumbers {
-  const all = recordNumbers(finding)
-  const out = new AllowedNumbers()
-  for (const n of all) if (!uncitedValues.has(n)) out.add(n)
-  for (const f of all.facts) {
-    const [kind, dir, n] = f.split('|')
-    if (!uncitedValues.has(Number(n))) out.addChange(kind as ChangeKind, dir as ChangeDir, Number(n))
-  }
-  return out
 }
 
 /** Small counting words the prompts allow as digits too ("2 results"), and ordinary list numbers. */
