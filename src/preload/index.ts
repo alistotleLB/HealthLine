@@ -18,7 +18,17 @@ const api: HealthlineApi = {
     changelog: () => call(IPC.appChangelog),
     intro: () => call(IPC.appIntro),
     tourDone: () => call(IPC.appTourDone),
-    openHomepage: () => call(IPC.appOpenHomepage)
+    openHomepage: () => call(IPC.appOpenHomepage),
+    onCloseAsked: (listener) => {
+      const handler = (): void => listener()
+      ipcRenderer.on(IPC.appCloseAsked, handler)
+      void call(IPC.appCloseListening, true)
+      return () => {
+        ipcRenderer.removeListener(IPC.appCloseAsked, handler)
+        void call(IPC.appCloseListening, false)
+      }
+    },
+    answerClose: (answer) => call(IPC.appAnswerClose, answer)
   },
   updates: {
     state: () => call(IPC.updatesState),

@@ -1,6 +1,6 @@
 // Stage 6 part 2: the Documents library: adding (checks, duplicates, kinds), text reading for search (pdf.js and
 // OCR), links to timeline entries, removal of file + text + links, documents on the timeline, demo documents.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -18,6 +18,7 @@ import {
   linkDocument,
   readDocumentText,
   readTextAgain,
+  recoverDocuments,
   removeDocument,
   searchDocuments,
   suggestDate,
@@ -162,13 +163,12 @@ describe('changing and removing', () => {
 
   it('keeps the document whole when its file cannot be deleted', () => {
     const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
-    // Stand-in for a file Windows refuses to delete: a folder in its place cannot be removed as a file.
+    // Stand-in for a file Windows refuses to let go: a folder in the way means it cannot be moved aside.
     const name = files()[0]
-    renameSync(join(dir, 'files', name), join(dir, 'files', 'moved'))
-    mkdirSync(join(dir, 'files', name))
-    mkdirSync(join(dir, 'files', name, 'inside'))
+    mkdirSync(join(dir, 'files', `${name}.deleting`, 'inside'), { recursive: true })
     expect(() => removeDocument(store, id)).toThrow('HealthLine couldn\u2019t delete its copy of \u201cAtorvastatin 20 mg\u201d. Close any program that has it open and try again.')
     expect(buildDocuments(store, pid).documents.map((d) => d.id)).toEqual([id])
+    expect(files()).toContain(name)
   })
 
   it('keeps the document and its file when the entry cannot be deleted (audit A68)', () => {
@@ -177,6 +177,50 @@ describe('changing and removing', () => {
     expect(() => removeDocument(store, id)).toThrow('disk I/O error')
     expect(buildDocuments(store, pid).documents.map((d) => d.id)).toEqual([id])
     expect(files()).toHaveLength(1)
+  })
+
+  /** Runs fn with the database refusing to commit; tells what was in the files folder at that moment. */
+  const commitFails = (fn: () => void): string[] => {
+    const exec = store.db.exec.bind(store.db)
+    let then: string[] = []
+    store.db.exec = (sql: string) => {
+      if (sql !== 'COMMIT') return exec(sql)
+      then = files()
+      throw new Error('disk I/O error')
+    }
+    try {
+      fn()
+    } finally {
+      store.db.exec = exec
+    }
+    return then
+  }
+
+  it('keeps the document and its file when the database cannot commit the deletion (audit A68)', async () => {
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
+    await documentsIdle()
+    const before = files()
+    const bytes = readFileSync(join(dir, 'files', before[0]))
+    const during = commitFails(() => expect(() => removeDocument(store, id)).toThrow('disk I/O error'))
+    expect(during).toHaveLength(1) // still on the disk, whatever happens next
+    expect(buildDocuments(store, pid).documents.map((d) => d.id)).toEqual([id])
+    expect(files()).toEqual(before)
+    expect(Buffer.compare(readFileSync(join(dir, 'files', before[0])), bytes)).toBe(0)
+    removeDocument(store, id)
+    expect(files()).toEqual([])
+  })
+
+  it('finishes or undoes at start a deletion that was cut off (audit A68)', async () => {
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
+    await documentsIdle()
+    const [name] = files()
+    // Cut off before the commit: the entry is still there, so its file comes back.
+    renameSync(join(dir, 'files', name), join(dir, 'files', `${name}.deleting`))
+    // Cut off after the commit: nothing refers to this one any more, so it goes.
+    writeFileSync(join(dir, 'files', '00000000-0000-4000-8000-000000000000.pdf.deleting'), 'x')
+    recoverDocuments(store, stub('x'))
+    expect(files()).toEqual([name])
+    expect(buildDocuments(store, pid).documents.map((d) => d.id)).toEqual([id])
   })
 
   it('refuses details that are not text instead of erasing them', () => {

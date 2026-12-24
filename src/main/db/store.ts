@@ -861,7 +861,9 @@ export class Store {
   }
 
   /** Removes a source file row (the caller removes the stored bytes). */
+  /** The import that brought the file in lets go of it too: its original is deleted, so nothing may still name it (audit A71). */
   deleteSourceFile(id: string): void {
+    this.db.prepare('UPDATE import_batch_files SET stored_path = NULL WHERE stored_path = (SELECT stored_path FROM source_files WHERE id = ?)').run(id)
     this.db.prepare('DELETE FROM source_files WHERE id = ?').run(id)
   }
 
@@ -1843,13 +1845,17 @@ export class Store {
     this.db.prepare('UPDATE results SET position = ? WHERE id = ?').run(position, resultId)
   }
 
-  /** True when another batch file or a source file still uses this stored path. */
-  storedPathInUse(storedPath: string, except: { batchId: string; idx: number }): boolean {
-    const a = this.db.prepare('SELECT COUNT(*) AS n FROM source_files WHERE stored_path = ?').get(storedPath) as Row
-    const b = this.db
-      .prepare('SELECT COUNT(*) AS n FROM import_batch_files WHERE stored_path = ? AND NOT (batch_id = ? AND idx = ?)')
-      .get(storedPath, except.batchId, except.idx) as Row
-    return Number(a.n) + Number(b.n) > 0
+  /** True when a source file, a document, a page picture or a batch file (other than `except`) uses this stored path. */
+  storedPathInUse(storedPath: string, except: { batchId: string; idx: number } = { batchId: '', idx: -1 }): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM source_files WHERE stored_path = ?1 UNION ALL SELECT 1 FROM documents WHERE stored_path = ?1
+           UNION ALL SELECT 1 FROM report_pages WHERE image_path = ?1
+           UNION ALL SELECT 1 FROM import_batch_files WHERE stored_path = ?1 AND NOT (batch_id = ?2 AND idx = ?3) LIMIT 1`
+        )
+        .get(storedPath, except.batchId, except.idx) !== undefined
+    )
   }
 
   // ---------- retest reminders (Stage 6 part 6; rules and states in core/reminders.ts, services/reminders.ts) ----------

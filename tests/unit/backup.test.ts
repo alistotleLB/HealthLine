@@ -2,7 +2,7 @@
 // same file hashes, a result's source file still opens), damaged and newer backups refused, a failed swap puts the
 // data back, an interrupted swap is undone on start, and automatic backups keep the newest 5.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -510,6 +510,79 @@ describe('audit of 1.4.0: backups', () => {
     const left = readdirSync(folder).sort().map((n) => join(folder, n))
     expect(left).toEqual([complete, ...incomplete.slice(-5)])
     expect(readSchedule(store, folder).last?.message).toContain('ferritin.pdf')
+  })
+
+  /** Damages the body of a backup; its list of contents stays readable. */
+  const damageBody = (path: string): void => {
+    const t = statSync(path).mtime
+    const raw = gunzipSync(readFileSync(path))
+    raw[raw.length - 5] ^= 0xff
+    writeFileSync(path, gzipSync(raw))
+    utimesSync(path, t, t)
+  }
+
+  it('A21: a newer backup with a damaged body never pushes out the last one that can be restored', async () => {
+    const { sourceFileId } = seed()
+    const folder = join(work, 'auto')
+    setFrequency(store, 'daily')
+    const good = await autoOn(store, folder, 1)
+    const bad = await autoOn(store, folder, 2)
+    damageBody(bad)
+    rmSync(storedFile(sourceFileId))
+    const incomplete: string[] = []
+    for (let d = 3; d <= 9; d++) incomplete.push(await autoOn(store, folder, d))
+    const left = readdirSync(folder).sort().map((n) => join(folder, n))
+    expect(left).toContain(good)
+    expect(left.filter((p) => incomplete.includes(p))).toEqual(incomplete.slice(-5))
+  })
+
+  it('A21: with only damaged newer backups, nothing older is deleted', async () => {
+    seed()
+    const folder = join(work, 'auto')
+    setFrequency(store, 'daily')
+    const made: string[] = []
+    for (let d = 1; d <= 5; d++) made.push(await autoOn(store, folder, d))
+    for (const p of made.slice(1)) damageBody(p)
+    const last = join(folder, backupFileName('auto', new Date(2026, 4, 6, 9, 0)))
+    copyFileSync(made[4], last)
+    expect(await pruneBackups(folder, 'auto', copyId(dataDir))).toEqual([])
+    expect(existsSync(made[0])).toBe(true)
+  })
+
+  it('A21: a safety backup that does not say what it misses is not taken for complete', async () => {
+    const { sourceFileId } = seed()
+    const folder = join(work, 'safety')
+    mkdirSync(folder)
+    const at = (day: number): string => join(folder, backupFileName('safety', new Date(2026, 4, day, 9, 0)))
+    const save = async (day: number): Promise<void> => {
+      await backup(at(day))
+      utimesSync(at(day), new Date(2026, 4, day), new Date(2026, 4, day))
+    }
+    await save(1)
+    rmSync(storedFile(sourceFileId))
+    for (let d = 2; d <= 7; d++) {
+      await save(d)
+      rewrite(at(d), at(d), (m) => delete m.missingFiles) // as 1.4.0 wrote it
+      utimesSync(at(d), new Date(2026, 4, d), new Date(2026, 4, d))
+    }
+    await pruneBackups(folder, 'safety')
+    expect(readdirSync(folder).sort().map((n) => join(folder, n))).toEqual([1, 3, 4, 5, 6, 7].map(at))
+  })
+
+  it('A71: the original of a deleted report stays out of backups, though its finished import names it', async () => {
+    const { sourceFileId } = seed()
+    const file = store.getSourceFile(sourceFileId)!
+    const report = store.listReports(file.profileId, 'confirmed').find((r) => r.sourceFileId === sourceFileId)!
+    const batch = (id: string, reportId: string | null): void => {
+      store.db.prepare("INSERT INTO import_batches (id, profile_id, started_at) VALUES (?, ?, '2026-01-01')").run(id, file.profileId)
+      store.db.prepare("INSERT INTO import_batch_files (batch_id, idx, file_name, stored_path, state, report_id) VALUES (?, 0, 'ferritin.pdf', ?, 'done', ?)").run(id, file.storedPath, reportId)
+    }
+    batch('b1', report.id)
+    store.deleteConfirmedReport(report.id) // its file could not be removed
+    expect(store.getBatch('b1')!.files[0].storedPath).toBeNull()
+    batch('b2', null) // as an earlier version left it
+    const names = (await backup(join(work, 'a71b.hlbackup'))).manifest.entries.map((e) => e.name)
+    expect(names).not.toContain(`files/${file.storedPath}`)
   })
 
   it('A21, A70: restoring says which originals are missing and counts what the database holds, for older backups too', async () => {

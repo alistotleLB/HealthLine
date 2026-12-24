@@ -23,6 +23,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { tmpdir } from 'node:os'
 import { pipeline } from 'node:stream/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { createGunzip, createGzip } from 'node:zlib'
@@ -289,7 +290,8 @@ function storedFiles(dbPath: string): { path: string; name: string | null }[] {
     add('source_files', 'SELECT stored_path AS path, original_name AS name FROM source_files')
     add('documents', 'SELECT stored_path AS path, original_name AS name FROM documents')
     add('report_pages', "SELECT image_path AS path, 'Page ' || page || ' picture' AS name FROM report_pages WHERE image_path IS NOT NULL")
-    add('import_batch_files', 'SELECT stored_path AS path, NULL AS name FROM import_batch_files WHERE stored_path IS NOT NULL')
+    // A finished import whose report was deleted needs its original no more (audit A71).
+    add('import_batch_files', "SELECT stored_path AS path, NULL AS name FROM import_batch_files WHERE stored_path IS NOT NULL AND NOT (state = 'done' AND report_id IS NULL)")
     return rows
   } finally {
     db.close()
@@ -746,27 +748,63 @@ export function recoverInterruptedRestore(dataDir: string): void {
 
 // ---------- automatic backups ----------
 
+/** A backup that was just written, read back whole and found good (what writeBackup returns). */
+export interface VerifiedBackup {
+  path: string
+  missingFiles: string[]
+}
+
+/** What a full read of a backup finds: whole with every original, whole without some, or not readable. */
+async function verifyBackup(path: string): Promise<'complete' | 'incomplete' | 'damaged'> {
+  let work: string | null = null
+  try {
+    work = mkdtempSync(join(tmpdir(), 'hl-check-'))
+    const { summary } = await readBackup(path, { workDir: work, extractFiles: false })
+    return summary.missingFiles.length === 0 ? 'complete' : 'incomplete'
+  } catch {
+    return 'damaged'
+  } finally {
+    if (work) rmSync(work, { recursive: true, force: true })
+  }
+}
+
 /**
- * Deletes the oldest backups this copy of HealthLine made beyond the newest `keep`, but always keeps its last complete
- * one (audit A21). Never touched: other files, another copy's automatic backups, and automatic ones that don't say
+ * Deletes the oldest backups this copy of HealthLine made beyond the newest KEEP_AUTOMATIC, but always keeps its last
+ * complete one (audit A21). A backup only goes when a newer one has been read whole and found good, and one that may
+ * be complete only when that newer one is complete: a list of contents alone proves nothing, as the rest can be
+ * damaged. `verified` is the backup just written, so usually none has to be read again. Never touched: other files, another copy's automatic backups, and automatic ones that don't say
  * who made them (made by 1.4.0 or earlier, or not readable): they can't be told apart (audit A67). "Before restore" copies
  * have a folder per data folder, so all of them are this copy's. Never throws: tidying up must not fail a backup.
  */
-export async function pruneBackups(folder: string, kind: 'auto' | 'safety', owner: string | null = null, keep = KEEP_AUTOMATIC): Promise<string[]> {
+export async function pruneBackups(folder: string, kind: 'auto' | 'safety', owner: string | null = null, verified: VerifiedBackup | null = null): Promise<string[]> {
   const removed: string[] = []
   try {
-    const mine: { name: string; t: number; complete: boolean }[] = []
+    const mine: { name: string; t: number; saysIncomplete: boolean; found: 'complete' | 'incomplete' | 'damaged' | null }[] = []
     for (const e of readdirSync(folder, { withFileTypes: true })) {
       if (!e.isFile() || !madeBy(kind, e.name)) continue
       const path = join(folder, e.name)
       const m = await manifestOf(path)
       if (kind === 'auto' && (owner === null || m?.copyId !== owner)) continue
-      mine.push({ name: e.name, t: statSync(path).mtimeMs, complete: m !== null && !(Array.isArray(m.missingFiles) && m.missingFiles.length > 0) })
+      const found = verified && basename(verified.path) === e.name ? (verified.missingFiles.length === 0 ? 'complete' : 'incomplete') : null
+      mine.push({ name: e.name, t: statSync(path).mtimeMs, saysIncomplete: Array.isArray(m?.missingFiles) && m.missingFiles.length > 0, found })
     }
     mine.sort((a, b) => b.t - a.t || b.name.localeCompare(a.name))
-    const lastComplete = mine.find((f) => f.complete)
-    for (const f of mine.slice(keep)) {
-      if (f === lastComplete) continue
+    if (mine.length <= KEEP_AUTOMATIC) return removed
+    // From the newest: the first good one, and the first good one that is complete too.
+    let good = -1
+    let complete = -1
+    for (let i = 0; i < mine.length && complete < 0; i++) {
+      const f = mine[i]
+      if (good >= 0 && f.saysIncomplete) continue // can't be the complete one: not worth reading
+      f.found ??= await verifyBackup(join(folder, f.name))
+      if (f.found !== 'damaged' && good < 0) good = i
+      if (f.found === 'complete') complete = i
+    }
+    if (good < 0) return removed
+    for (const [i, f] of mine.entries()) {
+      if (i < KEEP_AUTOMATIC || i <= good || i === complete) continue
+      // Newer than the last complete one (or there is none): it goes only when it is known to miss originals.
+      if ((complete < 0 || i < complete) && !f.saysIncomplete && f.found !== 'incomplete') continue
       try {
         rmSync(join(folder, f.name), { force: true })
         removed.push(f.name)
@@ -868,7 +906,7 @@ export async function runAutomaticBackup(opts: AutoOptions): Promise<{ ran: bool
     store.setSetting(KEY_LAST_SAVED, now.toISOString())
     // Only once the folder in use is the one just saved to: it may have been changed again meanwhile.
     if ((readSchedule(store, opts.defaultFolder).folder ?? opts.defaultFolder) === folder) store.setSetting(KEY_NEW_FOLDER, '0')
-    await pruneBackups(folder, 'auto', owner)
+    await pruneBackups(folder, 'auto', owner, { path, missingFiles })
     return { ran: true, ok: true, path }
   } catch (err) {
     const msg = plainFsError(err)

@@ -4,6 +4,8 @@ import { app, BrowserWindow, shell } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { IPC } from '../shared/api'
+import { CloseGuard } from './close-guard'
 import { registerIpc } from './ipc'
 import { NewerDataError } from './db/database'
 import { RestoreRecoveryError } from './services/backup'
@@ -38,9 +40,37 @@ if (dataDir) {
 const firstInstance = app.requestSingleInstanceLock()
 
 let mainWindow: BrowserWindow | null = null
+/** Quitting (Restart to update, the app menu's Exit, a test) is never held up by the question a closing window asks. */
+let quitting = false
 
 function windowIcon(): string {
   return app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png')
+}
+
+/** Closing the window asks the page first, so typed results are never dropped without a question (close-guard.ts). */
+function guardClosing(win: BrowserWindow): void {
+  const page = win.webContents
+  const guard = new CloseGuard({
+    crashed: () => page.isDestroyed() || page.isCrashed(),
+    ask: () => page.send(IPC.appCloseAsked),
+    close: () => win.close(),
+    force: () => win.destroy()
+  })
+  win.on('close', (event) => {
+    if (quitting) guard.settle()
+    if (!guard.closing()) event.preventDefault()
+  })
+  win.on('session-end', () => guard.settle()) // Windows is shutting down or signing out
+  // A page that loads again listens again once it is ready.
+  page.on('did-start-navigation', (e) => {
+    if (e.isMainFrame && !e.isSameDocument) guard.listen(false)
+  })
+  page.ipc.handle(IPC.appCloseListening, (_e, on: unknown) => guard.listen(on === true))
+  page.ipc.handle(IPC.appAnswerClose, (_e, answer: unknown) => {
+    if (answer !== 'close' && answer !== 'asking') throw new Error('Answer close or asking.')
+    guard.answer(answer)
+    if (answer === 'asking' && win.isMinimized()) win.restore() // closed from the taskbar: the question must be seen
+  })
 }
 
 function createWindow(): void {
@@ -68,6 +98,7 @@ function createWindow(): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
+  guardClosing(win)
   win.once('ready-to-show', () => showWindow(win))
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
@@ -132,6 +163,10 @@ if (!firstInstance) {
     })
   })
 }
+
+app.on('before-quit', () => {
+  quitting = true
+})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
