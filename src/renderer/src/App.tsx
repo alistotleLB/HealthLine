@@ -7,6 +7,8 @@ import { Header, type NavKey } from './components/Header'
 import { DropOverlay, ImportDialog, NewProfileDialog, useImports, type ProfileFormMode } from './components/ImportFlow'
 import { AboutDialog, WhatsNewDialog } from './components/Release'
 import { Tour } from './components/Tour'
+import { LEFT_OUT_TITLE } from '../../core/file-limits'
+import { receiveDrop } from './lib/drop'
 import { errorText } from './lib/errors'
 import { fmtDate, plural } from './lib/format'
 import { HistoryScreen } from './screens/HistoryScreen'
@@ -262,9 +264,9 @@ export function App() {
   const startBatch = imports.start
 
   const startImport = useCallback(
-    (files: ImportFile[]) => {
+    // The person is passed in, never looked up here: it is the one shown when the files were chosen (audit A7).
+    (files: ImportFile[], p: Profile | null) => {
       if (!files.length) return
-      const p = profileRef.current
       if (!p) {
         setNeedProfile({ files })
         return
@@ -275,13 +277,16 @@ export function App() {
   )
 
   const pickAndImport = useCallback(async () => {
-    if (!profileRef.current) {
+    const person = profileRef.current
+    if (!person) {
       setNeedProfile({ files: null })
       return
     }
     try {
       const api = await getApi()
-      startImport(await api.import.pickFiles())
+      const { files, leftOut } = await api.import.pickFiles()
+      startImport(files, person)
+      if (leftOut) setMessage({ title: LEFT_OUT_TITLE, body: leftOut })
     } catch (e) {
       setMessage({ title: "Couldn't open the file picker", body: errorText(e) })
     }
@@ -312,12 +317,15 @@ export function App() {
       e.preventDefault()
       depth = 0
       setDragging(false)
-      const list = Array.from(e.dataTransfer?.files ?? [])
-      const toDocs = docDrop.current
       const shelf = e.target instanceof Element ? (e.target.closest('[data-doc-kind]')?.getAttribute('data-doc-kind') as DocumentKind | null) : null
-      void Promise.all(list.map(async (f) => ({ name: f.name, bytes: await f.arrayBuffer() }))).then((files) => (toDocs ? toDocs(files, shelf ?? null) : startImport(files)), (err) =>
-        setMessage({ title: "Couldn't read the dropped files", body: errorText(err) })
-      )
+      void receiveDrop(Array.from(e.dataTransfer?.files ?? []), {
+        person: () => profileRef.current,
+        documents: () => docDrop.current,
+        register: async (files) => (await getApi()).files.dropped(files),
+        toImport: startImport,
+        toDocuments: (add, files) => add(files, shelf ?? null),
+        tell: (title, body) => setMessage({ title, body })
+      }).catch((err) => setMessage({ title: "Couldn't read the dropped files", body: errorText(err) }))
     }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragover', over)
@@ -351,7 +359,7 @@ export function App() {
       afterWelcome.current = null
       setNeedProfile(null)
       await reload(true)
-      if (pending) startImport(pending)
+      if (pending) startImport(pending, p)
       else if (then === 'manual') go('#/manual')
       else void pickAndImport()
     },

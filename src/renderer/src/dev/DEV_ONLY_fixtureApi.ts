@@ -687,12 +687,12 @@ export function createDevFixtureApi(): HealthlineApi {
       }
     },
     import: {
-      pickFiles: async () => [
+      pickFiles: async () => ({ leftOut: null, files: [
         { name: QADISHA.fileName, bytes: new ArrayBuffer(8) },
         { name: ZEITOUN.fileName, bytes: new ArrayBuffer(8) },
         { name: 'phone-photo-2023.jpg', bytes: new ArrayBuffer(8) },
         { name: 'broken-report.pdf', bytes: new ArrayBuffer(8) }
-      ],
+      ] }),
       onProgress: (listener) => {
         progressListeners.add(listener)
         return () => progressListeners.delete(listener)
@@ -880,6 +880,7 @@ export function createDevFixtureApi(): HealthlineApi {
         if (!f) throw new Error('The original file is missing from the data folder.')
         return { mime: 'application/pdf', name: f.name, bytes: f.bytes.slice(0) }
       },
+      dropped: async (files) => files.map(() => null),
       pageImage: async (imageId) => {
         // dev-page-<reportId>-<page>: the preview PDF's page drawn to a PNG, standing in for a straightened photo.
         const m = /^dev-page-(.+)-(\d+)$/.exec(imageId)
@@ -941,7 +942,7 @@ export function createDevFixtureApi(): HealthlineApi {
       }
       return {
         list: async () => ({ profileId: PROFILE.id, documents: [] }),
-        pickFiles: async () => [],
+        pickFiles: async () => ({ files: [], leftOut: null }),
         add: no,
         update: no,
         remove: no,

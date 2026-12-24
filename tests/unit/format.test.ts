@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rangeText, unitLabel } from '../../src/renderer/src/lib/format'
+import { pageList, rangeText, unitLabel } from '../../src/renderer/src/lib/format'
 
 describe('unitLabel', () => {
   it.each([
@@ -26,5 +26,12 @@ describe('rangeText', () => {
   })
   it('leaves ranges without commas alone', () => {
     expect(rangeText({ text: '70 - 100', low: 70, high: 100 })).toBe('70 - 100')
+  })
+})
+
+describe('page lists', () => {
+  it('shortens runs of pages', () => {
+    expect(pageList([3, 7, 8, 101, 102, 103])).toBe('3, 7, 8, 101 to 103')
+    expect(pageList([5])).toBe('5')
   })
 })

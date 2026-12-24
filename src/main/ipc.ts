@@ -1,9 +1,11 @@
 // Registers one ipcMain handler per channel in shared/api.ts IPC. Every argument from the renderer is checked here
 // or in the service it goes to; the renderer is never trusted with ids, sizes or shapes.
 import { stat } from 'node:fs/promises'
+import { basename, isAbsolute } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { IPC } from '../shared/api'
-import type { AiProvider, AppInfo, ImportFile, NewProfile } from '../shared/types'
+import { chooseFiles, leftOutText, MAX_FILES } from '../core/file-limits'
+import type { AiProvider, AppInfo, ImportFile, NewProfile, PickedList } from '../shared/types'
 
 import { createAiService } from './ai'
 import { CATALOGUE } from './db/catalogue'
@@ -115,7 +117,6 @@ export function getStore(): Store {
 }
 
 const picked = new PickedFiles()
-const MAX_FILES = 50
 
 function text(v: unknown, what: string, max = 200): string {
   if (typeof v !== 'string' || v.length === 0 || v.length > max) throw new Error(`${what} must be text.`)
@@ -138,7 +139,7 @@ function resolveItems(items: unknown): unknown {
   })
 }
 
-async function pickFiles(win: BrowserWindow | null, what: 'reports' | 'documents' = 'reports'): Promise<ImportFile[]> {
+async function pickFiles(win: BrowserWindow | null, what: 'reports' | 'documents' = 'reports'): Promise<PickedList> {
   const options: Electron.OpenDialogOptions = {
     title: what === 'reports' ? 'Import lab reports' : 'Add documents',
     properties: ['openFile', 'multiSelections'],
@@ -148,11 +149,35 @@ async function pickFiles(win: BrowserWindow | null, what: 'reports' | 'documents
     ]
   }
   const res = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-  if (res.canceled) return []
-  const paths: string[] = []
-  for (const path of res.filePaths.slice(0, MAX_FILES)) if ((await stat(path)).isFile()) paths.push(path)
+  if (res.canceled) return { files: [], leftOut: null }
+  const found: { name: string; path: string; size: number }[] = []
+  const unreadable: string[] = []
+  for (const path of res.filePaths) {
+    const size = await fileSize(path)
+    if (size === null) unreadable.push(basename(path))
+    else found.push({ name: basename(path), path, size })
+  }
+  const { take, leftOut } = chooseFiles(found)
   // Names and ids only: each file is read when the import reaches it (A28), see picked.ts.
-  return picked.register(paths)
+  return { files: picked.register(take.map((f) => f.path)), leftOut: leftOutText({ ...leftOut, unreadable }) }
+}
+
+/** A file's size without opening it; null when it is not a file or cannot be reached. */
+async function fileSize(path: string): Promise<number | null> {
+  try {
+    const info = await stat(path)
+    return info.isFile() ? info.size : null
+  } catch {
+    return null
+  }
+}
+
+/** Dropped files by their path ('' = none), kept like picked ones so none is loaded before its turn (audit A42). */
+async function droppedFiles(paths: unknown): Promise<(ImportFile | null)[]> {
+  if (!Array.isArray(paths) || paths.length > MAX_FILES) throw new Error(`Add at most ${MAX_FILES} files at a time.`)
+  const out: (ImportFile | null)[] = []
+  for (const p of paths) out.push(typeof p === 'string' && isAbsolute(p) && (await fileSize(p)) !== null ? picked.register([p])[0] : null)
+  return out
 }
 
 export function registerIpc(): void {
@@ -235,6 +260,7 @@ export function registerIpc(): void {
   handle(IPC.reviewDiscard, (_e, reportId: unknown) => discardReport(s, requireActiveReport(s, reportId)))
   handle(IPC.reviewDeleteReport, (_e, reportId: unknown) => deleteReport(s, requireActiveReport(s, reportId)))
   handle(IPC.reviewRemoveRow, (_e, reportId: unknown, resultId: unknown) => removeRow(s, requireActiveReport(s, reportId), text(resultId, 'Row id')))
+  handle(IPC.filesDropped, (_e, paths: unknown) => droppedFiles(paths))
   handle(IPC.filesOriginal, (_e, sourceFileId: unknown) => readOriginal(s, text(sourceFileId, 'File id')))
   handle(IPC.filesPageImage, (_e, imageId: unknown) => readPageImage(s, text(imageId, 'Image id')))
 

@@ -166,24 +166,24 @@ export function AddDocumentsDialog({
     let live = true
     void (async () => {
       const api = await getApi()
-      await Promise.all(
-        files.map(async (file) => {
-          let s: Awaited<ReturnType<typeof api.documents.suggestDate>> = null
-          try {
-            s = await api.documents.suggestDate(file)
-          } catch {
-            s = null
-          }
-          if (!live) return
-          setRows((rs) =>
-            rs.map((r) => {
-              if (r.file !== file || !r.suggest || r.suggest.state !== 'looking') return r
-              if (!s || r.f.datedOn) return { ...r, suggest: r.f.datedOn ? null : { state: 'none' } }
-              return { ...r, f: { ...r.f, datedOn: s.day }, suggest: { state: 'found', printed: s.printed, page: s.page } }
-            })
-          )
-        })
-      )
+      // One file at a time, and none once the dialog has closed (audit A43).
+      for (const file of files) {
+        if (!live) return
+        let s: Awaited<ReturnType<typeof api.documents.suggestDate>> = null
+        try {
+          s = await api.documents.suggestDate(file)
+        } catch {
+          s = null
+        }
+        if (!live) return
+        setRows((rs) =>
+          rs.map((r) => {
+            if (r.file !== file || !r.suggest || r.suggest.state !== 'looking') return r
+            if (!s || r.f.datedOn) return { ...r, suggest: r.f.datedOn ? null : { state: 'none' } }
+            return { ...r, f: { ...r.f, datedOn: s.day }, suggest: { state: 'found', printed: s.printed, page: s.page } }
+          })
+        )
+      }
     })()
     return () => {
       live = false

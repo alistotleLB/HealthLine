@@ -107,3 +107,13 @@ export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+/** Page numbers in words, runs shortened: 3, 7, 101 to 140. */
+export function pageList(pages: number[]): string {
+  const runs: [number, number][] = []
+  for (const p of [...pages].sort((a, b) => a - b)) {
+    const run = runs[runs.length - 1]
+    if (run && p === run[1] + 1) run[1] = p
+    else runs.push([p, p])
+  }
+  return runs.map(([a, b]) => (a === b ? `${a}` : b === a + 1 ? `${a}, ${b}` : `${a} to ${b}`)).join(', ')
+}

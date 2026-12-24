@@ -254,9 +254,15 @@ export interface SourceBox {
 /** A file handed to import: platform-neutral (file picker, drag-and-drop, later web or phone). */
 export interface ImportFile {
   name: string
-  /** Empty for a file chosen in the open-file picker: main reads it by pickedId when its turn comes. */
+  /** Empty for a file picked, or dropped from a folder: main reads it by pickedId when its turn comes. */
   bytes: ArrayBuffer
   pickedId?: string
+}
+
+/** What the open-file picker gives: the files taken, and a plain sentence about any left out (null = none). */
+export interface PickedList {
+  files: ImportFile[]
+  leftOut: string | null
 }
 
 export type ImportOutcome =

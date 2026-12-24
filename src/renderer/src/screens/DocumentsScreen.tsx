@@ -8,8 +8,9 @@ import type { DocumentInput, DocumentKind, DocumentSearchHit, DocumentsView, Hea
 import { fmtDay } from '../../../core/days'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
+import { LEFT_OUT_TITLE } from '../../../core/file-limits'
 import { errorText } from '../lib/errors'
-import { plural } from '../lib/format'
+import { plural, pageList } from '../lib/format'
 import { forgetDoc, thumbnail } from '../lib/docs'
 import { SourcePage } from '../components/SourcePage'
 import { kindWord, SHELVES } from '../lib/documentKinds'
@@ -33,7 +34,7 @@ function textWords(d: HealthDocument): { text: string; tone: 'quiet' | 'busy' | 
   if (d.textState === 'reading') return { text: 'Reading the text…', tone: 'busy' }
   if (d.textState === 'failed') return { text: 'Couldn’t read the text, so search can’t find words inside it.', tone: 'problem' }
   if (d.textState === 'no_text') return { text: 'No writing found, so search uses its title and details only.', tone: 'problem' }
-  if (d.failedPages.length) return { text: `Text read, except ${plural(d.failedPages.length, 'page', 'pages')} ${d.failedPages.join(', ')}. You can search it.`, tone: 'problem' }
+  if (d.failedPages.length) return { text: `Text read, except ${plural(d.failedPages.length, 'page', 'pages')} ${pageList(d.failedPages)}. You can search it.`, tone: 'problem' }
   return { text: 'Text read: you can search it.', tone: 'quiet' }
 }
 
@@ -171,7 +172,9 @@ export function DocumentsScreen({
   const pick = useCallback(
     async (kind: DocumentKind | null) => {
       try {
-        startAdd(await (await getApi()).documents.pickFiles(), kind)
+        const { files, leftOut } = await (await getApi()).documents.pickFiles()
+        startAdd(files, kind)
+        if (leftOut) setProblem({ title: LEFT_OUT_TITLE, body: leftOut })
       } catch (e) {
         setProblem({ title: 'Couldn’t open the file picker', body: errorText(e) })
       }

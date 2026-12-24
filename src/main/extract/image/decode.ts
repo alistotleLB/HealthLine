@@ -48,26 +48,41 @@ function decodePng(bytes: Uint8Array): Raster {
 }
 
 interface HeifImage {
+  is_primary(): boolean
+  free(): void
   get_width(): number
   get_height(): number
   display(target: { data: Uint8ClampedArray; width: number; height: number }, cb: (r: unknown) => void): void
 }
-let heifPromise: Promise<{ HeifDecoder: new () => { decode(b: Uint8Array): HeifImage[] } }> | null = null
+interface Heif {
+  HeifDecoder: new () => { decoder: unknown; decode(b: Uint8Array): HeifImage[] }
+  heif_context_free(context: unknown): void
+}
+let heifPromise: Promise<Heif> | null = null
 
 async function decodeHeic(bytes: Uint8Array): Promise<Raster> {
   // The WASM bundle carries its binary inside the script, so nothing is fetched or located at run time.
   heifPromise ??= import('libheif-js/wasm-bundle.js').then((m) => ((m as { default?: unknown }).default ?? m) as never)
   const libheif = await heifPromise
-  const images = new libheif.HeifDecoder().decode(bytes)
-  if (!images.length) throw new ImageDecodeError('This HEIC file holds no picture.')
-  const image = images[0] // the primary picture; HEIC orientation is applied by libheif
-  const width = image.get_width()
-  const height = image.get_height()
-  if (width * height > MAX_PIXELS) throw new ImageDecodeError('This image is too large to read.')
-  const target = { data: new Uint8ClampedArray(width * height * 4), width, height }
-  const ok = await new Promise<unknown>((resolve) => image.display(target, resolve))
-  if (!ok) throw new ImageDecodeError('This HEIC photo could not be decoded.')
-  return { width, height, channels: 4, data: new Uint8Array(target.data.buffer) }
+  const decoder = new libheif.HeifDecoder()
+  let images: HeifImage[] = []
+  try {
+    images = decoder.decode(bytes)
+    if (!images.length) throw new ImageDecodeError('This HEIC file holds no picture.')
+    // The picture the phone shows (the file can hold others before it); HEIC orientation is applied by libheif.
+    const image = images.find((i) => i.is_primary()) ?? images[0]
+    const width = image.get_width()
+    const height = image.get_height()
+    if (width * height > MAX_PIXELS) throw new ImageDecodeError('This image is too large to read.')
+    const target = { data: new Uint8ClampedArray(width * height * 4), width, height }
+    const ok = await new Promise<unknown>((resolve) => image.display(target, resolve))
+    if (!ok) throw new ImageDecodeError('This HEIC photo could not be decoded.')
+    return { width, height, channels: 4, data: new Uint8Array(target.data.buffer) }
+  } finally {
+    // libheif's memory is not garbage collected: every picture and the file itself are given back (audit A44).
+    for (const i of images) i.free()
+    if (decoder.decoder) libheif.heif_context_free(decoder.decoder)
+  }
 }
 
 /** EXIF orientation (1-8) from a JPEG's APP1 segment; 1 when absent. */

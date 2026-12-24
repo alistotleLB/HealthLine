@@ -1,13 +1,13 @@
-// Files chosen in the native open-file picker (A28). The picker hands the renderer names and an id, not the bytes,
+// Files chosen in the native open-file picker (A28) or dropped from a folder (audit A42). Main hands the renderer names and an id, not the bytes,
 // so picking 50 large files does not load them all at once; main reads each file only when the import (or the
-// documents library) reaches it. Ids are random and only ever map to a path the person picked.
+// documents library) reaches it. Ids are random and only ever map to a path the person picked or dropped.
 import { randomUUID } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
+import { MAX_FILE_BYTES } from '../core/file-limits'
 import type { ImportFile } from '../shared/types'
 
-const MAX_PICKED_BYTES = 100 * 1024 * 1024
-const KEEP = 200 // ids remembered (oldest forgotten first); a pick is at most 50 files
+const KEEP = 2000 // ids remembered (oldest forgotten first); a pick is at most 50 files, and imports can queue up
 
 export class PickedFiles {
   private readonly paths = new Map<string, string>()
@@ -48,7 +48,7 @@ export class PickedFiles {
 function readPicked(path: string): ArrayBuffer {
   try {
     const info = statSync(path)
-    if (!info.isFile() || info.size > MAX_PICKED_BYTES) return new ArrayBuffer(0)
+    if (!info.isFile() || info.size > MAX_FILE_BYTES) return new ArrayBuffer(0)
     const buf = readFileSync(path)
     return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
   } catch {
