@@ -140,8 +140,8 @@ export async function restoreBackup(store: Store, token: string, closeStore: () 
       const folder = safetyFolder(store.dataDir)
       try {
         mkdirSync(folder, { recursive: true })
-        await writeBackup({ store, appVersion: app.getVersion(), target: freePath(folder, backupFileName('safety', new Date())), tempDir: tempDir() })
-        await pruneBackups(folder, 'safety')
+        const saved = await writeBackup({ store, appVersion: app.getVersion(), target: freePath(folder, backupFileName('safety', new Date())), tempDir: tempDir() })
+        await pruneBackups(folder, 'safety', null, saved)
       } catch (err) {
         throw new BackupError(`Nothing was changed: HealthLine could not save a copy of your current data first. ${plainFsError(err)}`)
       }

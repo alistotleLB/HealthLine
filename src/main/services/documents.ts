@@ -14,6 +14,8 @@ import type {
   ImportFile,
   TimelineEntryKind
 } from '../../shared/types'
+import { existsSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { dayOf, fmtDay, isDay } from '../../core/days'
 import { suggestDocumentDate } from '../../core/docdate'
 import { MEASUREMENTS, measurementText } from '../../core/measurements'
@@ -283,9 +285,38 @@ async function readOne(store: Store, id: string, deps: DocumentDeps): Promise<vo
   if (saved) deps.changed?.(d.profileId, id)
 }
 
-/** Documents left 'reading' by a run that closed: read them now. */
+/** Run at start: finishes or undoes deletions that were cut off, then reads documents left 'reading' by a run that closed. */
 export function recoverDocuments(store: Store, deps: DocumentDeps): void {
+  for (const name of readdirSync(store.filesDir)) if (name.endsWith(ASIDE)) settleDeletion(store, name.slice(0, -ASIDE.length))
   for (const d of store.documentsReading()) enqueue(store, d.id, deps).catch(() => undefined)
+}
+
+// ---------- deleting a stored file ----------
+
+/** Added to the name of a file whose deletion is not final yet. */
+const ASIDE = '.deleting'
+
+/** Moves a stored file aside (same folder, so nothing is copied). Throws when Windows refuses. */
+function setAside(store: Store, storedPath: string): void {
+  const kept = join(store.filesDir, basename(storedPath))
+  if (existsSync(kept)) renameSync(kept, `${kept}${ASIDE}`)
+}
+
+/**
+ * Settles a file that was moved aside by what the database says now: still referred to, it comes back; otherwise it is
+ * deleted. Never throws: what can't be done now (another program has the file open) is done at the next start.
+ */
+function settleDeletion(store: Store, storedPath: string): void {
+  if (store.db.isTransaction) return // not settled in the database yet, so nothing here may be final
+  const kept = join(store.filesDir, basename(storedPath))
+  const aside = `${kept}${ASIDE}`
+  try {
+    if (!existsSync(aside)) return
+    if (!store.storedPathInUse(basename(storedPath))) rmSync(aside, { force: true })
+    else if (!existsSync(kept)) renameSync(aside, kept)
+  } catch (err) {
+    console.error(`Could not finish deleting or putting back the stored file ${basename(storedPath)}:`, err)
+  }
 }
 
 // ---------- changes ----------
@@ -345,16 +376,21 @@ export function updateDocument(store: Store, id: unknown, input: unknown): Docum
 /** Removes the document, its stored file, its text and its links. */
 export function removeDocument(store: Store, id: unknown): DocumentsView {
   const d = documentOf(store, id)
-  // Both or neither (audit A68): the entry goes first but is only final once the file is gone too. If the entry can't
-  // be deleted the file is never touched; if Windows refuses the file (another program has it open) the entry comes back.
-  store.transaction(() => {
-    store.deleteDocument(d.id)
-    try {
-      removeOriginal(store, d.storedPath)
-    } catch {
-      throw new Error(`HealthLine couldn\u2019t delete its copy of \u201c${d.title}\u201d. Close any program that has it open and try again.`)
-    }
-  })
+  // Both or neither (audit A68): the file is only moved aside until the database has let the entry go for good. If
+  // Windows refuses to move it (another program has it open) the entry stays; if the database can't finish, the file
+  // comes back; if HealthLine is cut off in between, the next start settles it (recoverDocuments).
+  try {
+    store.transaction(() => {
+      store.deleteDocument(d.id)
+      try {
+        setAside(store, d.storedPath)
+      } catch {
+        throw new Error(`HealthLine couldn\u2019t delete its copy of \u201c${d.title}\u201d. Close any program that has it open and try again.`)
+      }
+    })
+  } finally {
+    settleDeletion(store, d.storedPath)
+  }
   readings.delete(d.sha256)
   store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)
