@@ -3,10 +3,11 @@
 // link jumps to the result row it cites. The panel never shows anything the AI wrote as if the app calculated it.
 import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, Settings } from 'lucide-react'
-import type { AiStatus, AiSummary } from '../../../shared/types'
+import type { AiSummary } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
 import { fmtDate, fmtShortDate } from '../lib/format'
+import { applyFor, failureToShow, openPanel, reportKey, type PanelState } from '../lib/summaryPanel'
 
 /** A cited result as the Latest table shows it: its row, test and collection date. */
 export interface CitedResult {
@@ -14,8 +15,6 @@ export interface CitedResult {
   testName: string
   collectedAt: string
 }
-
-type State = { kind: 'loading' } | { kind: 'status'; status: AiStatus } | { kind: 'generating' }
 
 export function AiPanel({
   profileId,
@@ -33,18 +32,20 @@ export function AiPanel({
   onSelectRow: (rowId: string) => void
   onOpenSettings: () => void
 }) {
-  const [state, setState] = useState<State>({ kind: 'loading' })
-  const [summary, setSummary] = useState<AiSummary | null>(initial)
+  const key = reportKey(profileId, reportId)
+  const [stored, setStored] = useState<PanelState>(() => openPanel(key, initial))
+  // Another report came on screen: nothing of the last one shows, not even until the check below has run.
+  const panel = stored.key === key ? stored : openPanel(key, initial)
 
   const check = useCallback(async () => {
-    setState({ kind: 'loading' })
+    const mine = reportKey(profileId, reportId)
+    setStored((p) => openPanel(mine, p.key === mine ? p.summary : null))
     try {
       const api = await getApi()
       const [status, latest] = await Promise.all([api.ai.status(), api.ai.latestSummary(profileId, reportId)])
-      setSummary(latest)
-      setState({ kind: 'status', status })
+      setStored(applyFor(mine, { summary: latest, view: { kind: 'status', status, from: 'check' } }))
     } catch (e) {
-      setState({ kind: 'status', status: { state: 'unavailable', message: `Couldn't check the AI settings. ${errorText(e)}` } })
+      setStored(applyFor(mine, { view: { kind: 'status', status: { state: 'unavailable', message: `Couldn't check the AI settings. ${errorText(e)}` }, from: 'check' } }))
     }
   }, [profileId, reportId])
 
@@ -52,24 +53,26 @@ export function AiPanel({
     void check()
   }, [check])
 
-  useEffect(() => setSummary(initial), [initial])
+  useEffect(() => setStored(applyFor(key, { summary: initial })), [key, initial])
 
   const generate = async (): Promise<void> => {
-    setState({ kind: 'generating' })
+    setStored(applyFor(key, { view: { kind: 'generating' } }))
     try {
       const api = await getApi()
       const res = await api.ai.summarize(profileId, reportId)
       if (res.kind === 'ok') {
-        setSummary(res.summary)
-        setState({ kind: 'status', status: await api.ai.status() })
-      } else setState({ kind: 'status', status: res.status })
+        const status = await api.ai.status()
+        setStored(applyFor(key, { summary: res.summary, view: { kind: 'status', status, from: 'generate' } }))
+      } else setStored(applyFor(key, { view: { kind: 'status', status: res.status, from: 'generate' } }))
     } catch (e) {
-      setState({ kind: 'status', status: { state: 'unavailable', message: `Couldn't write the summary. ${errorText(e)}` } })
+      setStored(applyFor(key, { view: { kind: 'status', status: { state: 'unavailable', message: `Couldn't write the summary. ${errorText(e)}` }, from: 'generate' } }))
     }
   }
 
+  const { view: state, summary } = panel
   const status = state.kind === 'status' ? state.status : null
   const ready = status?.state === 'ready'
+  const failure = failureToShow(panel)
 
   return (
     <section className="ai-box" aria-labelledby="ai-title" aria-busy={state.kind !== 'status'}>
@@ -97,12 +100,12 @@ export function AiPanel({
         </>
       )}
 
-      {status?.state === 'unavailable' && (
+      {failure && (
         <>
           <p className="ai-text" role="alert">
-            {status.message} The rest of HealthLine works as usual.
+            {failure.message} The rest of HealthLine works as usual.
           </p>
-          <button type="button" className="btn btn-secondary" onClick={() => void (summary ? check() : generate())}>
+          <button type="button" className="btn btn-secondary" onClick={() => void generate()}>
             <RefreshCw aria-hidden="true" size={18} />
             Try again
           </button>

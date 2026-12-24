@@ -808,7 +808,7 @@ export interface AskAnswer {
   /** The cited timeline entries, as the Timeline shows them, for the sentence chips (built by HealthLine). */
   entries: AskEntry[]
   /** Results to show under the answer as exact values, built by HealthLine from the cited ids. */
-  table: { resultId: string; testName: string; collectedAt: string; labName: string; measure: Measure | null; text: string; ref: RefRange | null; status: RangeStatus }[]
+  table: { resultId: string; testName: string; collectedAt: string; labName: string; measure: Measure | null; text: string; /** Unit of a range of counts ("2 - 4" /HPF), which has no measure. */ unit?: string | null; ref: RefRange | null; status: RangeStatus }[]
   answerable: boolean
   model: string
   createdAt: string
@@ -817,6 +817,8 @@ export interface AskAnswer {
   basedOnResults: number
   /** How many timeline entries the model was given (0 for answers saved before 0.11.0). */
   basedOnEntries: number
+  /** Older results and entries that did not fit in the request, when the records are very long. */
+  olderLeftOut?: number
 }
 
 /** A timeline entry cited by an Ask my records answer. */

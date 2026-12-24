@@ -479,32 +479,29 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   the first result beyond the EFLM limit, one unusual result), each with result ids, count and months. "In a row"
   counts reports, not rows; the latest result's own status is passed on (`outOfRange.latest`), never assumed.
   `src/main/services/findings.ts` builds them per test (display units) with HealthLine's own sentence.
-- `src/main/ai/guard.ts`: number guard. A sentence holding a number not found in the model's input is dropped (0-2
-  always allowed). A number used as a change ("rose by 12", "an increase of 12", "12 higher than", "+12", "(-70%)";
-  `changesIn`) must also be one of the input's changes (1.1.2): numbers under a key naming a change, rate, delta or
-  difference (`changeFromPrevious.abs/pct`, `rate.perYear`), or a change already written that way in the app's own
-  wording. So "up by 12" cannot pass on a month count or another result that happens to be 12. A minus-signed number
-  may also be a negative value the input holds as it is. Counts after a verb ("rose 3 times") are not changes.
-  Since 1.2.0 (Opus review) a change must also match in kind and direction: a number followed by % must be one of
-  HealthLine's percentages (`pct`/`percent` fields, or a % change in its wording), any other one of its amounts; up
-  words or "+" need a rise, down words or a minus a fall ("changed by", "a difference of" fit either). Only the
-  change fields themselves count (`abs`, `by`, `pct`, `percent`, `perYear`, `delta`, `diff`...): a rate's `n` and
-  `months`, `usualVariation`'s limits and the `basis` text are not changes (`CHANGE_LEAF`, `NOT_CHANGE_TEXT`).
-  "percent" / "per cent" after a number counts as %. For a test measured in % (an object in the input with
-  `unit: "%"`, e.g. HbA1c) an amount may also be written with % ("up by 0.1 %"): found by the real-API run, where
-  "HbA1c went up by 0.1 %, which is a change of 2 percent" was wrongly dropped. Used by Explain this report (`service.ts checkClaims`) and every Stage 5 checker. Review my
-  history and Questions for my doctor check each sentence against its own finding only (that finding's wording,
-  counts and evidence, plus today, age and basedOn; `stage5.ts findingScopes`), so a sentence cannot borrow
-  another finding's value.
-- Numbers belong to the cited result (audit A12, 2026-12-13): Explain this report (`service.ts claimScopes`) and
-  Ask my records (`stage5.ts evidenceScopes` + `citedNumbers`) allow, per cited result, only that result's own row
-  (value, unit, lab range, printed value, date), its test's name, unit, formula and the app's calculations on it
-  (counts, change from previous, rate, pattern), values HealthLine calculated from it, and its critical flag; plus,
-  for any sentence, today, the person's age and the report dates. A finding that uses a cited result adds its
-  wording and counts, less the values of the finding's results the sentence does not cite. So "Your latest LDL was
-  100" citing the 120 result is dropped; stating both needs both cited. Timeline entries keep their own scope
-  (entry, medicine doses). Digits inside ids (`resultId`, `entryIds`, a finding's `key`) never count
-  (`recordNumbers`).
+- `src/main/ai/result-tokens.ts` (audit A18): the model never types a result's value, unit, lab range, status or
+  change. It writes a placeholder with the result's id (`[value:ID]`, `[status:ID]`, `[range:ID]`, `[date:ID]`,
+  `[change:ID]`; Ask also `[change_from_first:ID]`, the report summary `[rate:ID]`) and `fillAndCheck` writes it from
+  the exact input. The answer schemas are unchanged: placeholders sit inside the sentence text. The rules for the
+  model are `PLACEHOLDER_RULES`, part of every prompt. A sentence is dropped when:
+  - a placeholder is unknown, has nothing to fill in, stands beside another test's name, or is followed by another
+    unit or another result's date;
+  - a typed number is not a date HealthLine gave, a count of the cited test (`Records.addCount`), the person's age, or
+    a dose or measurement of a cited timeline entry with its own unit (0-2 pass only as counts);
+  - a status in words ("in range", "high", "above the lab range on 3 of 5 reports") is not true of the cited results
+    of the test named before it, or "rose"/"fell" goes against the change HealthLine worked out;
+  - it gives medical advice (`givesAdvice`, audit A58), also when it cites a result. Not applied to doctor questions.
+  Used by Explain this report (`service.ts summaryRecords`, `checkClaims`), Review my history and Questions for my
+  doctor (`stage5.ts findingRecords`: only that finding's evidence and counts; HealthLine's own wording repeated word
+  for word passes) and Ask my records (`askRecords`). A result a placeholder points to is added to the evidence.
+  A calculated value in a summary (`[value:egfr]`) cites the results it rests on.
+- `src/main/ai/guard.ts`: the older number guard, still used for "can't answer" sentences (against the question) and
+  the visit report's AI wording. Digits inside ids and keys never count (audit A57).
+- The lab's critical flags always open a report summary in HealthLine's own words (audit A56).
+- Stale data: doctor questions are not added when results changed while the model was writing (A59). Deleting a report
+  deletes every saved AI output whose input, evidence or text holds one of its ids, and an answer being written
+  meanwhile is not saved (`store.reportDeletions`, A60).
+- After a failed call `ai.status()` keeps reporting it, but no screen blocks on it: `canTryAi`, `failureToShow` (A23).
 - The API key (`credentials.ts`): stored in Windows Credential Manager through a PowerShell call. The AI service
   wraps that store in `CachedCredentialStore` (audit A16): the first status check or call reads it once, and the
   answer (key or no key) is kept in the main process's memory only, never written, logged or sent to the renderer.
@@ -531,8 +528,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   second exact result on, `changeFromFirst` (`insight.ts baselineChange` within the segment) with `firstComparable`
   (its result id, date, results and months). Each change object holds only `by` (signed, display unit, rounded like
   the screens) and `percent` (from exact values, rounded as `fmtPct` shows it: whole number, halves away from zero,
-  one decimal below 1%; `changeInput`), so no date or count sits under a "change" key and passes the guard as a
-  change. No change across a known change of method or sample type, and none for a bounded
+  one decimal below 1%; `changeInput`), which `[change:ID]` and `[change_from_first:ID]` write out. No change across a known change of method or sample type, and none for a bounded
   value ("<0.01"): the prompt then says HealthLine gives no change. Why: real-API run 2026-12-14, "how much has my LDL
   gone up?" got no number because the model rightly refuses to subtract.
 - "Can't answer" sentences (1.2.0, `checkAnswer`): may name the person's report dates and today written as dates
@@ -548,6 +544,12 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - Screens: `AskScreen.tsx` (`#/ask`, chat, conversation kept per profile while the app is open) and
   `VisitScreen.tsx` (`#/visit`, findings + questions). Styles in `styles/ask.css`.
 - The stand-in model (`providers.ts standInStage5`) answers all three deterministically for tests.
+
+- Ask input size (audit A64): one build reads the database once per test (`readOnce`); a request over
+  `MAX_ASK_CHARS` drops the oldest results and entries first (`olderResultsLeftOut`, `AskAnswer.olderLeftOut`, said
+  under the answer). "Today" is the computer's own day (A63). The table under an answer has no row limit (A62).
+- Late answers: conversations live in `lib/conversations.ts`, outside the screen (A61); the summary panel's state
+  carries its report's key and ignores answers for another (`lib/summaryPanel.ts`, A24).
 
 ## Timeline (Stage 6, direction B "Lanes")
 

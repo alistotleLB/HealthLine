@@ -8,6 +8,7 @@ import type { AiStatus, DoctorQuestion, HistoryFinding, HistoryReview, Profile }
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
 import { StatusPill } from '../components/StatusPill'
+import { canTryAi } from '../lib/conversations'
 import { errorText } from '../lib/errors'
 import '../styles/ask.css'
 import { fmtDate, fmtValue, plural, rangeText, unitLabel } from '../lib/format'
@@ -189,7 +190,7 @@ export function VisitScreen({
               </span>
               What stands out
             </h2>
-            {ready && review.findings.length > 0 && (!review.ai || review.ai.outdated) && (
+            {canTryAi(status) && review.findings.length > 0 && (!review.ai || review.ai.outdated) && (
               <button type="button" className="btn btn-secondary btn-small" onClick={() => void reword()} disabled={working !== null}>
                 {working === 'review' ? 'Rewording…' : review.ai ? 'Reword again with AI' : 'Reword with AI'}
               </button>

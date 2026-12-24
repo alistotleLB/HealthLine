@@ -131,22 +131,22 @@ describe('Review my history', () => {
     expect(res.review.findings[0].key).toBe(keys[1])
   })
 
-  it('a sentence may use only its own finding\'s numbers, not another finding\'s', () => {
+  it('a sentence may use only its own finding\'s results, not another finding\'s', () => {
     const p = ensureDemoProfile(store)
     const { input, findings } = buildReviewInput(store, p.id, new Date('2026-12-13T12:00:00Z'))
     const [a, b] = findings
-    const sent = input.findings as { key: string; evidence: { value: string }[] }[]
-    const own = allowedNumbers([{ today: input.today, person: input.person, basedOn: input.basedOn }, sent.find((f) => f.key === a.key)])
-    // A value from the second finding's evidence that the first finding's input does not hold.
-    const borrowed = sent.find((f) => f.key === b.key)!.evidence.flatMap((e) => numbersIn(e.value)).find((n) => n > 2 && !own.has(n))
-    expect(borrowed).toBeDefined()
-    const text = `It was ${borrowed} once.`
+    const theirs = b.resultIds.find((id) => !a.resultIds.includes(id))!
+    const text = `The result was [value:${theirs}] once.`
     const kept = checkReview({ items: [{ key: a.key, text }, { key: b.key, text }] }, findings, input)
     expect(kept.map((k) => k.key)).toEqual([b.key])
+    expect(kept[0].text).toMatch(/^The result was [\d.]+ \S+ once\.$/)
+    // A typed value is refused even when it is right (audit A18).
+    const typed = kept[0].text
+    expect(checkReview({ items: [{ key: b.key, text: typed }] }, findings, input)).toEqual([])
 
     const q = buildQuestionsInput(store, p.id, [a.key, b.key], new Date('2026-12-13T12:00:00Z'))
     if ('error' in q) throw new Error(q.error)
-    const ask = `Was ${borrowed} worth checking?`
+    const ask = `Was [value:${theirs}] worth checking?`
     const drafts = checkQuestions({ questions: [{ key: a.key, text: ask }, { key: b.key, text: ask }] }, q.chosen, q.input)
     expect(drafts.map((d) => d.key)).toEqual([b.key])
   })
@@ -356,12 +356,12 @@ describe('Ask my records: timeline (Stage 6)', () => {
   it('keeps known entry ids apart from result ids and drops a sentence citing an unknown entry', () => {
     const resultIds = new Set(['r1'])
     const entryKeys = new Set(['event:e1'])
-    const input = { tests: [{ results: [{ resultId: 'r1', value: '5.4' }] }], timeline: { entries: [{ entryId: 'event:e1', date: '2026-01-04', title: 'Flu' }] } }
+    const input = { tests: [{ testName: 'HbA1c', results: [{ resultId: 'r1', value: '5.4' }] }], timeline: { entries: [{ entryId: 'event:e1', date: '2026-01-04', title: 'Flu' }] } }
     const out = checkAnswer(
       {
         answerable: true,
         sentences: [
-          { text: 'You had flu from 4 Jan 2026, and HbA1c was 5.4.', evidence: ['event:e1', 'r1'] },
+          { text: 'You had flu from 4 Jan 2026, and HbA1c was [value:r1].', evidence: ['event:e1', 'r1'] },
           { text: 'You had a cold.', evidence: ['event:nope'] }
         ],
         showResults: ['event:e1']
@@ -458,20 +458,46 @@ describe('Ask my records: timeline (Stage 6)', () => {
   it('numbers must come from what the sentence cites, not from elsewhere in the records', () => {
     // 200 is only a dose: it cannot become an LDL value.
     expect(check([{ text: 'Your LDL cholesterol was 200 mg/dL on 28 Nov 2026.', evidence: ['ldl1'] }])).toEqual([])
-    expect(check([{ text: 'Your LDL cholesterol was 130 mg/dL on 28 Nov 2026.', evidence: ['ldl1'] }])).toHaveLength(1)
-    // HbA1c's 5.6 is not usable by a sentence citing only LDL.
-    expect(check([{ text: 'LDL was 130 and HbA1c 5.6.', evidence: ['ldl1'] }])).toEqual([])
-    expect(check([{ text: 'LDL was 130 and HbA1c 5.6.', evidence: ['ldl1', 'a1c1'] }])).toHaveLength(1)
+    expect(check([{ text: 'Your LDL cholesterol was 200 mg/dL after you started Atorvastatin.', evidence: ['ldl1', 'med:s1:start'] }])).toEqual([])
+    expect(check([{ text: 'Your LDL cholesterol was 200 after you started Atorvastatin.', evidence: ['ldl1', 'med:s1:start'] }])).toEqual([])
+    expect(check([{ text: 'Your LDL cholesterol was [value:ldl1] on 28 Nov 2026.', evidence: ['ldl1'] }])).toEqual(['Your LDL cholesterol was 130 mg/dL on 28 Nov 2026.'])
+    // A placeholder cites its own result, so its chip and table row are there too.
+    const both = checkAnswer({ answerable: true, sentences: [{ text: 'LDL was [value:ldl1] and HbA1c [value:a1c1].', evidence: ['ldl1'] }], showResults: [] }, results, records, entries)
+    expect(both.sentences).toEqual([{ text: 'LDL was 130 mg/dL and HbA1c 5.6 %.', resultIds: ['ldl1', 'a1c1'], entryKeys: [] }])
     expect(check([{ text: 'You started Atorvastatin 200 mg on 3 Feb 2026.', evidence: ['med:s1:start'] }])).toHaveLength(1)
+    expect(check([{ text: 'Your LDL cholesterol was 200 mg.', evidence: ['ldl1', 'med:s1:start'] }])).toEqual([])
+    expect(check([{ text: 'You started Atorvastatin 300 mg on 3 Feb 2026.', evidence: ['med:s1:start'] }])).toEqual([])
   })
 
   it('drops a sentence that makes a medicine the cause; timing words pass', () => {
-    expect(check([{ text: 'Atorvastatin lowered your LDL cholesterol to 130 mg/dL.', evidence: ['med:s1:start', 'ldl1'] }])).toEqual([])
+    expect(check([{ text: 'Atorvastatin lowered your LDL cholesterol to [value:ldl1].', evidence: ['med:s1:start', 'ldl1'] }])).toEqual([])
     // Naming the medicine without citing its entry is caught too.
-    expect(check([{ text: 'Your LDL of 130 mg/dL improved after atorvastatin.', evidence: ['ldl1'] }])).toEqual([])
-    expect(check([{ text: 'Your LDL was 130 mg/dL on 28 Nov 2026, after you started Atorvastatin on 3 Feb 2026.', evidence: ['med:s1:start', 'ldl1'] }])).toHaveLength(1)
+    expect(check([{ text: 'Your LDL of [value:ldl1] improved after atorvastatin.', evidence: ['ldl1'] }])).toEqual([])
+    expect(check([{ text: 'Your LDL was [value:ldl1] on 28 Nov 2026, after you started Atorvastatin on 3 Feb 2026.', evidence: ['med:s1:start', 'ldl1'] }])).toHaveLength(1)
     // A measurement may go up or down in words.
     expect(check([{ text: 'Your weight was 82.4 kg and increased since.', evidence: ['measure:w1'] }])).toHaveLength(1)
+  })
+
+  // Audit A58: a sentence that cites a result skipped the advice filter.
+  it('drops advice even when it cites a result; records of starting and stopping pass', () => {
+    for (const text of [
+      'You should stop taking Atorvastatin.',
+      'Stop atorvastatin now that your LDL is lower.',
+      'Your LDL was [value:ldl1], so take more fibre.',
+      'It is safe to skip your next dose.',
+      'Consider increasing your dose.',
+      'Go to the emergency room.',
+      'Your dose should be reduced.'
+    ])
+      expect(check([{ text, evidence: ['ldl1', 'med:s1:start'] }, { text: 'Your LDL was [value:ldl1].', evidence: ['ldl1'] }])).toEqual(['Your LDL was 130 mg/dL.'])
+    for (const text of ['You started Atorvastatin on 3 Feb 2026 and are still taking it.', 'Your LDL is worth discussing with your doctor.', 'Your LDL was tested after you started taking Atorvastatin.'])
+      expect(check([{ text, evidence: ['ldl1', 'med:s1:start'] }])).toEqual([text])
+    // Nothing but advice: HealthLine's own words.
+    expect(checkAnswer({ answerable: true, sentences: [{ text: 'You should stop Atorvastatin.', evidence: ['med:s1:start'] }], showResults: ['ldl1'] }, results, records, entries)).toEqual({
+      answerable: false,
+      sentences: [{ text: CANT_ADVISE, resultIds: [], entryKeys: [] }],
+      show: []
+    })
   })
 
   it('a "can\'t answer" sentence with advice or no refusal is replaced by HealthLine\'s words', () => {
@@ -521,33 +547,95 @@ describe('Ask my records: numbers belong to the cited result', () => {
         testId: 'ldl',
         testName: 'LDL cholesterol',
         unit: 'mg/dL',
-        counts: { results: 3, high: 3, low: 0, outOfRange: 3, inRange: 0 },
+        counts: { results: 5, high: 3, low: 0, outOfRange: 3, inRange: 2 },
         results: [
           { resultId: 'ldl-a', reportId: 'rep-a', collectedOn: '2025-05-02', value: '100', unit: 'mg/dL', labRange: '<130', status: 'normal', labFlag: null },
-          { resultId: 'ldl-b', reportId: 'rep-b', collectedOn: '2026-11-28', value: '120', unit: 'mg/dL', labRange: '<130', status: 'normal', labFlag: null }
+          { resultId: 'ldl-b', reportId: 'rep-b', collectedOn: '2026-11-28', value: '120', unit: 'mg/dL', labRange: '<130', status: 'normal', labFlag: null },
+          { resultId: 'ldl-c', reportId: 'rep-b', collectedOn: '2026-11-28', value: '140', unit: 'mg/dL', labRange: '<130', status: 'high', labFlag: 'H', changeFromPrevious: { by: 20, percent: 17 } }
         ]
+      },
+      {
+        testId: 'glucose',
+        testName: 'Glucose (fasting)',
+        unit: 'mmol/L',
+        counts: { results: 1, high: 0, low: 0, outOfRange: 0, inRange: 1 },
+        results: [{ resultId: 'glu-b', reportId: 'rep-b', collectedOn: '2026-11-28', value: '5.0', unit: 'mmol/L', labRange: '3.9 - 5.5', status: 'normal', labFlag: null }]
       }
     ],
     findings: [{ key: 'f1', label: 'Changed', testName: 'LDL cholesterol', appWording: 'LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', resultIds: ['ldl-a', 'ldl-b'], results: 2, months: 18 }],
     timeline: { medicines: [], entries: [] }
   }
-  const ids = new Set(['ldl-a', 'ldl-b'])
-  const keep = (text: string, evidence: string[]) => checkAnswer({ answerable: true, sentences: [{ text, evidence }], showResults: [] }, ids, recs).sentences.length === 1
+  const ids = new Set(['ldl-a', 'ldl-b', 'ldl-c', 'glu-b'])
+  const say = (text: string, evidence: string[]) => checkAnswer({ answerable: true, sentences: [{ text, evidence }], showResults: [] }, ids, recs).sentences[0]?.text ?? null
+  const keep = (text: string, evidence: string[]) => say(text, evidence) !== null
 
-  it('drops a value taken from another result of the same test', () => {
-    expect(keep('Your latest LDL cholesterol was 100 mg/dL on 28 Nov 2026.', ['ldl-b'])).toBe(false)
-    expect(keep('Your latest LDL cholesterol was 120 mg/dL on 28 Nov 2026.', ['ldl-b'])).toBe(true)
-    expect(keep('Your LDL cholesterol was 100 mg/dL on 2 May 2025 and 120 mg/dL on 28 Nov 2026.', ['ldl-a', 'ldl-b'])).toBe(true)
+  it('fills in values, units, ranges, statuses, dates and changes itself', () => {
+    expect(say('Your LDL cholesterol was [value:ldl-c] on [date:ldl-c], [status:ldl-c] of [range:ldl-c].', ['ldl-c'])).toBe('Your LDL cholesterol was 140 mg/dL on 28 Nov 2026, above the lab range of <130 mg/dL.')
+    expect(say('Your LDL cholesterol [change:ldl-c] since the previous report.', ['ldl-c'])).toBe('Your LDL cholesterol rose by 20 mg/dL (17%) since the previous report.')
+    expect(say('Your LDL was [value:ldl-a] on 2 May 2025 and [value:ldl-b] on 28 Nov 2026.', ['ldl-a', 'ldl-b'])).toBe('Your LDL was 100 mg/dL on 2 May 2025 and 120 mg/dL on 28 Nov 2026.')
+    // The same unit typed again is not doubled; another one drops the sentence.
+    expect(say('Your LDL was [value:ldl-a] mg/dL.', ['ldl-a'])).toBe('Your LDL was 100 mg/dL.')
+    expect(keep('Your LDL was [value:ldl-a] mmol/L.', ['ldl-a'])).toBe(false)
   })
 
-  it('keeps ranges, dates, counts and the app\'s own wording that are not other results\' values', () => {
-    expect(keep('It was 120 mg/dL, below the lab limit of 130.', ['ldl-b'])).toBe(true)
-    expect(keep('LDL cholesterol was tested 3 times, first on 2 May 2025.', ['ldl-b'])).toBe(true)
+  // Audit A18, the reproduced case: LDL 140 with a limit of 130.
+  it('drops a range limit, a value, a unit or a status that the model typed for this result', () => {
+    expect(keep('Your LDL cholesterol is 130, in range.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol is 130 mg/dL.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol was 120 mg/dL.', ['ldl-b'])).toBe(false)
+    expect(keep('Your LDL cholesterol is [value:ldl-c], in range.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol is [value:ldl-c], within the lab range.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol is not high.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol is normal.', ['ldl-c', 'glu-b'])).toBe(false)
+    expect(keep('Your LDL cholesterol rose by 40 mg/dL.', ['ldl-c'])).toBe(false)
+    // Even a right one: only HealthLine writes them.
+    expect(keep('Your LDL cholesterol rose by 20 mg/dL.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol is a hundred and thirty.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol fell to [value:ldl-c].', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL cholesterol rose to [value:ldl-c].', ['ldl-c'])).toBe(true)
+    expect(keep('Your LDL cholesterol is 3 times higher.', ['ldl-c'])).toBe(false)
+    // Small numbers get no free pass as a value.
+    expect(keep('Your glucose was 2.', ['glu-b'])).toBe(false)
+  })
+
+  it('a true status in words passes, for the test it is said about', () => {
+    expect(keep('Your LDL cholesterol was high.', ['ldl-c'])).toBe(true)
+    expect(keep('Your LDL cholesterol was above the lab range and your glucose was within it.', ['ldl-c', 'glu-b'])).toBe(true)
+    expect(keep('Your LDL cholesterol was high and your glucose was normal.', ['ldl-c', 'glu-b'])).toBe(true)
+    expect(keep('Your LDL cholesterol was normal and your glucose was high.', ['ldl-c', 'glu-b'])).toBe(false)
+    expect(keep('Your glucose was never above the lab range.', ['glu-b'])).toBe(true)
+  })
+
+  it("drops a value put beside another test's name, or a placeholder that points nowhere", () => {
+    expect(keep('Your LDL cholesterol was [value:glu-b].', ['glu-b', 'ldl-c'])).toBe(false)
+    expect(keep('Your glucose was [value:glu-b] and your LDL [value:ldl-c].', ['glu-b', 'ldl-c'])).toBe(true)
+    expect(keep('LDL and glucose were [value:ldl-c] and [value:glu-b].', ['glu-b', 'ldl-c'])).toBe(true)
+    expect(keep('LDL and glucose were [value:glu-b] and [value:ldl-c].', ['glu-b', 'ldl-c'])).toBe(false)
+    expect(keep('Your LDL was [value:nope].', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL was [result:ldl-c].', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL [change:ldl-a].', ['ldl-a'])).toBe(false)
+    // The date beside a value must be that result's.
+    expect(keep('Your LDL was [value:ldl-c] on 2 May 2025.', ['ldl-c'])).toBe(false)
+    expect(keep('Your LDL was [value:ldl-c] on [date:ldl-a].', ['ldl-c', 'ldl-a'])).toBe(false)
+  })
+
+  it('keeps dates, counts and the age HealthLine gave', () => {
+    expect(keep('LDL cholesterol was tested 5 times, first on 2 May 2025.', ['ldl-b'])).toBe(true)
+    expect(keep('LDL cholesterol was tested 4 times.', ['ldl-b'])).toBe(false)
+    expect(keep('LDL cholesterol was above the lab range on 3 of 5 reports.', ['ldl-b'])).toBe(true)
+    expect(keep('LDL cholesterol was above the lab range on 5 reports.', ['ldl-c'])).toBe(false)
     expect(keep('You are 42 and this result is from 28 Nov 2026.', ['ldl-b'])).toBe(true)
+    expect(keep('You are 43 and this result is from 28 Nov 2026.', ['ldl-b'])).toBe(false)
+    expect(keep('This result is from 27 Nov 2026.', ['ldl-b'])).toBe(false)
     expect(keep('LDL cholesterol rose over 18 months.', ['ldl-b'])).toBe(true)
-    // The finding's wording holds 100, but the sentence cites only the 120 result.
-    expect(keep('LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', ['ldl-b'])).toBe(false)
-    expect(keep('LDL cholesterol rose from 100 to 120 mg/dL over 18 months.', ['ldl-a', 'ldl-b'])).toBe(true)
+  })
+
+  // Audit A62: the 31st result was cut off, although the sentence cited it.
+  it('shows every cited and asked-for result, however many', () => {
+    const many = Array.from({ length: 45 }, (_x, i) => `r${i}`)
+    const input = { tests: [{ testId: 't', testName: 'Ferritin', counts: { results: 45 }, results: many.map((resultId) => ({ resultId, value: '5', unit: 'x' })) }] }
+    const out = checkAnswer({ answerable: true, sentences: [{ text: 'Ferritin was tested 45 times.', evidence: many.slice(0, 40) }], showResults: many }, new Set(many), input)
+    expect(out.show).toHaveLength(45)
   })
 })
 
@@ -582,15 +670,17 @@ describe('Ask my records: changes and report dates (1.2.0)', () => {
     const { input, rows } = buildAskInput(store, p.id, 'How much has my LDL gone up?', new Date('2026-12-14T10:00:00Z'))
     const ldl = rowsOf(input, 'ldl')
     const [first, last] = [ldl[0].resultId, ldl[ldl.length - 1].resultId]
-    const keep = (text: string, ids: string[]) =>
-      checkAnswer({ answerable: true, sentences: [{ text, evidence: ids }], showResults: [] }, new Set(rows.keys()), input).sentences.length === 1
-    expect(keep('Your LDL cholesterol went up by 20 mg/dL, from 122 mg/dL on 6 Mar 2025 to 142 mg/dL on 28 Nov 2026.', [first, last])).toBe(true)
+    const say = (text: string, ids: string[]) =>
+      checkAnswer({ answerable: true, sentences: [{ text, evidence: ids }], showResults: [] }, new Set(rows.keys()), input).sentences[0]?.text ?? null
+    expect(say(`Your LDL cholesterol [change_from_first:${last}], from [value:${first}] on 6 Mar 2025 to [value:${last}] on 28 Nov 2026.`, [first, last])).toBe(
+      'Your LDL cholesterol rose by 20 mg/dL (16%), from 122 mg/dL on 6 Mar 2025 to 142 mg/dL on 28 Nov 2026.'
+    )
     // 28 and 11 are in the cited dates, 5 is a count: none is a change HealthLine worked out.
-    expect(keep('Your LDL cholesterol went up by 28 mg/dL since 6 Mar 2025.', [first, last])).toBe(false)
-    expect(keep('Your LDL cholesterol went up by 11 mg/dL since 6 Mar 2025.', [first, last])).toBe(false)
-    // Real-API sentence (2026-12-14): HbA1c is measured in %, so its 0.1 rise is written "0.1 %".
+    expect(say('Your LDL cholesterol went up by 28 mg/dL since 6 Mar 2025.', [first, last])).toBeNull()
+    expect(say('Your LDL cholesterol went up by 11 mg/dL since 6 Mar 2025.', [first, last])).toBeNull()
+    // HbA1c is measured in %: its change is given in that unit only, not as a second percentage beside it.
     const a1c = rowsOf(input, 'hba1c').slice(-2).map((r) => r.resultId)
-    expect(keep('Between these two reports, HbA1c went up by 0.1 %, which is a change of 2 percent.', a1c)).toBe(true)
+    expect(say(`Between these two reports, HbA1c [change:${a1c[1]}].`, a1c)).toBe('Between these two reports, HbA1c rose by 0.1 %.')
   })
 
   it('withoutRecordDates removes only the given days, written as dates', () => {
@@ -637,5 +727,117 @@ describe('Ask my records: percentages as the screens show them (1.2.0)', () => {
     expect(changeInput({ abs: 0.2, pct: 0.44 })).toEqual({ by: 0.2, percent: 0.4 })
     expect(changeInput({ abs: 0, pct: 0 })).toEqual({ by: 0, percent: 0 })
     expect(changeInput({ abs: 3, pct: null })).toEqual({ by: 3 })
+  })
+})
+
+describe('Audit fixes: stale and deleted data, dates and size', () => {
+  /** Runs `during` while the model is "answering", then answers like the stand-in. */
+  const slow = (during: () => void): AiModelProvider => {
+    const inner = new StandInProvider()
+    return {
+      kind: inner.kind,
+      model: inner.model,
+      status: () => inner.status(),
+      generate: async (req) => {
+        during()
+        return inner.generate(req)
+      }
+    }
+  }
+
+  // Audit A59
+  it('does not add doctor questions written from results that changed meanwhile', async () => {
+    const p = ensureDemoProfile(store)
+    const key = buildFindings(store, p.id).findings[0].key
+    const res = await createAiService(store, { provider: slow(() => store.markAiOutdated(p.id)) }).suggestQuestions(p.id, [key])
+    expect(res).toMatchObject({ kind: 'failed', status: { message: expect.stringMatching(/results changed while/) } })
+    expect(listQuestions(store, p.id)).toHaveLength(0)
+  })
+
+  // Audit A60
+  it('deleting a report removes every saved AI output built on its values, and keeps the others', async () => {
+    const p = ensureDemoProfile(store)
+    const other = store.createProfile({ name: 'Other', dateOfBirth: '1990-01-01', sex: 'male' })
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    const all = store.confirmedResults(p.id)
+    const gone = all[all.length - 1].reportId
+    expect((await ai.ask(p.id, 'Which tests were flagged more than once?')).kind).toBe('ok')
+    expect((await ai.reviewHistory(p.id)).kind).toBe('ok')
+    const base = { kind: ASK_KIND, text: '{"question":"Q?"}', model: 'm', input: null, evidence: [] }
+    const unrelated = store.saveAiOutput({ ...base, profileId: p.id })
+    const theirs = store.saveAiOutput({ ...base, profileId: other.id })
+    const citing = store.saveAiOutput({ ...base, profileId: p.id, evidence: [{ label: 'x', resultIds: [all.find((r) => r.reportId === gone)!.id] }] })
+    store.deleteConfirmedReport(gone)
+    expect(store.listAiOutputs(p.id, ASK_KIND).map((o) => o.id)).toEqual([unrelated])
+    expect(store.getAiOutput(citing)).toBeNull()
+    expect(store.getAiOutput(theirs)).not.toBeNull()
+    for (const kind of [REVIEW_KIND, ASK_KIND]) for (const o of store.listAiOutputs(p.id, kind)) expect(o.inputJson).not.toContain(gone)
+  })
+
+  it('an answer or review being written while a report is deleted is not saved', async () => {
+    const p = ensureDemoProfile(store)
+    const reports = () => [...new Set(store.confirmedResults(p.id).map((r) => r.reportId))]
+    const ai = createAiService(store, { provider: slow(() => void store.deleteConfirmedReport(reports()[0])) })
+    expect((await ai.ask(p.id, 'Which tests were flagged more than once?')).kind).toBe('failed')
+    expect((await ai.reviewHistory(p.id)).kind).toBe('failed')
+    expect(store.listAiOutputs(p.id, ASK_KIND)).toEqual([])
+    expect(store.latestAiOutput(p.id, REVIEW_KIND)).toBeNull()
+  })
+
+  // Audit A63: 00:30 on 14 December here, whatever the time zone, is the 14th.
+  it("today is the computer's own day, just after midnight and just before", () => {
+    const p = ensureDemoProfile(store)
+    for (const at of [new Date(2026, 11, 14, 0, 30), new Date(2026, 11, 14, 23, 30)]) {
+      expect(buildAskInput(store, p.id, 'Q?', at).input.today).toBe('2026-12-14')
+      expect(buildReviewInput(store, p.id, at).input.today).toBe('2026-12-14')
+    }
+  })
+
+  // Audit A62
+  it('a range of counts goes out, and into the table, with its corrected unit', () => {
+    const p = store.createProfile({ name: 'P', dateOfBirth: '1990-01-01', sex: 'female' })
+    const r = store.createReport({ profileId: p.id, labName: 'Lab', collectedAt: '2026-01-05T08:00:00', status: 'pending_review', sourceKind: 'pdf' })
+    const id = store.addResult({
+      reportId: r, testId: 'urine-wbc', reportedName: 'WBC', reportedText: '2 - 4', value: null, qualitative: '2 - 4', unit: '/HPF', refText: '0 - 5', refLow: 0, refHigh: 5, status: 'pending',
+      review: { printedUnit: '/LPF', printedRef: '0 - 5' } as never
+    })
+    store.confirmReport(r)
+    const built = buildAskInput(store, p.id, 'Q?', new Date('2026-12-14T10:00:00Z'))
+    const sent = (built.input.tests as { results: { resultId: string; unit: string }[] }[]).flatMap((t) => t.results).find((x) => x.resultId === id)!
+    expect(sent.unit).toBe('/HPF')
+    expect(built.rows.get(id)).toMatchObject({ text: '2 - 4', unit: '/HPF' })
+  })
+
+  // Audit A64
+  it('reads each test once per question, and leaves out the oldest results of a request that is too long', () => {
+    const p = ensureDemoProfile(store)
+    const at = new Date('2026-12-14T10:00:00Z')
+    const reads: string[] = []
+    const real = store.confirmedResults.bind(store)
+    store.confirmedResults = (profileId, testId) => {
+      reads.push(testId ?? 'all')
+      return real(profileId, testId)
+    }
+    const whole = buildAskInput(store, p.id, 'Q?', at)
+    expect(reads.length).toBe(new Set(reads).size)
+    expect(whole).toMatchObject({ leftOut: 0, tooLong: false })
+
+    const size = JSON.stringify(whole.input).length
+    // 40 more results of one test make it too long; the newest stay.
+    const r0 = store.confirmedResults(p.id).find((x) => x.testId === 'ferritin')!
+    for (let i = 0; i < 40; i++) {
+      const rep = store.createReport({ profileId: p.id, labName: 'Lab', collectedAt: `20${10 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-01T08:00:00`, status: 'pending_review', sourceKind: 'manual' })
+      store.addResult({ reportId: rep, testId: 'ferritin', reportedName: 'Ferritin', reportedText: '100', value: 100, unit: r0.unit, status: 'pending' })
+      store.confirmReport(rep)
+    }
+    const long = buildAskInput(store, p.id, 'Q?', at, [], size + 9000)
+    expect(long.tooLong).toBe(false)
+    expect(long.leftOut).toBeGreaterThan(0)
+    const fer = (long.input.tests as { testId: string; olderResultsLeftOut?: number; results: { resultId: string; collectedOn: string }[] }[]).find((t) => t.testId === 'ferritin')!
+    expect(fer.olderResultsLeftOut).toBe(45 - fer.results.length)
+    expect(fer.results.at(-1)!.collectedOn).toBe('2026-11-28')
+    // What was left out can't be cited or counted as looked at.
+    expect([...long.rows.keys()].filter((id) => real(p.id, 'ferritin').some((r) => r.id === id)).sort()).toEqual(fer.results.map((r) => r.resultId).sort())
+    expect(buildAskInput(store, p.id, 'Q?', at, [], 100).tooLong).toBe(true)
   })
 })

@@ -1,7 +1,7 @@
 // Where the API key lives. The key never leaves the main process and is never written to a file, a log or argv.
 // Windows: Windows Credential Manager through the Win32 credential API (CredWriteW/CredReadW/CredDeleteW),
 // called from a PowerShell child process with Add-Type P/Invoke, so no native Node module is needed.
-import { spawn } from 'node:child_process'
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 
 export interface CredentialStore {
   get(): Promise<string | null>
@@ -163,14 +163,16 @@ interface PsResult {
   stderr: string
 }
 
-function runPowerShell(script: string, stdin: string | null, timeoutMs: number): Promise<PsResult> {
+/** Starts the helper process; tests replace it with a fake one. */
+export type StartHelper = (command: string, args: string[]) => ChildProcessWithoutNullStreams
+const startHelper: StartHelper = (command, args) => spawn(command, args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+
+function runPowerShell(start: StartHelper, script: string, stdin: string | null, timeoutMs: number): Promise<PsResult> {
   return new Promise((resolve, reject) => {
     // -EncodedCommand keeps the script out of quoting trouble; the secret is never in argv.
     const encoded = Buffer.from(script, 'utf16le').toString('base64')
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded], {
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe']
-    })
+    const child = start('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded])
+    let undelivered = false
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => {
@@ -187,7 +189,14 @@ function runPowerShell(script: string, stdin: string | null, timeoutMs: number):
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      resolve({ code, stdout, stderr })
+      // The helper stopped before it had read what was sent: never a success, whatever its exit code says.
+      if (undelivered && code === 0) reject(new Error('Windows Credential Manager closed too early.'))
+      else resolve({ code, stdout, stderr })
+    })
+    // Without this, a helper that stops early (blocked by Windows, say) would crash HealthLine with an unhandled
+    // write error (audit V6). 'close' follows and reports the failure.
+    child.stdin.on('error', () => {
+      undelivered = stdin !== null
     })
     child.stdin.end(stdin ?? '', 'utf8')
   })
@@ -197,23 +206,24 @@ function runPowerShell(script: string, stdin: string | null, timeoutMs: number):
 export class WindowsCredentialStore implements CredentialStore {
   constructor(
     private readonly target: string = DEFAULT_CREDENTIAL_TARGET,
-    private readonly timeoutMs = 30_000
+    private readonly timeoutMs = 30_000,
+    private readonly start: StartHelper = startHelper
   ) {}
 
   async get(): Promise<string | null> {
-    const r = await runPowerShell(psScript('get', this.target), null, this.timeoutMs)
+    const r = await runPowerShell(this.start, psScript('get', this.target), null, this.timeoutMs)
     if (r.code === 2) return null
     if (r.code !== 0) throw new Error('Could not read the key from Windows Credential Manager.')
     return r.stdout
   }
 
   async set(secret: string): Promise<void> {
-    const r = await runPowerShell(psScript('set', this.target), secret, this.timeoutMs)
+    const r = await runPowerShell(this.start, psScript('set', this.target), secret, this.timeoutMs)
     if (r.code !== 0) throw new Error('Could not save the key in Windows Credential Manager.')
   }
 
   async clear(): Promise<void> {
-    const r = await runPowerShell(psScript('clear', this.target), null, this.timeoutMs)
+    const r = await runPowerShell(this.start, psScript('clear', this.target), null, this.timeoutMs)
     if (r.code !== 0) throw new Error('Could not remove the key from Windows Credential Manager.')
   }
 }

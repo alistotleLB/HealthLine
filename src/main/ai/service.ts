@@ -8,8 +8,8 @@ import { buildSummaryInput } from './input'
 import { SUMMARY_OUTPUT_SCHEMA, SUMMARY_SYSTEM_PROMPT } from './prompt'
 import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, OLD_DEFAULT_MODELS, StandInProvider } from './providers'
 import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
-import { numbersAllowed, recordNumbers } from './guard'
-import { createStage5 } from './stage5-service'
+import { fillAndCheck, givesAdvice, Records } from './result-tokens'
+import { createStage5, REPORT_DELETED } from './stage5-service'
 
 export type AiService = HealthlineApi['ai'] & {
   /** The model provider chosen in Settings (main process only; used by the AI vision cross-check). */
@@ -45,50 +45,82 @@ interface Claim {
   resultIds: string[]
 }
 
-/**
- * Per result id, the parts of a report summary input a sentence citing it may take numbers from (audit A12): the
- * result's own row (value, unit, lab range, printed value), its test's name, unit and the app's calculations on that
- * test (change, rate, pattern, count out of range), values the app calculated from it, and its critical flag. Never
- * another result's value: "Your latest LDL was 100" citing the 120 result is dropped.
- */
-function claimScopes(input: unknown): { base: unknown; scope: Map<string, unknown[]> } {
-  const o = (input ?? {}) as Record<string, unknown>
-  const scope = new Map<string, unknown[]>()
-  const add = (id: unknown, part: unknown): void => {
-    if (typeof id !== 'string') return
-    const list = scope.get(id) ?? []
-    list.push(part)
-    scope.set(id, list)
+type Json = Record<string, unknown>
+const list = (v: unknown): Json[] => (Array.isArray(v) ? (v as unknown[]).filter((x): x is Json => !!x && typeof x === 'object') : [])
+const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null)
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/** What a report summary may point to and say, from the model's exact input (result-tokens.ts, audit A12 and A18). */
+function summaryRecords(input: unknown): Records {
+  const o = (input ?? {}) as Json
+  const rec = new Records()
+  const report = (o.report ?? {}) as Json
+  rec.addDay(report.collectedOn)
+  for (const r of list(o.reports)) rec.addDay(r.collectedOn)
+  rec.ageYears = num((o.person as Json | undefined)?.ageYears)
+  const valueOf = (r: Json): string | null => (num(r.value) === null ? (str(r.qualitative) ?? str(r.text)) : `${str(r.comparator) ?? ''}${r.value}`)
+  for (const r of list(o.results)) {
+    const test = str(r.testId) ?? str(r.testName) ?? ''
+    rec.addName(r.testName, test)
+    rec.addName(r.reportedName, test)
+    const range = str(r.refText)
+    const unit = str(r.unit)
+    rec.addFact(r.resultId, {
+      test,
+      value: valueOf(r),
+      unit,
+      range: range && unit && !/[\p{L}%]/u.test(range) ? `${range} ${unit}` : range,
+      status: r.partlyOutside === 'above the lab range' ? 'partly high' : r.partlyOutside === 'below the lab range' ? 'partly low' : str(r.status),
+      day: str(report.collectedOn),
+      flag: str(r.labFlag)
+    })
   }
-  const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? (v as Record<string, unknown>[]) : [])
-  for (const r of list(o.results)) add(r.resultId, r)
   for (const h of list(o.history)) {
-    const { points, notCompared, ...meta } = h
-    for (const p of [...list(points), ...list(notCompared)]) {
-      add(p.resultId, meta)
-      add(p.resultId, p)
+    const test = str(h.testId) ?? str(h.testName) ?? ''
+    rec.addName(h.testName, test)
+    for (const p of [...list(h.points), ...list(h.notCompared)])
+      if (typeof p.resultId === 'string' && !rec.facts.has(p.resultId))
+        rec.addFact(p.resultId, { test, value: valueOf(p), unit: str(p.unit), range: null, status: str(p.status), day: str(p.collectedOn) })
+    const calc = (h.calculated ?? {}) as Json
+    const pattern = (calc.pattern ?? {}) as Json
+    for (const n of [list(h.points).length, pattern.n, pattern.months, pattern.monthsApart]) rec.addCount(test, n)
+    rec.addCount(test, calc.outOfRangeCount, 'out')
+    // The app's change and rate end at this report's own result of the test.
+    const change = calc.changeFromPrevious as Json | null | undefined
+    const rate = (calc.rate ?? {}) as Json
+    for (const r of list(o.results)) {
+      const fact = typeof r.resultId === 'string' ? rec.facts.get(r.resultId) : undefined
+      if (!fact || fact.test !== test) continue
+      const by = num(change?.abs)
+      if (by !== null && change?.previousResultId !== r.resultId) fact.change = { by, percent: num(change?.pct), unit: str(change?.unit) }
+      const perYear = rate.status === 'ok' ? num(rate.perYear) : null
+      if (perYear !== null) fact.rate = { perYear, unit: str(rate.unit) }
     }
   }
-  for (const c of list(o.calculated)) for (const id of Array.isArray(c.basedOnResultIds) ? c.basedOnResultIds : []) add(id, c)
-  for (const f of list(o.criticalFlags)) add(f.resultId, f)
-  // Any sentence may use the person's age and the report dates.
-  return { base: { person: o.person, report: o.report, reports: o.reports }, scope }
+  for (const c of list(o.calculated)) {
+    const basedOn = Array.isArray(c.basedOnResultIds) ? c.basedOnResultIds.filter((x): x is string => typeof x === 'string') : []
+    // Its own "test", so a printed eGFR and the calculated one are never taken for each other.
+    const test = `calculated:${String(c.id)}`
+    rec.addName(c.name, test)
+    if (str(c.formula)) rec.fixedTexts.add(c.formula as string)
+    if (typeof c.id === 'string' && !rec.facts.has(c.id)) rec.addFact(c.id, { test, value: valueOf(c), unit: str(c.unit), range: null, status: null, day: str(report.collectedOn), basedOn })
+  }
+  return rec
 }
 
-/** Keeps only well-formed sentences whose every cited id is in the input. Sentences without evidence are dropped. */
-export function checkClaims(json: unknown, validIds: Set<string>, input?: unknown): Claim[] {
-  // Stage 5: a sentence whose numbers do not all belong to what it cites is dropped (guard.ts, audit A12).
-  const scopes = input === undefined ? null : claimScopes(input)
-  const list = (json as { sentences?: unknown })?.sentences
-  if (!Array.isArray(list)) return []
+/** Keeps only sentences whose every cited id is in the input, whose placeholders, numbers and statuses hold for what
+ *  they cite, and that give no advice (audit A58). Sentences without evidence are dropped. */
+export function checkClaims(json: unknown, validIds: Set<string>, input: unknown): Claim[] {
+  const rec = summaryRecords(input)
   const out: Claim[] = []
-  for (const s of list) {
-    const text = typeof (s as { text?: unknown })?.text === 'string' ? (s as { text: string }).text.trim() : ''
-    const ev = (s as { evidence?: unknown })?.evidence
-    if (!text || text.length > MAX_SENTENCE || !Array.isArray(ev) || ev.length === 0) continue
+  for (const s of list((json as { sentences?: unknown } | null)?.sentences)) {
+    const text = typeof s.text === 'string' ? s.text.trim() : ''
+    const ev = s.evidence
+    if (!text || !Array.isArray(ev) || ev.length === 0) continue
     if (!ev.every((id) => typeof id === 'string' && validIds.has(id))) continue
-    if (scopes && !numbersAllowed(text, recordNumbers([scopes.base, ...(ev as string[]).flatMap((id) => scopes.scope.get(id) ?? [])]))) continue
-    out.push({ text, resultIds: [...new Set(ev as string[])] })
+    if (givesAdvice(text)) continue
+    const checked = fillAndCheck(text, [...new Set(ev as string[])], rec, (id) => validIds.has(id))
+    if (checked && checked.text.length <= MAX_SENTENCE) out.push({ text: checked.text, resultIds: checked.ids })
   }
   return out
 }
@@ -147,6 +179,7 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
     // Noted before the input is built: if the profile's confirmed data changes while the model answers,
     // the summary is saved as outdated instead of looking current.
     const version = store.aiDataVersion(profileId)
+    const deletions = store.reportDeletions(profileId)
     const built = buildSummaryInput(store, profileId, reportId)
     if (built.kind === 'error') return { kind: 'failed', status: { state: 'unavailable', message: built.message } }
     const { input, resultIds } = built
@@ -159,12 +192,16 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
     }
     lastFailure = null
 
+    // A summary holding a report deleted meanwhile must not be stored (audit A60).
+    if (store.reportDeletions(profileId) !== deletions) return { kind: 'failed', status: { state: 'unavailable', message: REPORT_DELETED } }
+
     const claims = checkClaims(res.json, resultIds, input)
-    // A critical flag or urgent mark from the lab stays prominent even if the model left it out.
-    const cited = new Set(claims.flatMap((c) => c.resultIds))
-    const missing = input.criticalFlags.filter((c) => !cited.has(c.resultId))
-    const urgent: Claim[] = missing.map((c) => ({ text: `The lab marked ${c.testName} with the flag "${c.flag}" on this report.`, resultIds: [c.resultId] }))
-    const all = [...urgent, ...claims]
+    // A critical flag or urgent mark from the lab always comes first, in HealthLine's own words: the model citing the
+    // result does not mean it mentioned the flag (audit A56). Its own sentence saying only that is not repeated.
+    const urgent: Claim[] = input.criticalFlags.map((c) => ({ text: `The lab marked ${c.testName} with the flag "${c.flag}" on this report.`, resultIds: [c.resultId] }))
+    const repeats = (c: Claim): boolean =>
+      input.criticalFlags.some((f) => c.resultIds.length === 1 && c.resultIds[0] === f.resultId && /^The lab marked [^.]{1,120} flag ["\u201c][^"\u201d]*["\u201d](?: on this report)?\.$/i.test(c.text))
+    const all = [...urgent, ...claims.filter((c) => !repeats(c))]
     if (claims.length === 0)
       return { kind: 'failed', status: { state: 'unavailable', message: 'The AI answer had no statements backed by your results. Try again.' } }
 

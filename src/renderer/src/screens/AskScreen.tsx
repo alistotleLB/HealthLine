@@ -3,24 +3,20 @@
 // the results each sentence rests on, and a table of exact values built by HealthLine (never typed by the model).
 // A follow-up carries the conversation's last answers so "and the year before?" makes sense. The conversation stays
 // while the app is open (per profile); "New conversation" starts over and earlier answers stay listed when empty.
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
 import { Check, Plus, RefreshCw, Settings } from 'lucide-react'
 import type { AiStatus, AskAnswer, Profile } from '../../../shared/types'
 import { getApi } from '../api'
 import { StatusPill } from '../components/StatusPill'
+import { Conversations, canTryAi, refreshed, type Turn } from '../lib/conversations'
 import { errorText } from '../lib/errors'
 import '../styles/ask.css'
 import { fmtDate, fmtValue, plural, rangeText, unitLabel } from '../lib/format'
 import { KIND_ICON, KIND_LABEL } from '../lib/timelineKinds'
 import { fmtDay } from '../../../core/days'
 
-type Turn =
-  | { key: string; question: string; state: 'asking' }
-  | { key: string; question: string; state: 'failed'; message: string }
-  | { key: string; question: string; state: 'answered'; answer: AskAnswer; added?: boolean; addError?: string }
-
 /** Conversations survive moving between screens while the app is open, one per profile. */
-const conversations = new Map<string, Turn[]>()
+const conversations = new Conversations()
 
 const SUGGESTED = ['Which tests were flagged more than once?', 'What changed since my last report?', 'Which results are outside the lab range now?']
 const MAX_QUESTION = 500
@@ -31,7 +27,7 @@ type Basis = { results: number; lastOn: string | null; entries: number }
 
 export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: Profile | null; onOpenVisit: () => void; onOpenSettings: () => void }) {
   const profileId = profile?.id ?? null
-  const [turns, setTurnsState] = useState<Turn[]>(() => (profileId ? (conversations.get(profileId) ?? []) : []))
+  const turns = useSyncExternalStore(conversations.subscribe, () => conversations.get(profileId))
   const [status, setStatus] = useState<AiStatus | null>(null)
   const [earlier, setEarlier] = useState<AskAnswer[]>([])
   const [basis, setBasis] = useState<Basis | null>(null)
@@ -42,11 +38,7 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
 
   const setTurns = useCallback(
     (update: (prev: Turn[]) => Turn[]) => {
-      setTurnsState((prev) => {
-        const next = update(prev)
-        if (profileId) conversations.set(profileId, next)
-        return next
-      })
+      if (profileId) conversations.update(profileId, update)
     },
     [profileId]
   )
@@ -56,15 +48,12 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
     try {
       const api = await getApi()
       // The conversation's own answer ids go along, so answers older than the newest 20 are refreshed too.
-      const shown = (conversations.get(profileId) ?? []).flatMap((t) => (t.state === 'answered' ? [t.answer.id] : []))
+      const shown = conversations.get(profileId).flatMap((t) => (t.state === 'answered' ? [t.answer.id] : []))
       const [s, history, review, timeline] = await Promise.all([api.ai.status(), api.ai.askHistory(profileId, shown), api.history.review(profileId), api.timeline.get(profileId)])
       setStatus(s)
       setEarlier(history.slice(0, 20))
       // Answers kept in this conversation pick up "outdated" when the records changed while away from this screen.
-      const fresh = new Map(history.map((h) => [h.id, h.outdated]))
-      setTurns((prev) =>
-        prev.map((t) => (t.state === 'answered' && fresh.has(t.answer.id) && fresh.get(t.answer.id) !== t.answer.outdated ? { ...t, answer: { ...t.answer, outdated: fresh.get(t.answer.id)! } } : t))
-      )
+      setTurns((prev) => refreshed(prev, shown, history))
       setBasis({ results: review.basedOn.results, lastOn: review.basedOn.lastOn, entries: timeline.entries.filter((e) => e.kind !== 'lab_report').length })
     } catch (e) {
       setStatus({ state: 'unavailable', message: `Couldn't check the AI settings. ${errorText(e)}` })
@@ -93,7 +82,8 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
       setTurns((prev) =>
         prev.map((t) => (t.key !== key ? t : res.kind === 'ok' ? { key, question: q, state: 'answered', answer: res.answer } : { key, question: q, state: 'failed', message: ('message' in res.status ? res.status.message : 'The AI could not answer. Try again.') }))
       )
-      if (res.kind === 'failed' && res.status.state === 'off') setStatus(res.status)
+      // The line under the box follows the newest call: gone once one works, switched to "off" without a key.
+      if (res.kind === 'ok' || res.status.state === 'off') setStatus(res.kind === 'ok' ? await api.ai.status() : res.status)
     } catch (e) {
       setTurns((prev) => prev.map((t) => (t.key === key ? { key, question: q, state: 'failed', message: errorText(e) } : t)))
     }
@@ -163,7 +153,7 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
                 <ul className="ask-suggested" aria-label="Suggested questions">
                   {SUGGESTED.map((s) => (
                     <li key={s}>
-                      <button type="button" className="ask-suggestion" onClick={() => void ask(s)} disabled={busy || status?.state !== 'ready'}>
+                      <button type="button" className="ask-suggestion" onClick={() => void ask(s)} disabled={busy || !canTryAi(status)}>
                         {s}
                       </button>
                     </li>
@@ -256,7 +246,7 @@ export function AskScreen({ profile, onOpenVisit, onOpenSettings }: { profile: P
                     }
                   }}
                 />
-                <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim() || noRecords || status?.state !== 'ready'}>
+                <button type="submit" className="btn btn-primary" disabled={busy || !draft.trim() || noRecords || !canTryAi(status)}>
                   {busy ? 'Answering…' : 'Ask'}
                 </button>
               </form>
@@ -361,7 +351,7 @@ function Answer({
                         type="button"
                         className={selected === sel(r.resultId) ? 'ask-chip is-selected' : 'ask-chip'}
                         aria-pressed={selected === sel(r.resultId)}
-                        aria-label={`${r.testName}, ${fmtDate(r.collectedAt)}, ${valueOf(r)} ${unitLabel(r.measure?.unit)}. Show in the table.`}
+                        aria-label={`${r.testName}, ${fmtDate(r.collectedAt)}, ${valueOf(r)} ${unitLabel(r.measure?.unit ?? r.unit)}. Show in the table.`}
                         onClick={() => pick(r.resultId)}
                       >
                         {fmtDate(r.collectedAt)} · {valueOf(r)}
@@ -374,6 +364,7 @@ function Answer({
           )
         })}
         {!a.answerable && add}
+        {!!a.olderLeftOut && <p className="caption">Your records are very long, so {plural(a.olderLeftOut, 'older entry was', 'older results and entries were')} not looked at.</p>}
         <p className="caption">
           {a.model}, {fmtDate(a.createdAt)}.
         </p>
@@ -406,7 +397,7 @@ function Answer({
                   <td>{r.testName}</td>
                   <td>{fmtDate(r.collectedAt)}</td>
                   <td className="num">
-                    <span className="ask-value">{valueOf(r)}</span> <span className="unit">{unitLabel(r.measure?.unit)}</span>
+                    <span className="ask-value">{valueOf(r)}</span> <span className="unit">{unitLabel(r.measure?.unit ?? r.unit)}</span>
                   </td>
                   <td>{r.ref ? rangeText(r.ref) : '–'}</td>
                   <td>

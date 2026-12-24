@@ -1277,6 +1277,26 @@ export class Store {
     }
   }
 
+  /** How many reports of this profile were deleted since HealthLine started: an AI answer being written across a
+   *  deletion holds the deleted values and must not be saved (audit A60). */
+  reportDeletions(profileId: string): number {
+    return this.aiVersions.get(`${profileId}\u0000deleted reports`) ?? 0
+  }
+
+  /** Every saved AI output (summaries of other reports, reviews, questions, Ask answers) that was built on this
+   *  report's results goes with it, so neither HealthLine nor later backups keep the values (audit A60). */
+  private deleteAiOutputsUsing(report: StoredReport): void {
+    const ids = [report.id, ...(this.db.prepare('SELECT id FROM results WHERE report_id = ?').all(report.id) as Row[]).map((r) => String(r.id))]
+    const outputs = this.db.prepare('SELECT id, report_id, text, input_json, evidence_json FROM ai_outputs WHERE profile_id = ?').all(report.profileId) as Row[]
+    const del = this.db.prepare('DELETE FROM ai_outputs WHERE id = ?')
+    for (const o of outputs) {
+      const saved = `${String(o.input_json)}\n${String(o.evidence_json)}\n${String(o.text)}`
+      if (o.report_id === report.id || ids.some((id) => saved.includes(id))) del.run(String(o.id))
+    }
+    const key = `${report.profileId}\u0000deleted reports`
+    this.aiVersions.set(key, (this.aiVersions.get(key) ?? 0) + 1)
+  }
+
   /** Newest outputs of a kind first (Stage 5: Ask my records history). */
   listAiOutputs(profileId: string, kind: string, limit = 20): StoredAiOutput[] {
     const rows = this.db.prepare('SELECT id FROM ai_outputs WHERE profile_id = ? AND kind = ? ORDER BY created_at DESC LIMIT ?').all(profileId, kind, limit) as Row[]
@@ -1576,8 +1596,7 @@ export class Store {
       )
       this.restoreAfterDelete(report)
       this.keepFamilyLinked(report)
-      // Saved AI explanations of this report hold its values: they go with it, so later backups no longer carry them.
-      this.db.prepare('DELETE FROM ai_outputs WHERE report_id = ?').run(reportId)
+      this.deleteAiOutputsUsing(report)
       this.db.prepare("DELETE FROM document_links WHERE target_type = 'report' AND target_id = ?").run(reportId)
       this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
       this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)

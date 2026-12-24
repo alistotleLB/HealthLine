@@ -29,6 +29,9 @@ import type { ModelRequest, ModelResponse } from './types'
 
 type Call = (req: ModelRequest) => Promise<ModelResponse>
 
+/** Said instead of saving an answer that holds values of a report deleted while the model was writing (audit A60). */
+export const REPORT_DELETED = 'A report was deleted while the AI was writing, so its answer was not kept. Try again.'
+
 const failed = (message: string) => ({ state: 'unavailable' as const, message })
 
 /** Findings worded by HealthLine, with the newest AI wording laid over the findings it still matches. */
@@ -56,10 +59,12 @@ function toAnswer(o: StoredAiOutput): AskAnswer {
 export function createStage5(store: Store, call: Call, now: () => Date) {
   async function reviewHistory(profileId: string): Promise<HistoryReviewResult> {
     const version = store.aiDataVersion(profileId)
+    const deletions = store.reportDeletions(profileId)
     const { input, findings } = buildReviewInput(store, profileId, now())
     if (findings.length === 0) return { kind: 'ok', review: historyReview(store, profileId) }
     const res = await call({ system: REVIEW_SYSTEM_PROMPT, user: JSON.stringify(input), input, schema: REVIEW_OUTPUT_SCHEMA })
     if (res.kind === 'failed') return res
+    if (store.reportDeletions(profileId) !== deletions) return { kind: 'failed', status: failed(REPORT_DELETED) }
     const items = checkReview(res.json, findings, input)
     if (items.length === 0) return { kind: 'failed', status: failed('The AI answer had no wording HealthLine could check against your results. Try again.') }
     const byKey = new Map(findings.map((f) => [f.key, f]))
@@ -79,10 +84,15 @@ export function createStage5(store: Store, call: Call, now: () => Date) {
   async function suggestQuestions(profileId: string, findingKeys: unknown): Promise<QuestionsResult> {
     const keys = Array.isArray(findingKeys) ? findingKeys.filter((k): k is string => typeof k === 'string').slice(0, 20) : []
     if (keys.length === 0) throw new Error('Choose at least one finding first.')
+    const version = store.aiDataVersion(profileId)
     const built = buildQuestionsInput(store, profileId, keys, now())
     if ('error' in built) return { kind: 'failed', status: failed(built.error), questions: listQuestions(store, profileId) }
     const res = await call({ system: QUESTIONS_SYSTEM_PROMPT, user: JSON.stringify(built.input), input: built.input, schema: QUESTIONS_OUTPUT_SCHEMA })
     if (res.kind === 'failed') return { ...res, questions: listQuestions(store, profileId) }
+    // The drafts go straight into the person's list, where nothing marks them as outdated: from changed results they
+    // are not added at all (audit A59).
+    if (store.aiDataVersion(profileId) !== version)
+      return { kind: 'failed', status: failed('Your results changed while the AI was writing, so its questions were not added. Try again.'), questions: listQuestions(store, profileId) }
     const drafts = checkQuestions(res.json, built.chosen, built.input)
     if (drafts.length === 0)
       return { kind: 'failed', status: failed('The AI drafts used numbers HealthLine could not check against your results. Try again, or write the question yourself.'), questions: listQuestions(store, profileId) }
@@ -116,11 +126,15 @@ export function createStage5(store: Store, call: Call, now: () => Date) {
   async function ask(profileId: string, question: unknown, earlierIds?: unknown): Promise<AskResult> {
     const q = cleanQuestion(question)
     const version = store.aiDataVersion(profileId, ASK_KIND)
+    const deletions = store.reportDeletions(profileId)
     const built = buildAskInput(store, profileId, q, now(), earlierExchanges(profileId, earlierIds))
     if (built.resultCount === 0 && built.entries.size === 0)
       return { kind: 'failed', status: failed('There is nothing in your records to ask about yet. Import and confirm a report, or add to your timeline, first.') }
-    const res = await call({ system: ASK_SYSTEM_PROMPT, user: JSON.stringify(built.input), input: built.input, schema: ASK_OUTPUT_SCHEMA, maxTokens: 2000 })
+    if (built.tooLong) return { kind: 'failed', status: failed('Your records are too long to send with one question. Everything else in HealthLine works as usual.') }
+    // No smaller output limit here: the model's thinking counts towards it, and an answer cut short is lost.
+    const res = await call({ system: ASK_SYSTEM_PROMPT, user: JSON.stringify(built.input), input: built.input, schema: ASK_OUTPUT_SCHEMA })
     if (res.kind === 'failed') return res
+    if (store.reportDeletions(profileId) !== deletions) return { kind: 'failed', status: failed(REPORT_DELETED) }
     const checked = checkAnswer(res.json, new Set(built.rows.keys()), built.input, new Set(built.entries.keys()))
     if (checked.sentences.length === 0) return { kind: 'failed', status: failed('The AI answer had no statements backed by your records. Try asking another way.') }
     const body: Omit<AskAnswer, 'id' | 'model' | 'createdAt' | 'outdated'> = {
@@ -130,6 +144,7 @@ export function createStage5(store: Store, call: Call, now: () => Date) {
       answerable: checked.answerable,
       basedOnResults: built.resultCount,
       basedOnEntries: built.entries.size,
+      ...(built.leftOut ? { olderLeftOut: built.leftOut } : {}),
       entries: [...new Set(checked.sentences.flatMap((x) => x.entryKeys))].map((k) => built.entries.get(k)!).filter(Boolean)
     }
     const createdAt = now().toISOString()

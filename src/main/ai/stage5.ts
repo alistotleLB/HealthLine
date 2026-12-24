@@ -1,8 +1,10 @@
 // Stage 5 AI features: "Review my history" wording, "Ask my records" and "Questions for my doctor" drafts.
 // Each builds the exact input the model gets (confirmed results, HealthLine's calculations and findings, age and
 // sex; never a name), a fixed prompt, an answer schema, and a checker that drops anything not backed by the input:
-// unknown ids, unknown finding keys, and numbers that do not appear in the input (guard.ts).
+// unknown ids, unknown finding keys, and anything result-tokens.ts can't confirm. The model points to a result with a
+// placeholder and HealthLine fills in its value, unit, range, status and change (audit A18).
 import { ageOn } from '../../core/calc'
+import { localToday } from '../../core/days'
 import type { AskAnswer, AskEntry, HistoryFinding, Sex, TimelineView } from '../../shared/types'
 import type { Store } from '../db/store'
 import { buildFindings, humanDate, valueText } from '../services/findings'
@@ -10,27 +12,31 @@ import { CALC_PREFIX, deriveAll } from '../services/derived'
 import { buildTestHistory } from '../services/history'
 import { baselineChange } from '../services/insight'
 import { buildTimeline } from '../services/timeline'
-import { allowedNumbers, findingNumbers, numbersAllowed, recordNumbers } from './guard'
+import { allowedNumbers, numbersAllowed } from './guard'
+import { fillAndCheck, givesAdvice, PLACEHOLDER_RULES, Records, roundPercent, type FactChange } from './result-tokens'
 
 export const REVIEW_SCHEMA = 'healthline.ai.history_review'
 export const ASK_SCHEMA = 'healthline.ai.ask'
 export const QUESTIONS_SCHEMA = 'healthline.ai.questions'
-/** 2: Ask my records takes the last few exchanges of the conversation ("earlier") for follow-up questions. */
-export const STAGE5_PROMPT_VERSION = 2
+/** 2: Ask my records takes the last few exchanges of the conversation ("earlier") for follow-up questions.
+ *  3: values, ranges and statuses are placeholders that HealthLine fills in (audit A18). */
+export const STAGE5_PROMPT_VERSION = 3
 /** How many earlier exchanges a follow-up question carries. */
 export const MAX_EARLIER = 3
 /** Ask my records input and prompt. 3: the person's timeline (medicines, measurements, symptoms, illnesses, doctor's
  *  notes, document titles), cited by entryId like results (Stage 6). 4 (1.2.0): each result carries HealthLine's own
- *  change from the previous and from the first comparable result, so "how much did it change?" has an answer. */
-export const ASK_PROMPT_VERSION = 4
+ *  change from the previous and from the first comparable result, so "how much did it change?" has an answer. 5: placeholders (audit A18); no limit on showResults (A62). */
+export const ASK_PROMPT_VERSION = 5
 export const REVIEW_KIND = 'history_review'
 export const ASK_KIND = 'ask'
 export const QUESTIONS_KIND = 'doctor_questions'
 export const MAX_QUESTION = 500
 const MAX_SENTENCE = 600
 
-const COMMON_RULES = `Numbers:
-- Use only numbers that appear in the input, with their units. Never calculate, count, round differently, convert units or estimate anything yourself. Counts, months and changes are given in the input when they exist; if one is not given, do not state it.
+const COMMON_RULES = `${PLACEHOLDER_RULES}
+
+Numbers:
+- Never calculate, count, round, convert units or estimate anything yourself. Counts and months are given in the input when they exist; if one is not given, do not state it.
 - Write dates as day, short month and year, e.g. "14 Feb 2025" (the input gives them as yyyy-mm-dd).
 
 Never:
@@ -57,7 +63,8 @@ function person(store: Store, profileId: string, onDate: string): { ageYears: nu
   return { ageYears: ageOn(p.dateOfBirth, onDate), sex: p.sex }
 }
 
-const today = (d: Date): string => d.toISOString().slice(0, 10)
+/** Today in the computer's own calendar, as on every screen (audit A63). */
+const today = (d: Date): string => localToday(d)
 
 function findingInput(f: HistoryFinding): Record<string, unknown> {
   return {
@@ -89,7 +96,7 @@ The user message is JSON prepared by the app. Each finding has a key, a kind, th
 
 What to write:
 - One item per finding you were given, using its key. 1 or 2 sentences, at most 45 words, plain English at about a 12-year-old's reading level.
-- Keep what the app's wording says, including how many results and over how long. Do not add findings, causes or advice.
+- Keep what the app's wording says, including how many results and over how long. The app's wording has its values typed out; in yours use placeholders with the resultIds of that finding's evidence. Do not add findings, causes or advice.
 - For repeated_out_of_range say how many times it was outside the lab range and whether the latest result was. For sustained_change say it moved the same way over the stated number of results and months, and whether it stayed inside the lab range. For baseline_shift say it is still inside the lab range but has moved more than usual day-to-day variation from the first comparable result. For single_unusual say it is one result and not a pattern.
 - Order the items with the ones most worth raising with a doctor first.
 
@@ -122,37 +129,64 @@ export function buildReviewInput(store: Store, profileId: string, now: Date): { 
   }
 }
 
-/** The numbers each finding's sentence may use: that finding's own wording, counts and evidence, plus what any
- *  sentence may use (today, the person's age, what the review is based on). Never another finding's numbers, and
- *  never the person's existing questions. */
-function findingScopes(input: unknown): Map<string, Set<number>> {
-  const o = (input ?? {}) as Record<string, unknown>
-  const base = { today: o.today, person: o.person, basedOn: o.basedOn }
-  const scopes = new Map<string, Set<number>>()
-  for (const f of Array.isArray(o.findings) ? o.findings : []) {
-    const key = (f as { key?: unknown })?.key
-    if (typeof key === 'string') scopes.set(key, allowedNumbers([base, f]))
+type Json = Record<string, unknown>
+const rows = (v: unknown): Json[] => (Array.isArray(v) ? (v as unknown[]).filter((x): x is Json => !!x && typeof x === 'object') : [])
+const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null)
+/** A printed range with its unit, unless the lab's text has words or a unit of its own. */
+const rangeWithUnit = (range: unknown, unit: unknown): string | null => {
+  const r = text(range)
+  const u = text(unit)
+  return r && u && !/[\p{L}%]/u.test(r) ? `${r} ${u}` : r
+}
+
+/** Per finding, the records its sentence may point to: that finding's own evidence, counts and period. Never another
+ *  finding's results, and never the person's existing questions. */
+function findingRecords(input: unknown): Map<string, Records> {
+  const o = (input ?? {}) as Json
+  const out = new Map<string, Records>()
+  for (const f of rows(o.findings)) {
+    if (typeof f.key !== 'string') continue
+    const test = text(f.testName) ?? ''
+    const rec = new Records()
+    rec.addDay(o.today)
+    rec.ageYears = typeof (o.person as Json)?.ageYears === 'number' ? ((o.person as Json).ageYears as number) : null
+    // Every finding's test name, so a value can't be put beside another test's name.
+    for (const x of rows(o.findings)) rec.addName(x.testName, text(x.testName) ?? '')
+    rec.addCount(test, f.results)
+    rec.addCount(test, f.months)
+    rec.addWordingCounts(test, f.appWording)
+    for (const e of rows(f.evidence))
+      rec.addFact(e.resultId, { test, value: text(e.value), unit: text(e.unit), range: rangeWithUnit(e.labRange, e.unit), status: text(e.status), day: text(e.collectedOn) })
+    out.set(f.key, rec)
   }
-  return scopes
+  return out
+}
+
+/** One checked and filled text per known finding key, in the model's order. A text that is HealthLine's own wording,
+ *  word for word, needs no check. Advice is dropped (audit A58), except in a question to the doctor. */
+function checkFindingTexts(list: unknown, findings: HistoryFinding[], input: unknown, max: number, question: boolean): { key: string; text: string }[] {
+  const byKey = new Map(findings.map((f) => [f.key, f]))
+  const records = findingRecords(input)
+  const seen = new Set<string>()
+  const out: { key: string; text: string }[] = []
+  for (const it of rows(list)) {
+    const key = typeof it.key === 'string' ? it.key : ''
+    const said = typeof it.text === 'string' ? it.text.trim() : ''
+    const finding = byKey.get(key)
+    const rec = records.get(key)
+    if (!finding || !rec || seen.has(key) || !said || (!question && givesAdvice(said))) continue
+    const ids = finding.resultIds.filter((id) => rec.facts.has(id))
+    const checked = said === finding.text ? said : fillAndCheck(said, ids, rec, (id) => rec.facts.has(id))?.text
+    if (!checked || checked.length > max) continue
+    seen.add(key)
+    out.push({ key, text: checked })
+  }
+  return out
 }
 
 /** Keeps one checked sentence per known finding key, in the model's order. */
 export function checkReview(json: unknown, findings: HistoryFinding[], input: unknown): { key: string; text: string }[] {
-  const list = (json as { items?: unknown })?.items
-  if (!Array.isArray(list)) return []
-  const keys = new Set(findings.map((f) => f.key))
-  const scopes = findingScopes(input)
-  const seen = new Set<string>()
-  const out: { key: string; text: string }[] = []
-  for (const it of list) {
-    const key = typeof (it as { key?: unknown })?.key === 'string' ? (it as { key: string }).key : ''
-    const text = typeof (it as { text?: unknown })?.text === 'string' ? (it as { text: string }).text.trim() : ''
-    const allowed = scopes.get(key)
-    if (!keys.has(key) || !allowed || seen.has(key) || !text || text.length > MAX_SENTENCE || !numbersAllowed(text, allowed)) continue
-    seen.add(key)
-    out.push({ key, text })
-  }
-  return out
+  return checkFindingTexts((json as { items?: unknown })?.items, findings, input, MAX_SENTENCE, false)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -164,7 +198,7 @@ The user message is JSON prepared by the HealthLine app: the chosen findings (ea
 
 What to write:
 - One question per finding, using its key. First person ("my", "I"), at most 35 words, plain English, ending with a question mark.
-- Mention the test and the key fact from the app's wording (for example the values and the period). Ask what it means or whether anything should be checked; do not suggest an answer.
+- Mention the test and the key fact from the app's wording (for example the values, as placeholders with the resultIds of that finding's evidence, and the period). Ask what it means or whether anything should be checked; do not suggest an answer.
 - Do not repeat a question the person already has.
 
 ${COMMON_RULES}`
@@ -200,21 +234,7 @@ export function buildQuestionsInput(store: Store, profileId: string, keys: strin
 }
 
 export function checkQuestions(json: unknown, chosen: HistoryFinding[], input: unknown): { key: string; text: string }[] {
-  const list = (json as { questions?: unknown })?.questions
-  if (!Array.isArray(list)) return []
-  const keys = new Set(chosen.map((f) => f.key))
-  const scopes = findingScopes(input)
-  const seen = new Set<string>()
-  const out: { key: string; text: string }[] = []
-  for (const it of list) {
-    const key = typeof (it as { key?: unknown })?.key === 'string' ? (it as { key: string }).key : ''
-    const text = typeof (it as { text?: unknown })?.text === 'string' ? (it as { text: string }).text.trim() : ''
-    const allowed = scopes.get(key)
-    if (!keys.has(key) || !allowed || seen.has(key) || !text || text.length > 300 || !numbersAllowed(text, allowed)) continue
-    seen.add(key)
-    out.push({ key, text })
-  }
-  return out
+  return checkFindingTexts((json as { questions?: unknown })?.questions, chosen, input, 300, true)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -232,14 +252,15 @@ The timeline ("timeline") is what the person recorded, oldest first:
 What to write:
 - 1 to 6 sentences, each a single claim of at most 35 words, plain English at about a 12-year-old's reading level.
 - Every sentence lists in "evidence" the resultId and entryId values (from the input) that support it: resultIds for results, entryIds for anything from the timeline. Use only ids from the input.
-- In "showResults" list the resultIds of the results that answer the question, so the app can show them as a table (at most 30).
+- In "showResults" list the resultIds of the results that answer the question, so the app can show them as a table. List every one that answers it.
 - "Flagged" or "out of range" means status high or low. Use the counts the app gives ("counts") rather than counting yourself.
-- Changes: a result may carry "changeFromPrevious" (from the result just before it in its test's list) and "changeFromFirst" (from "firstComparable", the earliest result it can be compared with). "by" is in the test's unit (negative means lower) and "percent" is a percentage. When asked how much something changed, use these exact numbers and cite both results. Never subtract or work out a change yourself. If a result has neither, HealthLine gives no change for it (for example a value printed as "<0.01", or a change of lab method): say that HealthLine does not give a change for it.
-- Every number in a sentence must come from the results or entries that sentence cites (or be today's date, the person's age or a report date). Cite every result you give a number for.
+- Changes: a result may carry "changeFromPrevious" (from the result just before it in its test's list) and "changeFromFirst" (from "firstComparable", the earliest result it can be compared with). When asked how much something changed, write [change:ID] for the first and [change_from_first:ID] for the second, with the id of the later result, and cite both results. Never type the numbers and never subtract or work out a change yourself. If a result has neither, HealthLine gives no change for it (for example a value printed as "<0.01", or a change of lab method): say that HealthLine does not give a change for it.
+- Everything a sentence says must come from the results or entries that sentence cites (or be today's date, the person's age or a report date). Cite every result you use a placeholder for.
+- "olderResultsLeftOut" on a test, or "olderEntriesLeftOut" on the timeline, means that many older ones were too many to send. If the question needs them, say that the older ones were not looked at.
 - Timing is an observation, never a cause: you may say which results came before or after a medicine was started, changed or stopped, or during a symptom or illness, with their dates. Never say or suggest that a medicine, symptom or illness caused, lowered, raised or explained a result, and never judge whether a medicine works or is needed. In a sentence that mentions a medicine, supplement, symptom or illness, do not use words such as caused, because, due to, lowered, raised, reduced, increased, improved, worsened, helped, worked, affected or explained: HealthLine drops such sentences. Use "before", "after", "while taking" or "during"; for a dose change write "changed from 10 mg to 20 mg".
 - If the records cannot answer the question (nothing in the results or the timeline shows it), set "answerable" to false and write one sentence saying the records in HealthLine do not show this, with empty evidence. That sentence says only what the records do not show: never advice or an instruction.
 - If asked for a diagnosis, medical advice, a risk or a prediction, set "answerable" to false and say in one sentence that HealthLine can describe the results but this is a question for the doctor. Do not repeat the action asked about (such as stopping, starting or taking a medicine): HealthLine replaces sentences with such words.
-- "earlier" (when present) holds the last questions and answers of this conversation, oldest first. Use it only to understand what the new question refers to (for example "and the year before?"). Every claim must still rest on the records, with their resultIds; never repeat a number from "earlier" that the records do not hold.
+- "earlier" (when present) holds the last questions and answers of this conversation, oldest first. Use it only to understand what the new question refers to (for example "and the year before?"). Every claim must still rest on the records, with their resultIds; never copy a value from "earlier"; use placeholders again.
 
 ${COMMON_RULES}`
 
@@ -270,6 +291,30 @@ export interface AskInputBuilt {
   resultCount: number
   /** Timeline entries the model was given, by entryId (= TimelineEntry key). */
   entries: Map<string, AskEntry>
+  /** Older results and timeline entries that did not fit in the request (audit A64). */
+  leftOut: number
+  /** True when even the shortened request is too long to send. */
+  tooLong: boolean
+}
+
+/** The longest request Ask my records sends, in characters: about 200,000 tokens (roughly 2.5 characters each), a
+ *  fifth of what the model can read. Longer ones cost more and take longer (audit A64). */
+export const MAX_ASK_CHARS = 500_000
+
+/** The same store, remembering what it read for as long as one input is being built, so building every test's
+ *  history for the results and again for the findings reads the database once (audit A64). Never kept longer. */
+function readOnce(store: Store): Store {
+  const once = Object.create(store) as Store
+  const results = new Map<string, ReturnType<Store['confirmedResults']>>()
+  let corrected: Set<string> | null = null
+  once.confirmedResults = (profileId, testId) => {
+    const key = `${profileId}\u0000${testId ?? ''}`
+    let r = results.get(key)
+    if (!r) results.set(key, (r = store.confirmedResults(profileId, testId)))
+    return [...r]
+  }
+  once.correctedResultIds = (profileId) => (corrected ??= store.correctedResultIds(profileId))
+  return once
 }
 
 /** The timeline as the model gets it: every entry except lab reports (their results are given by test), oldest first,
@@ -300,17 +345,15 @@ function timelineInput(view: TimelineView): { input: Record<string, unknown>; en
 }
 
 /** A change as the model gets it: signed, in the test's unit, and the percentage rounded exactly as the screens show
- *  it (renderer lib/format.ts fmtPct: whole number, halves away from zero; one decimal below 1%). Only these two
- *  numbers sit under a "change" key, so a date or count can never pass the guard as a change. */
+ *  it (renderer lib/format.ts fmtPct: whole number, halves away from zero; one decimal below 1%). */
 export function changeInput(c: { abs: number; pct: number | null }): { by: number; percent?: number } {
   if (c.pct === null || !Number.isFinite(c.pct)) return { by: c.abs }
-  const dec = Math.abs(c.pct) < 1 && c.pct !== 0 ? 1 : 0
-  const size = Number(Math.abs(c.pct).toFixed(dec))
-  return { by: c.abs, percent: size === 0 ? 0 : Math.sign(c.pct) * size }
+  return { by: c.abs, percent: roundPercent(c.pct) }
 }
 
 /** Every confirmed result and calculated value of the profile, grouped by test, as the screens show them. */
-export function buildAskInput(store: Store, profileId: string, question: string, now: Date, earlier: { question: string; answer: string }[] = []): AskInputBuilt {
+export function buildAskInput(realStore: Store, profileId: string, question: string, now: Date, earlier: { question: string; answer: string }[] = [], maxChars = MAX_ASK_CHARS): AskInputBuilt {
+  const store = readOnce(realStore)
   const profile = store.getProfile(profileId)
   if (!profile) throw new Error('That profile does not exist.')
   const all = store.confirmedResults(profileId)
@@ -320,7 +363,7 @@ export function buildAskInput(store: Store, profileId: string, question: string,
   for (const d of deriveAll(all, profile)) if (d.testId) ids.add(CALC_PREFIX + d.testId)
 
   const rows = new Map<string, TableRow>()
-  const tests: Record<string, unknown>[] = []
+  const tests: (Json & { results: { resultId: string }[]; notCompared?: { resultId: string }[] })[] = []
   for (const id of [...ids].sort()) {
     let view
     try {
@@ -332,7 +375,7 @@ export function buildAskInput(store: Store, profileId: string, question: string,
     const name = calculated ? `${view.test.name} (calculated)` : view.test.name
     const results = view.points.map((p) => {
       const text = p.measure ? valueText(p.measure) : (p.qualitative ?? p.original.text)
-      rows.set(p.resultId, { resultId: p.resultId, testName: name, collectedAt: p.collectedAt, labName: p.labName, measure: p.measure, text, ref: p.ref, status: p.status })
+      rows.set(p.resultId, { resultId: p.resultId, testName: name, collectedAt: p.collectedAt, labName: p.labName, measure: p.measure, text, ...(p.interval ? { unit: p.interval.unit } : {}), ref: p.ref, status: p.status })
       // HealthLine's own changes, the same sums the history screen shows: only between exact values of one segment
       // (no change across a known change of method or sample type). The model never works one out itself.
       const segment = p.measure
@@ -346,7 +389,8 @@ export function buildAskInput(store: Store, profileId: string, question: string,
         reportId: p.reportId,
         collectedOn: p.collectedAt.slice(0, 10),
         value: text,
-        unit: p.measure?.unit ?? p.original.unit,
+        // A range of counts has its unit as it is now, corrections included, not as first printed (audit A62).
+        unit: p.measure?.unit ?? (p.interval ? p.interval.unit : p.original.unit),
         labRange: p.ref?.text ?? null,
         status: p.interval?.partly ? (p.interval.partly === 'above' ? 'partly high' : 'partly low') : p.status,
         labFlag: flags.get(p.resultId) ?? null,
@@ -382,23 +426,55 @@ export function buildAskInput(store: Store, profileId: string, question: string,
     .listReports(profileId, 'confirmed')
     .map((r) => ({ reportId: r.id, collectedOn: r.collectedAt.slice(0, 10), labName: r.labName }))
     .sort((a, b) => (a.collectedOn < b.collectedOn ? -1 : a.collectedOn > b.collectedOn ? 1 : 0))
+  const input = {
+    schema: ASK_SCHEMA,
+    version: ASK_PROMPT_VERSION,
+    question,
+    ...(earlier.length ? { earlier: earlier.slice(-MAX_EARLIER) } : {}),
+    today: today(now),
+    person: { ageYears: ageOn(profile.dateOfBirth, today(now)), sex: profile.sex },
+    reports,
+    tests,
+    findings: run.findings.map((f) => ({ key: f.key, label: f.label, testName: f.testName, appWording: f.text, resultIds: f.resultIds, results: f.n, months: f.months })),
+    timeline: timeline.input as Json
+  }
+  const leftOut = shorten(input, rows, timeline.entries, maxChars)
   return {
     rows,
-    resultCount: all.length,
+    resultCount: all.filter((r) => rows.has(r.id)).length,
     entries: timeline.entries,
-    input: {
-      schema: ASK_SCHEMA,
-      version: ASK_PROMPT_VERSION,
-      question,
-      ...(earlier.length ? { earlier: earlier.slice(-MAX_EARLIER) } : {}),
-      today: today(now),
-      person: { ageYears: ageOn(profile.dateOfBirth, today(now)), sex: profile.sex },
-      reports,
-      tests,
-      findings: run.findings.map((f) => ({ key: f.key, label: f.label, testName: f.testName, appWording: f.text, resultIds: f.resultIds, results: f.n, months: f.months })),
-      timeline: timeline.input
-    }
+    leftOut,
+    tooLong: JSON.stringify(input).length > maxChars,
+    input
   }
+}
+
+/** Makes a request that is too long fit: each test keeps its newest results and the timeline its newest entries, a
+ *  few less each round, and says how many older ones were left out. What is left out can't be cited either. */
+function shorten(
+  input: { tests: (Json & { results: { resultId: string }[]; notCompared?: { resultId: string }[] })[]; timeline: Json },
+  rows: Map<string, TableRow>,
+  entries: Map<string, AskEntry>,
+  maxChars: number
+): number {
+  let left = 0
+  const drop = <T,>(list: T[], keep: number): T[] => list.splice(0, Math.max(0, list.length - keep))
+  for (const keep of [60, 40, 25, 15, 10, 5]) {
+    if (JSON.stringify(input).length <= maxChars) break
+    for (const t of input.tests) {
+      const gone = [...drop(t.results, keep), ...drop(t.notCompared ?? [], keep)]
+      for (const r of gone) rows.delete(r.resultId)
+      left += gone.length
+      if (gone.length) t.olderResultsLeftOut = ((t.olderResultsLeftOut as number) ?? 0) + gone.length
+    }
+    const tl = input.timeline as { entries: { entryId: string }[]; medicines: { entryIds: string[] }[]; olderEntriesLeftOut?: number }
+    const gone = drop(tl.entries, keep * 10)
+    for (const e of gone) entries.delete(e.entryId)
+    for (const m of tl.medicines) m.entryIds = m.entryIds.filter((id) => entries.has(id))
+    left += gone.length
+    if (gone.length) tl.olderEntriesLeftOut = (tl.olderEntriesLeftOut ?? 0) + gone.length
+  }
+  return left
 }
 
 export interface CheckedAnswer {
@@ -407,8 +483,6 @@ export interface CheckedAnswer {
   show: string[]
 }
 
-/** Keeps only sentences whose every evidence id is a given result or timeline entry, and whose numbers are in the
- *  records; splits each sentence's evidence into results and timeline entries. */
 /** Words that say or suggest one thing changed another. A sentence about a medicine, supplement, symptom or illness
  *  may say what came before or after, never this (BUILD.md: timing is an observation, not proof of cause). */
 const CAUSAL =
@@ -453,69 +527,70 @@ export function withoutRecordDates(text: string, days: string[]): string {
 
 const straight = (t: string): string => t.replace(/[\u2018\u2019]/g, "'")
 
-interface Scopes {
-  scope: Map<string, unknown[]>
-  base: unknown
-  /** Each result's printed value, by result id. */
-  values: Map<string, unknown>
-  findings: { resultIds?: unknown[] }[]
-  medicineNames: string[]
-  causalKinds: Set<string>
-}
-
-/** Per id, the part of the records a sentence citing it may take numbers from: a result's own row and its test's
- *  name, unit, formula and counts (never another result's value: audit A12); a timeline entry and, for a medicine,
- *  its doses. Findings are added per sentence (citedNumbers). */
-function evidenceScopes(records: Record<string, unknown>): Scopes {
-  const scope = new Map<string, unknown[]>()
-  const add = (id: unknown, part: unknown): void => {
-    if (typeof id !== 'string') return
-    const list = scope.get(id) ?? []
-    list.push(part)
-    scope.set(id, list)
+/** What a sentence of an answer may point to and say, from the model's exact input: every result by id, each test's
+ *  counts, and the timeline entries. */
+function askRecords(records: Json): { rec: Records; medicineNames: string[]; causalKinds: Set<string> } {
+  const rec = new Records()
+  rec.addDay(records.today)
+  for (const r of rows(records.reports)) rec.addDay(r.collectedOn)
+  const age = (records.person as Json | undefined)?.ageYears
+  rec.ageYears = typeof age === 'number' ? age : null
+  const change = (c: unknown, unit: unknown): FactChange | undefined => {
+    const x = c as { by?: unknown; percent?: unknown } | undefined
+    return typeof x?.by === 'number' ? { by: x.by, percent: typeof x.percent === 'number' ? x.percent : null, unit: text(unit) } : undefined
   }
-  type Row = { resultId?: unknown; value?: unknown }
-  type T = { results?: Row[]; notCompared?: Row[] } & Record<string, unknown>
-  const values = new Map<string, unknown>()
-  for (const t of (Array.isArray(records.tests) ? records.tests : []) as T[]) {
-    const { results, notCompared, ...meta } = t
-    for (const r of [...(results ?? []), ...(notCompared ?? [])]) {
-      add(r.resultId, meta)
-      add(r.resultId, r)
-      if (typeof r.resultId === 'string') values.set(r.resultId, r.value)
+  const testOf = new Map<string, string>()
+  for (const t of rows(records.tests)) {
+    const test = text(t.testId) ?? text(t.testName) ?? ''
+    if (text(t.testName)) testOf.set(t.testName as string, test)
+    rec.addName(t.testName, test)
+    rec.addUnit(t.unit)
+    if (text(t.calculatedWith)) rec.fixedTexts.add(t.calculatedWith as string)
+    const c = (t.counts ?? {}) as Json
+    rec.addCount(test, c.results)
+    rec.addCount(test, c.high, 'high')
+    rec.addCount(test, c.low, 'low')
+    rec.addCount(test, c.outOfRange, 'out')
+    rec.addCount(test, c.inRange, 'normal')
+    for (const r of [...rows(t.results), ...rows(t.notCompared)]) {
+      const first = r.firstComparable as Json | undefined
+      rec.addCount(test, first?.results)
+      rec.addCount(test, first?.months)
+      rec.addFact(r.resultId, {
+        test,
+        value: text(r.value),
+        unit: text(r.unit),
+        range: rangeWithUnit(r.labRange, r.unit),
+        status: text(r.status),
+        day: text(r.collectedOn),
+        flag: text(r.labFlag),
+        change: change(r.changeFromPrevious, r.unit ?? t.unit),
+        changeFirst: change(r.changeFromFirst, r.unit ?? t.unit)
+      })
     }
   }
-  const findings = (Array.isArray(records.findings) ? records.findings : []) as { resultIds?: unknown[] }[]
-  const tl = (records.timeline ?? {}) as { entries?: { entryId?: unknown; kind?: unknown }[]; medicines?: { name?: unknown; entryIds?: unknown[] }[] }
+  for (const f of rows(records.findings)) {
+    const test = testOf.get(String(f.testName))
+    if (test === undefined) continue
+    rec.addCount(test, f.results)
+    rec.addCount(test, f.months)
+    rec.addWordingCounts(test, f.appWording)
+  }
+  const tl = (records.timeline ?? {}) as Json
   const causalKinds = new Set<string>()
-  for (const e of tl.entries ?? []) {
-    add(e.entryId, e)
+  for (const e of rows(tl.entries)) {
+    rec.addEntry(e.entryId, [e.title], { date: e.date, endsOn: e.endsOn, detail: e.detail })
     if (typeof e.entryId === 'string' && ['medicine', 'supplement', 'symptom', 'illness'].includes(String(e.kind))) causalKinds.add(e.entryId)
   }
-  for (const m of tl.medicines ?? []) for (const id of m.entryIds ?? []) add(id, m)
-  const medicineNames = (tl.medicines ?? []).map((m) => (typeof m.name === 'string' ? m.name.trim().toLowerCase() : '')).filter((n) => n.length >= 3)
-  // Always usable: today, the person's age, and the lab report dates.
-  return { scope, base: { today: records.today, person: records.person, reports: records.reports }, values, findings, medicineNames, causalKinds }
+  for (const m of rows(tl.medicines)) for (const id of (m.entryIds as unknown[]) ?? []) rec.addEntry(id, [m.name], { spans: m.spans, note: m.note })
+  const medicineNames = rows(tl.medicines).map((m) => (typeof m.name === 'string' ? m.name.trim().toLowerCase() : '')).filter((n) => n.length >= 3)
+  return { rec, medicineNames, causalKinds }
 }
 
-/** The numbers a sentence citing these ids may use: what each id's scope holds, today, the age and report dates,
- *  and the wording and counts of the findings that use a cited result, less the values of the finding's results
- *  the sentence does not cite. */
-function citedNumbers(ids: string[], s: Scopes): Set<number> {
-  const allowed = recordNumbers([s.base, ...ids.flatMap((id) => s.scope.get(id) ?? [])])
-  const cited = new Set(ids)
-  for (const f of s.findings) {
-    const own = (f.resultIds ?? []).filter((id): id is string => typeof id === 'string')
-    if (!own.some((id) => cited.has(id))) continue
-    const uncited = recordNumbers(own.filter((id) => !cited.has(id)).map((id) => s.values.get(id)))
-    allowed.addAll(findingNumbers(f, uncited))
-  }
-  return allowed
-}
-
-/** Keeps only sentences whose every evidence id is a given result or timeline entry, whose numbers are in the
- *  records they cite, and that never make a medicine, symptom or illness the cause of anything; splits each
- *  sentence's evidence into results and timeline entries. A "can't answer" sentence that does not read as one, or
+/** Keeps only sentences whose every evidence id is a given result or timeline entry, whose placeholders, numbers and
+ *  statuses hold for what they cite (result-tokens.ts), that give no medical advice (audit A58) and that never make a
+ *  medicine, symptom or illness the cause of anything; fills in the placeholders and splits each sentence's evidence
+ *  into results and timeline entries. A "can't answer" sentence that does not read as one, or
  *  tells the person to do something, is replaced by HealthLine's own words. */
 export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown, validEntries: ReadonlySet<string> = new Set()): CheckedAnswer {
   const j = json as { answerable?: unknown; sentences?: unknown; showResults?: unknown }
@@ -523,8 +598,7 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
   // Numbers must come from the records as they are now, never from an earlier answer in the conversation, and
   // never from the person's question ("Was my LDL 200?" must not let "Your LDL was 200" through).
   const { earlier: _earlier, question, ...records } = (input ?? {}) as Record<string, unknown>
-  const scopes = evidenceScopes(records)
-  const { medicineNames, causalKinds } = scopes
+  const { rec, medicineNames, causalKinds } = askRecords(records)
   // A "can't answer" sentence may repeat the question's own numbers ("no reports from 2015") and nothing else.
   const fromQuestion = allowedNumbers({ question: typeof question === 'string' ? question : '' })
   // ...and the dates of the person's lab reports and today, written as dates (withoutRecordDates).
@@ -534,34 +608,44 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
   ].filter((d): d is string => typeof d === 'string')
   const sentences: CheckedAnswer['sentences'] = []
   let refusalRejected: 'advice' | 'other' | null = null
+  let advised = false
   for (const s of Array.isArray(j?.sentences) ? j.sentences : []) {
     const text = typeof (s as { text?: unknown })?.text === 'string' ? (s as { text: string }).text.trim() : ''
     const ev = (s as { evidence?: unknown })?.evidence
-    if (!text || text.length > MAX_SENTENCE || !Array.isArray(ev)) continue
+    if (!text || !Array.isArray(ev)) continue
     if (!ev.every((id) => typeof id === 'string' && (validIds.has(id) || validEntries.has(id)))) continue
     const ids = [...new Set(ev as string[])]
     const plain = straight(text)
     if (ids.length === 0) {
       // Only a "can't answer" sentence may stand without evidence, and only with numbers the person typed.
-      if (answerable) continue
+      if (answerable || text.length > MAX_SENTENCE) continue
       if (ADVICE.test(plain)) refusalRejected = 'advice'
       else if (numbersAllowed(withoutRecordDates(text, recordDays), fromQuestion) && (REFUSAL.test(plain) || REFERRAL.test(plain))) sentences.push({ text, resultIds: [], entryKeys: [] })
       else refusalRejected ??= 'other'
       continue
     }
-    if (!numbersAllowed(text, citedNumbers(ids, scopes))) continue
+    // Citing a result does not make advice acceptable (audit A58).
+    if (givesAdvice(plain)) {
+      advised = true
+      continue
+    }
+    const checked = fillAndCheck(text, ids, rec, (id) => validIds.has(id))
+    if (!checked || checked.text.length > MAX_SENTENCE) continue
     const lower = plain.toLowerCase()
-    const aboutCause = ids.some((id) => causalKinds.has(id)) || medicineNames.some((n) => lower.includes(n))
+    const aboutCause = checked.ids.some((id) => causalKinds.has(id)) || medicineNames.some((n) => lower.includes(n))
     if (aboutCause && CAUSAL.test(plain)) continue
-    sentences.push({ text, resultIds: ids.filter((id) => validIds.has(id)), entryKeys: ids.filter((id) => !validIds.has(id)) })
+    sentences.push({ text: checked.text, resultIds: checked.ids.filter((id) => validIds.has(id)), entryKeys: checked.ids.filter((id) => !validIds.has(id)) })
   }
+  // Nothing but advice: the same words as for any other question that asks for it.
+  if (advised && sentences.length === 0 && !refusalRejected) return { answerable: false, sentences: [{ text: CANT_ADVISE, resultIds: [], entryKeys: [] }], show: [] }
   // "Can't answer" with no acceptable sentence of its own: HealthLine says so in its own words.
   if (!answerable && refusalRejected && !sentences.some((x) => x.resultIds.length === 0 && x.entryKeys.length === 0))
     sentences.unshift({ text: refusalRejected === 'advice' ? CANT_ADVISE : CANT_ANSWER, resultIds: [], entryKeys: [] })
   const cited = sentences.flatMap((s) => s.resultIds)
   const asked = Array.isArray(j?.showResults) ? (j.showResults as unknown[]).filter((id): id is string => typeof id === 'string' && validIds.has(id)) : []
   // Every cited result is in the table, so each result chip in the answer has a row to point at.
-  const show = [...new Set([...cited, ...asked])].slice(0, 30)
+  // All of them: a cut-off list would look complete (audit A62).
+  const show = [...new Set([...cited, ...asked])]
   return { answerable, sentences, show }
 }
 
