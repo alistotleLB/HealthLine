@@ -9,7 +9,7 @@
 // ("doubled", "potassium" when there is none, "diabetes", "slightly") drops the sentence, and HealthLine's own
 // wording is used instead. A new wording is let through only by adding its check here.
 import { monthsBetween } from '../../core/calc'
-import { askSpans } from './advice'
+import { askSpans, QUESTION_FOR } from './advice'
 import type { EntryFacts, Fact, FactChange, Kind, Records, Side } from './result-tokens'
 
 /** A date as written: any part may be missing ("March 2024", "2025", "June"). */
@@ -334,6 +334,9 @@ function limitBefore(pre: string): { link: string; status: boolean } | null {
   return { link: (m[1] ?? m[2] ?? '').toLowerCase(), status }
 }
 
+/** Between the names of a list: "LDL, HDL and your glucose". */
+const JOINED = /^[\s,]*(?:(?:and|or|nor|&|your|the|my|both|plus)[\s,]*)*$/i
+
 interface Claim {
   side: Side | null
   at: number
@@ -349,12 +352,98 @@ interface Move {
   sign: number
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Phrases that say which results or which year is meant
+// ---------------------------------------------------------------------------------------------------------------
+
+/** "In 2025, the year before your latest ferritin result, ..." */
+const YEAR_BEFORE = new RegExp(`\\b(?:in|during)\\s+(${D})(\\s*,\\s+the year before (?:your|my|the)\\s+(?:(latest|newest|most recent)|first|earliest)\\s+)(${N}+)(?:\\s+(?:result|report|test|reading))?(?=\\s*,)`, 'giu')
+/** "Between your last two reports", "between your two latest HbA1c results". */
+const LAST_TWO = new RegExp(`\\bbetween\\s+(?:your|my|the)\\s+(?:(?:last|latest|newest|most recent)\\s+(?:two|2)|(?:two|2)\\s+(?:last|latest|newest|most recent))\\s+(?:(${N}+)\\s+)?(reports|results|tests|readings)\\b`, 'giu')
+/** All that may stand beside LAST_TWO, apart from names, placeholders, moves and statuses: nothing that brings in
+ *  another result, date or count. */
+const BESIDE_LAST_TWO = wordSet('your my the a an and but while it was were is has have had did not in by from to on of there both')
+
+/** Proves these phrases from the records and takes them out of the sentence, so that what is left is checked as if it
+ *  stood alone. Null when one is there that is not true, or not provable. */
+function settle(s: Sentence): Sentence | null {
+  const { rec, cited } = s
+  let { shape, names } = s
+  const facts = [...rec.facts.values()]
+  const citedTests = (tests: Set<string>): string[] => [...new Set([...cited.values()].map((f) => f.test))].filter((t) => tests.has(t))
+  const remove = (from: number, to: number): void => {
+    shape = shape.slice(0, from) + ' '.repeat(to - from) + shape.slice(to)
+    names = names.filter((n) => n.at < from || n.at >= to)
+  }
+
+  for (const m of s.shape.matchAll(YEAR_BEFORE)) {
+    const comma = m.index + m[0].indexOf(m[2], m[0].indexOf(m[1]) + m[1].length)
+    const year = s.dates.find((d) => d.at >= m.index && d.at < comma)?.parts
+    const name = names.find((n) => n.at === comma + m[2].length)
+    if (!year || year.y === undefined || year.m !== undefined || !name) return null
+    const tests = citedTests(name.tests)
+    // The result it is counted from is cited, and collected in the next year.
+    const next = (t: string): boolean => {
+      const at = m[3] ? rec.latestTime(t) : rec.earliestTime(t)
+      return at !== null && Number(at.slice(0, 4)) === year.y! + 1 && [...cited.values()].some((f) => f.test === t && sameTime(timeOf(f), at))
+    }
+    if (!tests.length || !tests.every(next)) return null
+    remove(comma, m.index + m[0].length)
+  }
+
+  const ends = unitsOf(s.shape)
+  // "A question for your doctor could be: what might explain the fall in X, the rise in Y and the low Z?": the whole
+  // sentence, and nothing but such a list, so that no part is given as the cause of another.
+  for (const m of s.shape.matchAll(QUESTION_FOR)) {
+    const no = ends.findIndex((e) => m.index < e)
+    const list = [...CLAIMS.map((c) => c.re), MOVES].reduce((x, re) => x.replace(re, ' '), s.shape.slice(m.index + m[0].length, ends[no]))
+    if (s.shape.slice(ends[no - 1] ?? 0, m.index).trim() || !new RegExp(`^(?:[\\s,${N}]|\\b(?:the|your|my|in|and)\\b)*\\?$`, 'iu').test(list)) return null
+  }
+
+  for (const m of s.shape.matchAll(LAST_TWO)) {
+    const no = ends.findIndex((e) => m.index < e)
+    const [from, to, end] = [ends[no - 1] ?? 0, ends[no], m.index + m[0].length]
+    const inUnit = (at: number): boolean => at >= from && at < to
+    const rest = s.shape.slice(from, m.index) + ' ; ' + s.shape.slice(end, to)
+    const tokens = s.tokens.filter((t) => inUnit(t.at))
+    const moved = tokens.some((t) => t.kind === 'change' || t.kind === 'change_from_first') || rest.search(MOVES) >= 0
+    const left = [...CLAIMS.map((c) => c.re), MOVES].reduce((x, re) => x.replace(re, ' '), rest)
+    if (!moved || tokens.some((t) => t.kind === 'rate') || [...left.matchAll(/[\p{L}\d]+/gu)].some((w) => !BESIDE_LAST_TWO.has(w[0].toLowerCase()))) return null
+    const own = names.filter((n) => inUnit(n.at) && !(n.at >= m.index && n.at < end))
+    const said = names.find((n) => n.at >= m.index && n.at < end)
+    if (!own.length || (m[1] && !said) || own.some((n) => !citedTests(n.tests).length)) return null
+    for (const test of new Set([...own.flatMap((n) => citedTests(n.tests)), ...tokens.map((t) => t.fact.test)])) {
+      if (said && !said.tests.has(test)) return null
+      const mine = tokens.filter((t) => t.fact.test === test)
+      const change = mine.find((t) => t.kind === 'change' || t.kind === 'change_from_first')
+      const pair = change
+        ? [change.fact, rec.facts.get((change.kind === 'change' ? change.fact.change : change.fact.changeFirst)?.from ?? '')]
+        : [...cited.values()].filter((f) => f.test === test).sort((a, b) => (timeOf(a) < timeOf(b) ? 1 : -1))
+      const [b, a] = pair
+      // Its newest result and the one just before it, out of every result it has, and nothing said of any other.
+      if (!a || !b || pair.length !== 2 || rec.partial.has(test) || !sameTime(timeOf(b), rec.latestTime(test)) || a.day === null) return null
+      if (!mine.every((t) => t.fact === a || t.fact === b) || (change && mine.some((t) => t !== change && (t.kind === 'change' || t.kind === 'change_from_first') && t.fact !== b))) return null
+      if (facts.some((f) => f.test === test && f !== a && f !== b && timeOf(f) >= timeOf(a))) return null
+      if (!s.dates.filter((d) => inUnit(d.at)).every((d) => fitsDay(d.parts, a.day!) || fitsDay(d.parts, b.day!))) return null
+      // "Your last two reports" or "tests", with no test named: the last two of all reports, whatever they hold.
+      if (/^(?:reports|tests)$/i.test(m[2]) && !said) {
+        const days = [...(rec.reportDays ?? [])].sort().reverse()
+        if (days[0] !== b.day || days[1] !== a.day || days[1] === days[2]) return null
+      }
+    }
+    remove(m.index, end)
+  }
+  return { ...s, shape, names }
+}
+
 class Binding {
   readonly clauses: Clause[]
   private readonly claims: Claim[]
   private readonly moves: Move[]
   private readonly ends: number[]
   private readonly asking: { from: number; to: number }[]
+  /** What a "question for your doctor could be: what might explain" asks about: a list, each part about its own test. */
+  private readonly asked: { from: number; to: number }[]
   /** Which characters belong to something proven. */
   private readonly used: boolean[]
 
@@ -363,6 +452,7 @@ class Binding {
     this.used = Array.from({ length: shape.length }, () => false)
     this.ends = unitsOf(shape)
     this.asking = askSpans(shape)
+    this.asked = [...shape.matchAll(QUESTION_FOR)].map((m) => ({ from: m.index + m[0].length, to: this.unitAt(m.index).to }))
     const variation = [...shape.matchAll(VARIATION)].map((m) => ({ at: m.index, end: m.index + m[0].length }))
     const within = (list: { at: number; end: number }[], x: { at: number; end: number }): boolean => list.some((o) => o !== x && o.at <= x.at && o.end >= x.end)
     const ranged = shape.search(new RegExp(`\\b${RANGE}|[${MARKS.status}${MARKS.range}]`, 'iu'))
@@ -419,14 +509,41 @@ class Binding {
     const names = this.s.names.filter((n) => n.at < at)
     const out: Set<string>[] = []
     for (let i = names.length - 1; i >= 0; i--) {
-      if (out.length && !/^[\s,]*(?:(?:and|or|nor|&|your|the|my|both|plus)[\s,]*)*$/i.test(this.s.shape.slice(names[i].end, names[i + 1].at))) break
+      if (out.length && !JOINED.test(this.s.shape.slice(names[i].end, names[i + 1].at))) break
       out.push(names[i].tests)
     }
     return out
   }
 
+  /** In a list of things to ask about, "the fall in ferritin" and "the low vitamin D" are about the tests that follow,
+   *  not about the ones listed before. Only there: elsewhere "the fall in ferritin came from the low vitamin D" would
+   *  say that one caused the other. */
+  private objectOf(at: number, end: number): Set<string>[] {
+    const { shape, names } = this.s
+    if (!this.asked.some((a) => at >= a.from && at < a.to)) return []
+    const word = shape.slice(at, end)
+    const link = /(?:^|\s)(?:increase|rise|decrease|fall|drop|decline|changes?)$/i.test(word)
+      ? /^\s+in\s+(?:(?:your|my|the)\s+)?(?=\u00a4)/i.exec(shape.slice(end))
+      : this.isAdjective(at, end)
+        ? /^\s+/.exec(shape.slice(end))
+        : null
+    let i = link ? names.findIndex((n) => n.at === end + link[0].length) : -1
+    if (i < 0) return []
+    const out = [names[i].tests]
+    for (; names[i + 1] && JOINED.test(shape.slice(names[i].end, names[i + 1].at)); i++) out.push(names[i + 1].tests)
+    return out
+  }
+
+  /** "The low vitamin D": said of how it stands. */
+  private isAdjective(at: number, end: number): boolean {
+    const { shape } = this.s
+    return /^(?:high|low|raised|elevated)$/i.test(shape.slice(at, end)) && /\b(?:the|your|my|a|an|this|that)\s+$/i.test(shape.slice(0, at)) && /^\s+\u00a4/.test(shape.slice(end))
+  }
+
   /** ...or, when none is, those named after it in the same sentence ("Within the lab range: LDL and glucose"). */
   private subjectAround(at: number, end: number): Set<string>[] {
+    const object = this.objectOf(at, end)
+    if (object.length) return object
     const before = this.subject(at)
     if (before.length) return before
     const { to } = this.unitAt(at)
@@ -628,6 +745,11 @@ class Binding {
       }
       if (c.dates.length) {
         for (const t of about?.tokens ?? []) if (t.kind === 'value' && !c.dates.every((p) => inOrder(c.type, p, t.fact.day))) return false
+        // "Since your first LDL result on 6 Mar 2025": that day is the day of the first one.
+        if (c.type === 'since' && FIRST.test(c.said)) {
+          if (!this.firstOn(c)) return false
+          this.markRoles(c)
+        }
         continue
       }
       if (c.titled) {
@@ -650,6 +772,27 @@ class Binding {
       if (c.type === 'since' || !claimed || !/\b(?:earlier|previous|prior|it|them)\b/i.test(c.said)) return false
     }
     return true
+  }
+
+  /** "Since your first LDL result on 6 Mar 2025": true of every test the sentence is about, and what it changed from is
+   *  that first result, not a later one that is only the first HealthLine can compare. */
+  private firstOn(c: Clause): boolean {
+    const { names, tokens, rec } = this.s
+    const { from, to } = this.unitAt(c.from)
+    const inside = names.filter((n) => n.at >= c.from && n.at < c.to)
+    const tests = this.testsOf(this.citedOf(names.filter((n) => n.at >= from && n.at < to).map((n) => n.tests)))
+    if (!tests.length || !tests.every((t) => allFit(c.dates, rec.earliestTime(t)?.slice(0, 10) ?? null))) return false
+    // "Your first report", with no test named, is the first of all.
+    if (!inside.length && !/\bfirst\s+(?:\p{L}+\s+)?results?\b/iu.test(c.said)) {
+      const first = [...(rec.reportDays ?? [])].sort()[0]
+      if (!first || !allFit(c.dates, first)) return false
+    }
+    return tokens
+      .filter((t) => t.at >= from && t.at < to && (t.kind === 'change' || t.kind === 'change_from_first'))
+      .every((t) => {
+        const base = rec.facts.get((t.kind === 'change' ? t.fact.change : t.fact.changeFirst)?.from ?? '')
+        return !!base && this.isFirst(base)
+      })
   }
 
   /** The days of the timeline entries a clause names: its start, its stop, or whichever is cited. */
@@ -796,6 +939,8 @@ class Binding {
         } else if (!c.dates.every(dayFits)) return false
         const other = t.kind === 'change' ? t.fact.changeFirst : t.fact.change
         const sameBase = !!other && (other.from !== undefined && change.from !== undefined ? other.from === change.from : other.by === change.by)
+        // The first result HealthLine can compare with is not the first one when an older one was of another sample type.
+        if (FIRST.test(c.said) && !/\bcomparable\b/i.test(c.said) && from && rec.earliestTime(t.fact.test) !== null && !this.isFirst(from)) return false
         if (FIRST.test(c.said) && t.kind === 'change' && !sameBase && !(from && this.isFirst(from))) return false
         if (!FIRST.test(c.said) && PREVIOUS_IN_COMPARISON.test(c.said) && t.kind === 'change_from_first' && !sameBase) return false
       }
@@ -1001,6 +1146,8 @@ class Binding {
         continue
       }
       const about = fact ? base : this.aboutOf(c, base, at)
+      // "The low vitamin D" is said of how things stand: the newest result, or the one of this report.
+      if (!fact && this.objectOf(at, end).length && this.isAdjective(at, end) && !c.dates.length && !c.lead.length && !about.every((f) => this.isLatest(f) || rec.isAnchor(f))) return false
       if (about.length === 0 || !named.every((n) => about.some((f) => n.has(f.test)))) return false
       if (!fact) {
         const partly = /\bpartly\s+$/i.exec(pre)
@@ -1061,6 +1208,12 @@ class Binding {
     const noun = m[4] ?? ''
     const row = m[5] !== undefined || /\bconsecutive\b/i.test(m[0])
     if (side === null || !tests.length) return false
+    // "...on 3 reports in a row over 12 months": from the first to the last of that run.
+    const span = row ? new RegExp(`^\\s+over\\s+(${NUM})\\s+months?\\b`, 'iu').exec(shape.slice(from + m[0].length, unit.to)) : null
+    if (span) {
+      this.mark(from + m[0].length, from + m[0].length + span[0].length)
+      return !window && tests.every((t) => !!rec.runSpans.get(t)?.some((r) => r.side === side && r.reports === n && r.months === numberOfWord(span[1])))
+    }
     return tests.every((t) => {
       if (row) return !window && !!rec.streaks.get(t)?.[side].has(n)
       if (m[3] !== undefined && !this.countIs(numberOfWord(m[3]), t, null, noun, window)) return false
@@ -1341,5 +1494,6 @@ export function claimHolds(side: Side, negated: boolean, status: string | null):
 
 /** True when everything the sentence says is recognised, proven, and about the result the words give it. */
 export function bindingHolds(s: Sentence): boolean {
-  return new Binding(s).holds()
+  const settled = settle(s)
+  return settled !== null && new Binding(settled).holds()
 }

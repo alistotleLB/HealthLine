@@ -558,10 +558,25 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
     used. To let a new wording through, add its check there; never add a claim word to `PLAIN`. Counts belong to the
     test they are said of (`Records.counts`, `streaks`, `stretches`: "over 5 results and 29 months"), "always" and
     "never" need every result (`Records.partial`: not all are here). `tests/unit/ai-claims.test.ts` puts the same
-    sentences through Ask, a summary, a review and a question: add a "dropped" and a "kept" case with each change;
+    sentences through Ask, a summary, a review and a question: add a "dropped" and a "kept" case with each change.
+    Wordings that say which results are meant are proven too (after the real run of 24 Dec 2026;
+    `tests/unit/ai-claims-pairs.test.ts`). `settle` proves a phrase and takes it out before the rest is checked as if it
+    stood alone: "between your last two reports" (the newest result and the one just before it, nothing left out; with no
+    test named also the last two of all reports, `Records.reportDays`, known only in Ask) and "in 2025, the year before
+    your latest ferritin result" (that result cited). "Since your first LDL result on <date>" needs the very first
+    result, not the first comparable one (`firstOn`). "3 reports in a row over 12 months" is one run, with the months of
+    that run (`Records.runSpans`). "A question for your doctor could be: what might explain ..." may be followed only by
+    a list of proven changes and statuses, so nothing is given as a cause. "Next" and "between those two results" point
+    to another sentence, which may have been dropped, so they are not let through;
   - it gives medical advice (`advice.ts` `givesAdvice`, audit A58), sentence by sentence, also softened ("you may want
     to stop", "it might help to") and also when it cites a result. "Ask your doctor about..." is let through. In a
     doctor question only a statement counts (`statesAdvice`): the question itself may be about stopping something.
+  A doctor's note is not a claim about results: its words prove nothing (`addEntry` gets no detail for it). "A note from
+  <who wrote it> on <its day> says ..." is let through when the rest gives whole sentences of the note, and HealthLine then
+  shows the whole note word for word instead of the model's report (`quoteNote`). A note that itself advises on
+  treatment or gives a cause is dropped (`checkAnswer`).
+  The real model's 34 sentences of that run are kept as fixtures in `tests/unit/ai-replay.test.ts`: it shows, without a
+  paid call, which of them the checks still keep (32).
   Used by Explain this report (`service.ts summaryRecords`, `checkClaims`), Review my history and Questions for my
   doctor (`stage5.ts findingRecords`: only that finding's evidence and counts; HealthLine's own wording repeated word
   for word passes) and Ask my records (`askRecords`). A result a placeholder points to is added to the evidence.

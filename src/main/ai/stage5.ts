@@ -555,6 +555,7 @@ function askRecords(records: Json): { rec: Records; medicineNames: string[]; cau
   const rec = new Records()
   rec.addDay(records.today)
   for (const r of rows(records.reports)) rec.addDay(r.collectedOn)
+  rec.reportDays = rows(records.reports).map((r) => text(r.collectedOn) ?? '')
   const age = (records.person as Json | undefined)?.ageYears
   rec.ageYears = typeof age === 'number' ? age : null
   const change = (c: unknown, unit: unknown, from: unknown): FactChange | undefined => {
@@ -608,12 +609,14 @@ function askRecords(records: Json): { rec: Records; medicineNames: string[]; cau
     const day = text(e.date)
     const medicine = e.kind === 'medicine' || e.kind === 'supplement'
     const lasts = e.kind === 'symptom' || e.kind === 'illness'
-    rec.addEntry(e.entryId, [e.title], { date: e.date, endsOn: e.endsOn, detail: e.detail }, {
+    // What a note says is only ever quoted (result-tokens.ts quoteNote): its words prove nothing by themselves.
+    rec.addEntry(e.entryId, [e.title], { date: e.date, endsOn: e.endsOn, detail: e.kind === 'note' ? null : e.detail }, {
       day,
       medicine,
       change: e.change === 'start' || e.change === 'dose' || e.change === 'stop' ? e.change : null,
       spans: day && !medicine ? [{ from: day, to: lasts ? text(e.endsOn) : day }] : [],
-      amount: e.kind === 'measurement' ? Number(/^\d+(?:\.\d+)?/.exec(String(e.detail))?.[0] ?? NaN) || null : null
+      amount: e.kind === 'measurement' ? Number(/^\d+(?:\.\d+)?/.exec(String(e.detail))?.[0] ?? NaN) || null : null,
+      note: e.kind === 'note' ? text(e.detail) : null
     })
     if (typeof e.entryId === 'string' && ['medicine', 'supplement', 'symptom', 'illness'].includes(String(e.kind))) causalKinds.add(e.entryId)
   }
@@ -660,9 +663,15 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
     }
     const checked = fillAndCheck(text, known, rec, (id) => validIds.has(id), { prior })
     if (!checked || checked.text.length > MAX_SENTENCE) continue
-    const lower = plain.toLowerCase()
+    // What a quoted note says is held to the same rules, whoever wrote it.
+    if (checked.quote !== undefined && givesAdvice(checked.quote)) {
+      advised = true
+      continue
+    }
+    const whole = checked.quote === undefined ? plain : `${plain} ${straight(checked.quote)}`
+    const lower = whole.toLowerCase()
     const aboutCause = checked.ids.some((id) => causalKinds.has(id)) || medicineNames.some((n) => lower.includes(n))
-    if (aboutCause && CAUSAL.test(plain)) continue
+    if (aboutCause && CAUSAL.test(whole)) continue
     if (checked.entryDay) prior = checked.entryDay
     sentences.push({ text: checked.text, resultIds: checked.ids.filter((id) => validIds.has(id)), entryKeys: checked.ids.filter((id) => !validIds.has(id)) })
   }

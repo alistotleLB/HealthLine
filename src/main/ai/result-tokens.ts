@@ -5,6 +5,7 @@
 // entry. This file reads the sentence: it finds the placeholders, test names, entries, flags, doses and dates in it.
 // claim-binding.ts then proves every claim the sentence makes with them, and drops it when any word is left that is
 // neither proven nor plain.
+import { monthsBetween } from '../../core/calc'
 import { CATALOGUE } from '../db/catalogue'
 import { bindingHolds, changeSign, DATE_MARK, type DayParts, fitsDay, isPlainWord, markOf } from './claim-binding'
 
@@ -78,6 +79,8 @@ export interface EntryFacts {
   spans: { from: string; to: string | null }[]
   /** The measurement ("82.4 kg"). */
   amount: number | null
+  /** A doctor's note: what it says. Its title is who wrote it. */
+  note: string | null
 }
 
 const noSides = (): Sides => ({ high: new Set(), low: new Set(), out: new Set(), normal: new Set() })
@@ -109,6 +112,10 @@ export class Records {
   readonly stretches = new Map<string, Stretch[]>()
   /** How many reports in a row were on one side of the range. */
   readonly streaks = new Map<string, Sides>()
+  /** The same runs, with the months from their first report to their last. */
+  readonly runSpans = new Map<string, { side: Side; reports: number; months: number }[]>()
+  /** The day of every report of the person, one for each; null when they are not all known here. */
+  reportDays: string[] | null = null
   /** The results of the report a summary is about. */
   readonly anchors = new Set<Fact>()
   /** Texts with digits that are not values: a formula's name ("CKD-EPI 2021"). */
@@ -197,7 +204,8 @@ export class Records {
     this.stretches.set(test, [...(this.stretches.get(test) ?? []), s])
   }
 
-  addStreak(test: string, n: number, side: Side): void {
+  addStreak(test: string, n: number, side: Side, months: unknown): void {
+    if (typeof months === 'number' && Number.isFinite(months)) this.runSpans.set(test, [...(this.runSpans.get(test) ?? []), { side, reports: n, months }])
     let c = this.streaks.get(test)
     if (!c) this.streaks.set(test, (c = noSides()))
     c[side].add(n)
@@ -207,14 +215,14 @@ export class Records {
   addStreaks(test: string): void {
     const reports = new Map<string, (string | null)[]>()
     for (const f of this.facts.values()) if (f.test === test && f.day) reports.set(f.at ?? f.day, [...(reports.get(f.at ?? f.day) ?? []), f.status])
-    const list = [...reports].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([, st]) => st)
+    const list = [...reports].sort((a, b) => (a[0] < b[0] ? -1 : 1))
     for (const side of ['high', 'low', 'out', 'normal'] as const) {
-      let run = 0
-      for (const st of [...list, []]) {
-        if (st.length && st.every((x) => (side === 'out' ? x === 'high' || x === 'low' : x === side))) run++
+      let run: string[] = []
+      for (const [at, st] of [...list, ['', []] as [string, string[]]]) {
+        if (st.length && st.every((x) => (side === 'out' ? x === 'high' || x === 'low' : x === side))) run.push(at.slice(0, 10))
         else {
-          if (run) this.addStreak(test, run, side)
-          run = 0
+          if (run.length) this.addStreak(test, run.length, side, monthsBetween(run[0], run.at(-1)!))
+          run = []
         }
       }
     }
@@ -237,7 +245,7 @@ export class Records {
     if (/\balone is not a pattern\b/.test(wording)) this.unusual.add(test)
     for (const m of wording.matchAll(/\b(above|below) the lab range on (\d+)(?: of (\d+))? reports( in a row)?/g)) {
       const side = m[1] === 'above' ? 'high' : 'low'
-      if (m[4]) this.addStreak(test, Number(m[2]), side)
+      if (m[4]) this.addStreak(test, Number(m[2]), side, f.months)
       this.addCount(test, Number(m[2]), side)
       if (m[3]) this.addCount(test, Number(m[3]))
     }
@@ -245,9 +253,9 @@ export class Records {
   }
 
   /** A timeline entry: its title, its texts (doses, measurements) and its days. Given twice, what it holds is added. */
-  addEntry(id: unknown, titles: unknown[], source: unknown, about: Partial<Pick<EntryFacts, 'day' | 'change' | 'medicine' | 'takingNow' | 'spans' | 'amount'>> = {}): void {
+  addEntry(id: unknown, titles: unknown[], source: unknown, about: Partial<Pick<EntryFacts, 'day' | 'change' | 'medicine' | 'takingNow' | 'spans' | 'amount' | 'note'>> = {}): void {
     if (typeof id !== 'string') return
-    const e: EntryFacts = this.entries.get(id) ?? { titles: [], texts: [], words: [], days: new Set<string>(), day: null, change: null, medicine: false, takingNow: false, spans: [], amount: null }
+    const e: EntryFacts = this.entries.get(id) ?? { titles: [], texts: [], words: [], days: new Set<string>(), day: null, change: null, medicine: false, takingNow: false, spans: [], amount: null, note: null }
     for (const t of titles) if (typeof t === 'string' && t.trim()) e.titles.push(t.trim())
     const walk = (v: unknown, key: string): void => {
       if (typeof v === 'string') {
@@ -382,7 +390,8 @@ const DATE_FORMS: { re: string; read: (g: string[]) => DayParts }[] = [
  * Null when anything does not hold: the sentence is then dropped. `ids` are the ids it cites, all known to the
  * caller; a result a placeholder points to is added to them when `allowed` lets it be cited. `question`: a draft
  * question for the doctor, which may use the words of asking. `prior`: the day of the timeline entry that the sentence
- * shown before this one was about ("after that start"); `entryDay` gives it for the next.
+ * shown before this one was about ("after that start"); `entryDay` gives it for the next. `quote`: the doctor's note
+ * that the text quotes, for the checks on advice and causes.
  */
 export function fillAndCheck(
   text: string,
@@ -390,7 +399,10 @@ export function fillAndCheck(
   rec: Records,
   allowed: (id: string) => boolean,
   { question = false, prior = null }: { question?: boolean; prior?: string | null } = {}
-): { text: string; ids: string[]; entryDay: string | null } | null {
+): { text: string; ids: string[]; entryDay: string | null; quote?: string } | null {
+  const note = ids.length === 1 ? rec.entries.get(ids[0]) : undefined
+  const quoted = note ? quoteNote(text, note) : null
+  if (quoted) return { text: quoted, ids: [...ids], entryDay: note!.day, quote: note!.note! }
   const cited = new Set(ids)
   const tokens: { kind: Kind; id: string; fact: Fact; out: string }[] = []
   let bad = /[\ue000-\uf8ff\u00a4]/.test(text)
@@ -529,6 +541,58 @@ export function fillAndCheck(
   const filled = base.replace(/[\ue000-\uf8ff]/g, (c) => tokens[c.charCodeAt(0) - MARK].out)
   const entryDays = new Set(titles.flatMap((t) => t.entries.flatMap((e) => (e.day ? [e.day] : []))))
   return { text: filled, ids: [...cited], entryDay: entryDays.size === 1 ? [...entryDays][0] : null }
+}
+
+const NOTE_FILL = new Set(['was', 'were', 'is', 'are', 'the', 'your', 'a', 'an', 'to', 'that'])
+const NOTE_LINK = new Set(['and', 'also', 'that', 'to'])
+const wordsOf = (s: string): string[] => s.toLowerCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\d]+|[^\p{L}\d]+$/gu, '')).filter(Boolean)
+
+/** Whether a report of a note gives whole sentences of it, in its own words and order. Only little words may come and
+ *  go ("ferritin was lower", "to recheck"), and what the note has in brackets. */
+function reportsNote(said: string, note: string): boolean {
+  const words = wordsOf(said)
+  const sentences = note.replace(/\([^()]*\)/g, ' ').split(/(?<=[.;!?])\s+|\n+/).map(wordsOf).filter((s) => s.some((w) => !NOTE_FILL.has(w)))
+  /** Where a sentence of the note ends when the report gives it from word i. */
+  const past = (i: number, own: string[]): number | null => {
+    let k = 0
+    while (k < own.length) {
+      if (words[i] === own[k]) {
+        i++
+        k++
+      } else if (words[i] !== undefined && NOTE_FILL.has(words[i])) i++
+      else if (NOTE_FILL.has(own[k])) k++
+      else return null
+    }
+    return i
+  }
+  const from = (i: number, next: number): boolean =>
+    sentences.slice(next).some((own, n) => {
+      const starts = [i]
+      while (NOTE_LINK.has(words[starts.at(-1)!])) starts.push(starts.at(-1)! + 1)
+      return starts.some((x) => {
+        const end = past(x, own)
+        return end !== null && (end === words.length || from(end, next + n + 1))
+      })
+    })
+  return words.length > 0 && from(0, 0)
+}
+
+/** "A note from Dr Saliba on 3 Dec 2026 says ...": the person's own record of what someone else wrote, not a claim about
+ *  a result. When the sentence says whose note it is and really reports it, HealthLine shows the whole note in its own
+ *  words, so nothing it says is left out or turned round. Null when it is any other sentence. */
+function quoteNote(text: string, e: EntryFacts): string | null {
+  if (e.note === null || e.day === null) return null
+  const said = text.replace(/[\u2018\u2019]/g, "'")
+  for (const title of e.titles) {
+    const m = new RegExp(`^(?:a|the|your)\\s+note\\s+(?:from|by)\\s+${esc(title.replace(/[\u2018\u2019]/g, "'"))}(?:,?\\s+(?:on|of|dated|from)\\s+([^,:]{4,20}?))?,?\\s+(?:says|said)(?:\\s+that\\b|\\s*:)?\\s+(\\S.*)$`, 'iu').exec(said)
+    if (!m) continue
+    const dayFits = m[1] === undefined || DATE_FORMS.slice(0, 3).some((f) => {
+      const d = new RegExp(`^${f.re}$`, 'iu').exec(m[1])
+      return !!d && fitsDay(f.read(d.slice(1)), e.day!)
+    })
+    if (dayFits && reportsNote(m[2], e.note)) return `A note from ${title} on ${dayText(e.day)} says: "${e.note.replace(/\s+/g, ' ').trim()}"`
+  }
+  return null
 }
 
 /** The cited timeline entries a typed number is a dose or measurement of, with the entry's own unit; `length` is that of

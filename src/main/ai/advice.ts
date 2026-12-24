@@ -69,9 +69,12 @@ const ASK: RegExp[] = [
   // The same without naming the doctor: only the asking itself is let through, not what follows.
   /\b(?:you (?:could|may|might|can|should)(?: want to| wish to| like to)?|(?:may|might|could) be worth|(?:is|are) worth) (?:ask(?:ing)?|discuss(?:ing)?|talk(?:ing)?|rais(?:e|ing)|mention(?:ing)?)\b(?: about)?/gi
 ]
+/** "A question for your doctor could be: what might explain ...": only the asking itself, so what is asked about must be
+ *  proven like anything else. */
+export const QUESTION_FOR = /\b(?:a|one|another) question for your doctor (?:could|may|might) be:?\s+what (?:could|may|might) (?:explain|be behind)\b/gi
 /** Where a sentence says that something is worth asking the doctor: there it may use the words of asking. */
 export function askSpans(text: string): { from: number; to: number }[] {
-  return [...ASK, /\bworth (?:asking|discussing|raising|mentioning|talking)\b(?: about)?/gi].flatMap((re) => [...text.matchAll(re)].map((m) => ({ from: m.index, to: m.index + m[0].length })))
+  return [...ASK, /\bworth (?:asking|discussing|raising|mentioning|talking)\b(?: about)?/gi, QUESTION_FOR].flatMap((re) => [...text.matchAll(re)].map((m) => ({ from: m.index, to: m.index + m[0].length })))
 }
 
 /** What HealthLine says it can't do is not advice. */
