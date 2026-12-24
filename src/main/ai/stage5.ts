@@ -11,6 +11,7 @@ import { buildFindings, humanDate, valueText } from '../services/findings'
 import { CALC_PREFIX, deriveAll } from '../services/derived'
 import { buildTestHistory, measureOf } from '../services/history'
 import { baselineChange } from '../services/insight'
+import { listQuestions } from '../services/questions'
 import { buildTimeline } from '../services/timeline'
 import { givesAdvice, statesAdvice } from './advice'
 import { fillAndCheck, PLACEHOLDER_RULES, Records, roundPercent, type FactChange } from './result-tokens'
@@ -21,9 +22,11 @@ export const QUESTIONS_SCHEMA = 'healthline.ai.questions'
 /** 2: Ask my records takes the last few exchanges of the conversation ("earlier") for follow-up questions.
  *  3: values, ranges and statuses are placeholders that HealthLine fills in (audit A18).
  *  4: latestResultOn, and one claim is tied to one result.
- *  5: latestResultAt and collectedAt; every word of a sentence is known and proven (claim-binding.ts). Saved wording with another version is treated as outdated
+ *  5: latestResultAt and collectedAt; every word of a sentence is known and proven (claim-binding.ts).
+ *  6: the checks got stricter (fourth review, 24 Dec 2026: ai-claims-round5.test.ts), and existingQuestions holds no
+ *  draft that is out of date. Saved wording with another version is treated as outdated
  *  (saved.ts), so raise this, ASK_PROMPT_VERSION and SUMMARY_INPUT_VERSION too when the checks get stricter. */
-export const STAGE5_PROMPT_VERSION = 5
+export const STAGE5_PROMPT_VERSION = 6
 /** How many earlier exchanges a follow-up question carries. */
 export const MAX_EARLIER = 3
 /** Ask my records input and prompt. 3: the person's timeline (medicines, measurements, symptoms, illnesses, doctor's
@@ -31,8 +34,8 @@ export const MAX_EARLIER = 3
  *  change from the previous and from the first comparable result, so "how much did it change?" has an answer. 5: placeholders (audit A18); no limit on showResults (A62).
  *  6: previousResultId, corrected values under notCompared, and one claim is tied to one result.
  *  7: collection times and comparison groups; every word of a sentence is known and proven; "can't answer" is said in
- *  HealthLine's own words. */
-export const ASK_PROMPT_VERSION = 7
+ *  HealthLine's own words. 8: the checks got stricter (fourth review, 24 Dec 2026). */
+export const ASK_PROMPT_VERSION = 8
 export const REVIEW_KIND = 'history_review'
 export const ASK_KIND = 'ask'
 export const QUESTIONS_KIND = 'doctor_questions'
@@ -259,7 +262,8 @@ export function buildQuestionsInput(store: Store, profileId: string, keys: strin
       today: today(now),
       person: person(store, profileId, today(now)),
       findings: chosen.map((f) => findingInput(f, latest(f.testId))),
-      existingQuestions: store.listQuestions(profileId).map((q) => q.text)
+      // As the list shows them: a draft that is out of date holds old values (fourth review, 24 Dec 2026).
+      existingQuestions: listQuestions(store, profileId).map((q) => q.text)
     }
   }
 }
@@ -621,7 +625,7 @@ function askRecords(records: Json): { rec: Records; medicineNames: string[]; cau
     if (typeof e.entryId === 'string' && ['medicine', 'supplement', 'symptom', 'illness'].includes(String(e.kind))) causalKinds.add(e.entryId)
   }
   for (const m of rows(tl.medicines)) {
-    const spans = rows(m.spans).flatMap((x) => (text(x.firstDay) ? [{ from: x.firstDay as string, to: text(x.lastDayTaken) }] : []))
+    const spans = rows(m.spans).flatMap((x) => (text(x.firstDay) ? [{ from: x.firstDay as string, to: text(x.lastDayTaken), dose: [x.dose, x.howOften].filter(text).join(' ') }] : []))
     for (const id of (m.entryIds as unknown[]) ?? []) rec.addEntry(id, [m.name], { spans: m.spans, note: m.note }, { medicine: true, takingNow: m.takingNow === true, spans })
   }
   const medicineNames = rows(tl.medicines).map((m) => (typeof m.name === 'string' ? m.name.trim().toLowerCase() : '')).filter((n) => n.length >= 3)
