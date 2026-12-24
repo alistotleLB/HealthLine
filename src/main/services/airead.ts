@@ -11,7 +11,7 @@ import { ocrCheck } from '../ai/ocr-check'
 import type { AiModelProvider } from '../ai/types'
 import { VisionError, type PatientIdentity } from '../ai/vision'
 import { decimalCommaOf, rowsToExtracted, visionReadRows, type VisionDetails, type VisionRow } from '../ai/vision-rows'
-import { checkReadRows, fastingNoteOf, readReport, readReportDetails } from '../extract'
+import { checkReadRows, fastingNoteOf, matchBySample, readReport, readReportDetails } from '../extract'
 import { reportSamplesOf } from '../../core/sample'
 import { readRowDetails } from '../extract/row-details'
 import type { PageReading } from '../extract/page'
@@ -156,6 +156,7 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
   }
   rows.sort((a, b) => (a.box?.page ?? 0) - (b.box?.page ?? 0))
   readRowDetails(whole, rows, opts.catalogue)
+  matchBySample(rows, opts, { labName: details.labName, fasting, report: samples })
   rows.forEach((r, i) => (r.position = i))
   return {
     ...details,

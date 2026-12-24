@@ -59,6 +59,8 @@ export interface Finding {
   unit: string
   /** single_unusual: how many earlier results were in range. */
   earlierInRange?: number
+  /** single_unusual: how many results of the latest report are outside, when it is more than one. */
+  onLatest?: number
 }
 
 const isOut = (s: RangeStatus): s is 'high' | 'low' => s === 'high' || s === 'low'
@@ -192,13 +194,15 @@ function baselineShift(s: Series): Finding | null {
   }
 }
 
-/** One unusual result: the latest report's is outside the range and at least two earlier ones were all inside. */
+/** One unusual result: the latest report's is outside the range and those of at least two earlier reports were all inside.
+ *  Two rows of one report count as one report (audit A46). */
 function singleUnusual(s: Series): Finding | null {
   const reports = byReport(s.points.filter((p) => p.status !== 'unknown'))
-  const last = reports.pop()?.findLast((p) => isOut(p.status))
+  const outside = (reports.pop() ?? []).filter((p) => isOut(p.status))
+  const last = outside[outside.length - 1]
   const earlier = reports.flat()
-  if (!last || !isOut(last.status) || earlier.length < 2 || !earlier.every((p) => p.status === 'normal')) return null
-  const evidence = [...earlier, last]
+  if (!last || !isOut(last.status) || outside.some((p) => p.status !== last.status) || reports.length < 2 || !earlier.every((p) => p.status === 'normal')) return null
+  const evidence = [...earlier, ...outside]
   const ids = evidence.map((p) => p.id)
   return {
     key: keyOf('single_unusual', s.testId, ids),
@@ -209,6 +213,7 @@ function singleUnusual(s: Series): Finding | null {
     n: evidence.length,
     months: span(evidence),
     earlierInRange: earlier.length,
+    ...(outside.length > 1 ? { onLatest: outside.length } : {}),
     to: last.comparator === null ? { id: last.id, value: last.value } : undefined,
     unit: s.unit
   }

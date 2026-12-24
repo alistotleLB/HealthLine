@@ -2,6 +2,7 @@
 // stool. Pure, no I/O. The matcher uses the answer so a urine, semen or stool result is never filed as a blood test
 // (core/match.ts), and the app labels each report by the samples its tests were measured in.
 import type { SampleKind, TestDef } from '../shared/types'
+import { isSpecimenName, specimenKey } from './method'
 
 /** The sample of a row: a known kind, 'unsure' (a non-blood heading but not which sample), or null (no sign). */
 export type RowSample = Exclude<SampleKind, 'blood' | 'other'> | 'unsure' | null
@@ -105,6 +106,25 @@ export function headingSample(text: string): 'blood' | 'other' | 'mixed' | null 
 export function sampleOfTest(specimen: TestDef['specimen']): SampleKind {
   return specimen === 'serum' || specimen === 'plasma' || specimen === 'whole-blood' ? 'blood' : specimen
 }
+
+/** The sample kind a printed sample name means ("Serum", "Urine 24 h"), or null when it does not say. */
+export function sampleKindOf(printed: string | null | undefined): SampleKind | null {
+  const key = specimenKey(printed)
+  if (key === null) return isSpecimenName(printed ?? '') ? 'blood' : null
+  if (/^(serum|plasma|whole blood|capillary blood)$/.test(key)) return 'blood'
+  const word = key.split(' ')[0]
+  if (word === 'urine' || word === 'semen' || word === 'stool') return word
+  return /^(csf|saliva|swab)$/.test(word) ? 'other' : null
+}
+
+/** The sample printed for a result is known not to be the one its test is measured in (audit A26). */
+export function sampleContradicts(printed: string | null | undefined, specimen: TestDef['specimen']): boolean {
+  const kind = sampleKindOf(printed)
+  return kind !== null && sampleOfTest(specimen) !== 'other' && kind !== sampleOfTest(specimen)
+}
+
+/** The question asked on Review about such a row. */
+export const sampleQuestion = (printed: string, testName: string): string => `The sample is printed as "${printed}", so this is not ${testName}. Choose the test that matches it.`
 
 const ORDER: SampleKind[] = ['blood', 'urine', 'semen', 'stool', 'other']
 

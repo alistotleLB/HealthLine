@@ -201,7 +201,8 @@ export function buildCompare(store: Store, profileId: string, reportA?: string |
       onlyA: rows.filter((r) => r.a && !r.b).length,
       onlyB: rows.filter((r) => !r.a && r.b).length,
       // "Now" needs an earlier result that was inside: one not measured, or without a range, says nothing (audit A50).
-      nowOutside: rows.filter((r) => !r.calculated && out(r.b) && r.a?.status === 'normal').length
+      // Nor does one the row itself says can't be compared (another method or sample, several results).
+      nowOutside: rows.filter((r) => !r.calculated && !r.notComparable && out(r.b) && r.a?.status === 'normal').length
     }
   }
 }

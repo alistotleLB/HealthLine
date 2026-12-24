@@ -64,6 +64,10 @@ export function plainText(f: Finding, testName: string, pts: Map<string, History
     case 'single_unusual': {
       const side = f.direction === 'high' ? 'above' : 'below'
       const k = f.earlierInRange ?? 0
+      if (f.onLatest) {
+        const values = f.resultIds.slice(-f.onLatest).map((id) => v(id))
+        return `${testName} was ${side} the lab range in ${f.onLatest} results on ${lastDate} (${values.slice(0, -1).join(', ')} and ${values[values.length - 1]}); the ${k} results before them were inside the range. One report alone is not a pattern.`
+      }
       return `${testName} was ${side} the lab range on ${lastDate} (${v(lastId)}); the ${k} results before it were inside the range. One result alone is not a pattern.`
     }
   }

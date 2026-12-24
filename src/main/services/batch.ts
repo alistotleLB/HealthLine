@@ -104,18 +104,28 @@ export function unfinishedBatches(store: Store, profileId: string): BatchProgres
   for (const id of store.listBatchIds(profileId)) {
     if (running.has(id)) continue
     const b = store.getBatch(id)
+    if (store.getSetting(clearedKey(id)) !== null) continue
     // A report confirmed without its missing pages is not brought up at every start; Review still offers Retry.
     if (b && b.files.some((f) => needsRetry(f, store) && !(f.state === 'done' && f.reportId && store.getReport(f.reportId)?.status === 'confirmed'))) out.push(toProgress(b, store))
   }
   return out
 }
 
-/** Clears a batch from the list. Kept originals that nothing else uses (failed and interrupted files) are removed. */
+/** Set once an import was cleared from the list but still knows which pages a report misses. */
+const clearedKey = (batchId: string): string => `import-cleared.${batchId}`
+
+/**
+ * Clears a batch from the list. Kept originals that nothing else uses (failed and interrupted files) are removed. What a
+ * saved report still misses is kept, so its Review goes on offering Retry (audit A38); only the list forgets it.
+ */
 export function dismissBatch(store: Store, batchId: string): void {
   if (running.has(batchId)) throw new Error('This import is still running.')
   const b = store.getBatch(batchId)
   if (!b) return
-  const orphans = b.files.filter((f) => f.storedPath && !store.storedPathInUse(f.storedPath, { batchId, idx: f.idx })).map((f) => f.storedPath!)
-  store.deleteBatch(batchId)
+  const orphans = b.files.filter((f) => f.storedPath && !(f.state === 'done' && needsRetry(f, store)) && !store.storedPathInUse(f.storedPath, { batchId, idx: f.idx })).map((f) => f.storedPath!)
+  if (b.files.some((f) => f.state === 'done' && needsRetry(f, store))) {
+    store.setSetting(clearedKey(batchId), '1')
+    for (const f of b.files) if (!(f.state === 'done' && needsRetry(f, store))) store.deleteBatchFile(batchId, f.idx)
+  } else store.deleteBatch(batchId)
   for (const p of orphans) removeOriginal(store, p)
 }

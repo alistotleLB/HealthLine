@@ -268,6 +268,30 @@ function targetIn(t: PersonalTarget | null, testId: string, displayUnit: string 
   return { ...t, low, high, unit: displayUnit }
 }
 
+/**
+ * The limits to store when at least one was left as shown: that one stays exactly as stored, and a changed one is worked
+ * out in the same stored unit, with as many decimals as it takes to show again what was typed. Null: both changed, or
+ * no rule converts back, so both are stored as typed.
+ */
+function keepUntouched(testId: string, stored: PersonalTarget, shown: PersonalTarget, typed: { low: number | null; high: number | null }): { low: number | null; high: number | null } | null {
+  const limit = (k: 'low' | 'high'): number | null | undefined => {
+    const v = typed[k]
+    if (v === shown[k]) return stored[k]
+    if (v === null || canon(shown.unit) === canon(stored.unit)) return v
+    const back = convertMeasure(testId, { value: v, comparator: null, unit: shown.unit }, stored.unit, { exact: true })
+    if ('error' in back) return undefined
+    for (let d = 0; d <= 6; d++) {
+      const x = Number(back.measure.value.toFixed(d))
+      const again = convertMeasure(testId, { value: x, comparator: null, unit: stored.unit }, shown.unit)
+      if (!('error' in again) && again.measure.value === v) return x
+    }
+    return back.measure.value
+  }
+  if ((['low', 'high'] as const).every((k) => typed[k] !== shown[k] || stored[k] === null)) return null
+  const [low, high] = [limit('low'), limit('high')]
+  return low === undefined || high === undefined ? null : { low, high }
+}
+
 /** Stage 4: saves or clears the personal target range a doctor gave. */
 export function setTarget(store: Store, profileId: unknown, testId: unknown, target: unknown): TestHistoryView {
   if (typeof profileId !== 'string' || typeof testId !== 'string') throw new Error('Profile and test ids must be text.')
@@ -287,12 +311,13 @@ export function setTarget(store: Store, profileId: unknown, testId: unknown, tar
   if (low !== null && high !== null && low > high) throw new Error('The lower limit must not be above the upper limit.')
   if (typeof t.unit !== 'string' || !t.unit.trim()) throw new Error('The target needs a unit.')
   const note = typeof t.note === 'string' && t.note.trim() ? t.note.trim().slice(0, 200) : null
-  // The limits come back as shown, rounded in the display unit. When they were not changed, the stored ones stay:
-  // editing only the note must not turn 100 mg/dL into 5.6 mmol/L and then 101 (audit A47).
+  // The limits come back as shown, rounded in the display unit. One that was not changed stays as stored: editing the
+  // note, or only the other limit, must not turn 100 mg/dL into 5.6 mmol/L and then 101 (audit A47).
   const stored = store.getTarget(profileId, testId)
   const shown = buildTestHistory(store, profileId, testId).target
-  const same = stored && shown && shown.low === low && shown.high === high && canon(shown.unit) === canon(t.unit)
-  store.setTarget(profileId, testId, same ? { low: stored.low, high: stored.high, unit: stored.unit, note } : { low, high, unit: t.unit.trim(), note })
+  const inShown = stored && shown && canon(shown.unit) === canon(t.unit)
+  const kept = inShown ? keepUntouched(testId, stored, shown, { low, high }) : null
+  store.setTarget(profileId, testId, kept ? { ...kept, unit: stored!.unit, note } : { low, high, unit: t.unit.trim(), note })
   return buildTestHistory(store, profileId, testId)
 }
 

@@ -72,6 +72,8 @@ export interface ExtractedReport {
   /** Every page that prints a patient beside a label, in page order: a file can hold two people's reports. */
   pagePatients?: PagePatient[]
   collected: PrintedDate | null
+  /** The collection date each page prints beside a label: a later page can belong to another day's report (audit A9). */
+  pageCollected?: { page: number; collected: PrintedDate }[]
   reported: PrintedDate | null
   fasting: boolean | null
   /** The report's decimal style: true = decimal comma, false = decimal point, null = could not tell. */

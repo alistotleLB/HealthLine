@@ -2,7 +2,8 @@
 // comparison and All results can treat them like lab results. Ali, N-021: a lab-printed value of the same test
 // (eGFR 88) and HealthLine's own calculation (91) are both kept; calculated records have their own series.
 import { DERIVED, calculateDerived, type DerivedContext } from '../../core/derived'
-import { methodKey } from '../../core/method'
+import { methodKey, specimenKey } from '../../core/method'
+import { sampleKindOf } from '../../core/sample'
 import { normaliseUnit } from '../../core/units'
 import type { Profile } from '../../shared/types'
 import type { ConfirmedResult, Store } from '../db/store'
@@ -56,7 +57,9 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile, waiting: Map
         const rs = byTest.get(testId)
         if (!rs || rs.length !== 1 || waiting.get(reportId)?.has(testId)) return null
         // Unrounded conversion: rounding an input first would change the result (HOMA-IR 3.73 instead of 3.70).
-        const v = exactValue(rs[0], unit)
+        // Every input is a blood test: one printed for another sample was matched wrongly (audit A26).
+        const sample = sampleKindOf(rs[0].specimen)
+        const v = sample !== null && sample !== 'blood' ? null : exactValue(rs[0], unit)
         if (v === null) return null
         used.push(rs[0].id)
         return v
@@ -78,7 +81,9 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile, waiting: Map
       }
       if (!outcome || !('value' in outcome)) continue
       const inputs = [...used]
-      // Input methods travel with the value, so a method change in an input breaks the calculated series too.
+      // Input methods and samples travel with the value, so a change of either in an input breaks the calculated series
+      // too (audit A26).
+      const samples = new Map(inputs.map((id) => results.find((r) => r.id === id)?.specimen ?? null).flatMap((s) => (specimenKey(s) ? [[specimenKey(s), s] as const] : [])))
       const methods = [...new Set(inputs.map((id) => methodKey(results.find((r) => r.id === id)?.method) ?? '').filter(Boolean))]
       out.push({
         ...first,
@@ -95,7 +100,7 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile, waiting: Map
         refHigh: null,
         labFlag: null,
         qualitative: null,
-        specimen: null,
+        specimen: samples.size ? [...samples.values()].join(' + ') : null,
         method: methods.length ? methods.join(' + ') : null,
         page: null,
         bbox: null,
@@ -109,13 +114,16 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile, waiting: Map
   return out
 }
 
-/** Tests with a row still to be checked, per confirmed report. Rows answered "leave out the new one" do not count. */
+/**
+ * Tests with a row still to be checked, per confirmed report. A row whose test is not settled counts for every test it
+ * may be (audit A55). Rows answered "leave out the new one" do not count.
+ */
 function waitingTests(store: Store, profileId: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
   for (const rep of store.listReportsWithWaitingRows(profileId)) {
     const answers = store.duplicateAnswers(rep.id)
-    const rows = store.listReportResults(rep.id).filter((r) => r.status === 'pending' && r.testId && answers.get(r.id)?.answer !== 'skip_new')
-    out.set(rep.id, new Set(rows.map((r) => r.testId!)))
+    const rows = store.listReportResults(rep.id).filter((r) => r.status === 'pending' && answers.get(r.id)?.answer !== 'skip_new')
+    out.set(rep.id, new Set(rows.flatMap((r) => (r.testId ? [r.testId] : (r.review?.candidates ?? []).map((c) => c.testId)))))
   }
   return out
 }

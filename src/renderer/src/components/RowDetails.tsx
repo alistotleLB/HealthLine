@@ -1,16 +1,16 @@
 // The method and sample printed for one row on Review (audit A26): shown quietly under the test's name, and correctable,
-// because they decide which results are compared. Nothing shows when the report prints neither.
+// because they decide which results are compared. When neither was read, only the selected row offers to add them.
 import { useState, type KeyboardEvent } from 'react'
 import type { ReviewRow, ReviewView } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
 
-export function RowDetails({ row, onChanged }: { row: ReviewRow; onChanged: (v: ReviewView) => void }) {
+export function RowDetails({ row, selected, onChanged }: { row: ReviewRow; selected: boolean; onChanged: (v: ReviewView) => void }) {
   const [draft, setDraft] = useState<{ method: string; specimen: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const shown = [row.method && `Method: ${row.method}`, row.specimen && `Sample: ${row.specimen}`].filter(Boolean).join(' · ')
-  if (!shown && !draft) return null
+  if (!shown && !draft && !selected) return null
 
   const close = (): void => {
     setDraft(null)
@@ -42,15 +42,15 @@ export function RowDetails({ row, onChanged }: { row: ReviewRow; onChanged: (v: 
     return (
       <button
         type="button"
-        className="row-details caption"
+        className={shown ? 'row-details caption' : 'row-details row-details-add caption'}
         tabIndex={-1}
-        title="Change the method or sample"
+        title={shown ? 'Change the method or sample' : 'Type the method or sample the report prints for this result'}
         onClick={(e) => {
           e.stopPropagation()
           setDraft({ method: row.method ?? '', specimen: row.specimen ?? '' })
         }}
       >
-        {shown}
+        {shown || 'Add method or sample'}
       </button>
     )
   return (

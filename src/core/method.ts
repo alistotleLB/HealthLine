@@ -106,10 +106,13 @@ export function isSpecimenName(text: string): boolean {
 
 /** The sample as compared; null when nothing telling is printed. */
 export function specimenKey(specimen: string | null | undefined): string | null {
-  const f = fold(specimen ?? '')
-  if (!f) return null
-  const known = SPECIMENS.find(([, re]) => re.test(f))
-  return known ? known[0] : f.replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || null
+  // A calculated result carries the samples of its inputs, joined with " + " (services/derived.ts).
+  const keys = (specimen ?? '').split(' + ').flatMap((part) => {
+    const f = fold(part)
+    const known = SPECIMENS.find(([, re]) => re.test(f))
+    return (known ? known[0] : f.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()) || []
+  })
+  return keys.length ? [...new Set(keys)].sort().join(' + ') : null
 }
 
 /** Two names both known, and known to mean different things. */

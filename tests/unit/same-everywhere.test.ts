@@ -103,9 +103,16 @@ describe('findings say what the latest result is', () => {
       { testId: 'sodium', text: '149', unit: 'mmol/L', ...range(135, 145) }
     ])
     expect(findingOf('repeated_out_of_range', 'sodium')).toBeUndefined()
-    expect(findingOf('single_unusual', 'sodium')!.text).toContain('the 2 results before it were inside')
+    expect(findingOf('single_unusual', 'sodium')!.text).toContain('in 2 results on 10 Jul 2025 (148 mmol/L and 149 mmol/L); the 2 results before them were inside')
     na('2026-01-10', '150')
     expect(findingOf('repeated_out_of_range', 'sodium')!.text).toContain('on 2 reports in a row')
+  })
+
+  it('needs two earlier reports, not two earlier rows, to call a result unusual (A46)', () => {
+    const line = (text: string): Line => ({ testId: 'potassium', text, unit: 'mmol/L', ...range(3.5, 5) })
+    report('2025-01-10', [line('4.1'), line('4.2')])
+    report('2025-07-10', [line('5.6')])
+    expect(findingOf('single_unusual', 'potassium')).toBeUndefined()
   })
 
   it('judges a change from the unrounded values (A16)', () => {
@@ -231,6 +238,15 @@ describe('one value, unit and status everywhere', () => {
     report('2026-01-10', [k('5.6'), { testId: 'sodium', text: '150', unit: 'mmol/L', ...range(135, 145) }, { testId: 'chloride', text: '120', unit: 'mmol/L', ...range(98, 107) }])
     expect(buildCompare(store, pid)!.counts.nowOutside).toBe(1)
   })
+
+  it('Compare does not count a result measured by another method as "now outside" (A50)', () => {
+    const tsh = (text: string, method: string): Line => ({ testId: 'tsh', text, unit: 'mIU/L', method, ...range(0.4, 4) }) as Line
+    report('2025-01-10', [tsh('2.1', 'ECLIA')])
+    report('2026-01-10', [tsh('5.6', 'ELISA')])
+    const view = buildCompare(store, pid)!
+    expect(view.rows[0].notComparable).toMatch(/different methods/)
+    expect(view.counts.nowOutside).toBe(0)
+  })
 })
 
 describe('limits that include or exclude their own number (A48)', () => {
@@ -280,6 +296,17 @@ describe('personal targets', () => {
     // A changed limit is saved as typed.
     setTarget(store, pid, 'glucose-fasting', { low: null, high: 6.1, unit: 'mmol/L', note: null })
     expect(store.getTarget(pid, 'glucose-fasting')).toMatchObject({ low: null, high: 6.1, unit: 'mmol/L' })
+  })
+
+  it('editing one limit leaves the other as it was (A47)', () => {
+    report('2026-01-10', [{ testId: 'glucose-fasting', text: '95', unit: 'mg/dL' }])
+    setTarget(store, pid, 'glucose-fasting', { low: 70, high: 100, unit: 'mg/dL', note: null })
+    setDisplayUnit(store, pid, 'glucose-fasting', 'mmol/L')
+    const shown = buildTestHistory(store, pid, 'glucose-fasting').target!
+    const after = setTarget(store, pid, 'glucose-fasting', { low: 4.1, high: shown.high, unit: shown.unit, note: null }).target!
+    expect(after).toMatchObject({ low: 4.1, high: shown.high, unit: 'mmol/L' })
+    setDisplayUnit(store, pid, 'glucose-fasting', 'mg/dL')
+    expect(buildTestHistory(store, pid, 'glucose-fasting').target).toMatchObject({ low: 74, high: 100, unit: 'mg/dL' })
   })
 
   it('a target goes with its own test (A54)', () => {

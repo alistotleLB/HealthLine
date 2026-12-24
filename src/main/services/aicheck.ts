@@ -277,6 +277,8 @@ function addVisionRow(store: Store, reportId: string, row: ExtractedRow): string
     refHigh: row.refHigh,
     labFlag: row.labFlag,
     qualitative: row.qualitative,
+    specimen: row.specimen ?? null,
+    method: row.method ?? null,
     fasting: report?.fasting ?? null,
     status: 'pending',
     page: row.box?.page ?? null,

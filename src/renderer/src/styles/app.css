@@ -1930,6 +1930,11 @@ kbd {
   cursor: pointer;
 }
 
+.row-details-add {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .row-details:hover {
   background: rgba(17, 19, 21, 0.05);
 }

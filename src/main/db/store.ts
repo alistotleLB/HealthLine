@@ -2,6 +2,7 @@
 // behind this class (e.g. by swapping openDatabase) without touching callers.
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { DERIVED } from '../../core/derived'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import type {
   Comparator,
@@ -480,6 +481,17 @@ export function isRealPastDate(value: unknown): value is string {
   return y * 10000 + m * 100 + d <= todayKey
 }
 
+/** Every test a calculated value is worked out from. */
+const DERIVED_INPUTS = new Set(DERIVED.flatMap((d) => d.variants.flatMap((v) => v.inputs.map((i) => i.testId))))
+
+/** Which of two reports was issued later, by the printed report date and, on one day, the printed time; 0 = can't tell. */
+function issuedOrder(a: Pick<StoredReport, 'reportDate'>, b: Pick<StoredReport, 'reportDate'>): number {
+  const [x, y] = [a.reportDate ?? '', b.reportDate ?? '']
+  if (!x || !y) return 0
+  if (x.slice(0, 10) !== y.slice(0, 10)) return x > y ? 1 : -1
+  return x.includes('T') && y.includes('T') ? x.localeCompare(y) : 0
+}
+
 export class Store {
   private readonly aiVersions = new Map<string, number>()
   readonly db: DatabaseSync
@@ -712,6 +724,8 @@ export class Store {
     const base = `own-${key.replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'test'}`
     let id = base
     for (let n = 2; this.db.prepare('SELECT 1 FROM tests WHERE id = ?').get(id); n++) id = `${base}-${n}`
+    // What an older version left behind for a test that had this id never passes to the new one (audit A54).
+    this.db.prepare('DELETE FROM personal_targets WHERE test_id = ?').run(id)
     const order = (this.db.prepare('SELECT COALESCE(MAX(sort_order), 0) AS m FROM tests').get() as Row).m
     this.db
       .prepare(
@@ -959,7 +973,7 @@ export class Store {
 
   /**
    * Inside a confirm: exactly one report of an amendment family stays confirmed, or two versions would feed charts
-   * and the AI. An amendment beats an original; of two amendments the later-issued one (by printed report date) wins;
+   * and the AI. An amendment beats an original; of two amendments the later-issued one (by printed report date and time) wins;
    * with no dates to tell them apart, the one confirmed now wins. The winner is chosen before any status changes
    * (audit A1). The losers keep their rows for the record, superseded.
    */
@@ -969,8 +983,7 @@ export class Store {
       .map((id) => this.getReport(id))
       .filter((r): r is StoredReport => r !== null)
     if (others.length === 0) return
-    const day = (r: StoredReport): string => r.reportDate?.slice(0, 10) ?? ''
-    const later = (a: StoredReport, b: StoredReport): boolean => day(a) !== '' && day(b) !== '' && day(a) > day(b)
+    const later = (a: StoredReport, b: StoredReport): boolean => issuedOrder(a, b) > 0
     let winner = report
     for (const o of others) {
       if (o.status !== 'confirmed' || !this.isAmendment(o)) continue
@@ -985,6 +998,16 @@ export class Store {
       if (waiting && this.isAmendment(r) && (r.id !== report.supersedesReportId || later(r, winner))) continue
       this.supersede(r.id)
     }
+  }
+
+  /** A report already in the records turned out to be one of two versions (Retry, or Ali's answer): only one stays in use. */
+  settleAmendment(reportId: string): void {
+    this.transaction(() => {
+      const report = this.getReport(reportId)
+      if (!report || report.status !== 'confirmed') return
+      this.applyAmendment(report)
+      this.markAiOutdated(report.profileId)
+    })
   }
 
   /** Marks a report replaced. Answers other waiting reports gave about its results no longer apply: "leave out the
@@ -1039,13 +1062,17 @@ export class Store {
     })
   }
 
-  /** Confirmed reports of a profile that still have rows waiting to be checked, newest first. */
+  /** Confirmed reports of a profile that still have something to settle, newest first: rows waiting to be checked, or,
+   *  from a page read later, printed lines nobody answered (audit A38) or the question whether it is another version. */
   listReportsWithWaitingRows(profileId: string): StoredReport[] {
     const rows = this.db
       .prepare(
         `SELECT * FROM reports p WHERE p.profile_id = ? AND p.status = 'confirmed'
-           AND EXISTS (SELECT 1 FROM results r WHERE r.report_id = p.id AND r.status = 'pending'
+           AND (EXISTS (SELECT 1 FROM results r WHERE r.report_id = p.id AND r.status = 'pending'
              AND r.id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new'))
+             OR EXISTS (SELECT 1 FROM report_unread_lines u WHERE u.report_id = p.id AND u.answer IS NULL)
+             OR EXISTS (SELECT 1 FROM reports o WHERE o.id = json_extract(p.extract_json, '$.amendQuestion.reportId') AND o.status <> 'superseded'
+               AND p.supersedes_report_id IS NULL AND json_extract(p.extract_json, '$.amendQuestion.different') IS NOT 1))
          ORDER BY p.collected_at DESC, p.created_at DESC`
       )
       .all(profileId)
@@ -1053,11 +1080,11 @@ export class Store {
   }
 
   /**
-   * Before results are deleted: rows of added reports that were left out only because they repeated one of them. The
-   * answer goes with the deleted result, so each such row waits again and says why, instead of coming back without a
-   * word (audit A36).
+   * Before results are deleted, replaced or changed: rows of added reports that were left out only because they repeated
+   * one of them. The answer no longer holds, so each such row waits again and says why, instead of coming back without a
+   * word or staying hidden (audit A11, A36). `what`: "deleted", "replaced" or "changed".
    */
-  private reopenLeftOut(resultIds: string[], fromReportId: string): void {
+  private reopenLeftOut(resultIds: string[], fromReportId: string, what = 'deleted'): void {
     const find = this.db.prepare(
       `SELECT r.id AS id, r.report_id AS report FROM duplicate_answers d JOIN results r ON r.id = d.result_id JOIN reports p ON p.id = r.report_id
          WHERE d.existing_result_id = ? AND d.answer = 'skip_new' AND r.status = 'pending' AND p.status = 'confirmed' AND p.id <> ?`
@@ -1067,13 +1094,14 @@ export class Store {
       for (const row of find.all(gone, fromReportId) as Row[]) {
         const id = String(row.id)
         const issues = this.getResult(id)?.review?.issues ?? []
-        this.setReviewIssues(id, [...issues, { field: 'value', kind: 'low_confidence', severity: 'check', message: 'You left this out because it repeated a result that has since been deleted. Accept it, or remove it.' }])
+        this.setReviewIssues(id, [...issues, { field: 'value', kind: 'low_confidence', severity: 'check', message: `You left this out because it repeated a result that has since been ${what}. Accept it, or remove it.` }])
         this.setAccepted(String(row.report), [id], false)
         this.db.prepare('DELETE FROM duplicate_answers WHERE result_id = ?').run(id)
         reports.add(String(row.report))
       }
     }
     for (const id of reports) {
+      this.calculationsMayChange(id)
       const n = this.db
         .prepare("SELECT COUNT(*) AS n FROM results WHERE report_id = ? AND status = 'pending' AND id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new')")
         .get(id) as Row
@@ -1099,6 +1127,7 @@ export class Store {
       const r = this.getResult(resultId)
       if (!r) return
       if (r.status === 'confirmed') this.reopenLeftOut([resultId], r.reportId)
+      this.calculationsMayChange(r.reportId, r)
       this.db.prepare('DELETE FROM results WHERE id = ?').run(resultId)
       if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
     })
@@ -1146,7 +1175,36 @@ export class Store {
         input.accepted ? 1 : 0,
         input.valueDecimals ?? null
       )
+    this.calculationsMayChange(input.reportId, { testId: input.testId, review: input.review ?? null })
     return id
+  }
+
+  /**
+   * A waiting row of a report already in the records came, went or changed its test: it can block or free a calculated
+   * value (services/derived.ts), so AI wording that may hold that value is no longer current (audit A20). Given the row,
+   * only when it is, or may be, a test some formula uses.
+   */
+  private calculationsMayChange(reportId: string, row?: Pick<StoredResult, 'testId' | 'review'>): void {
+    if (row && !(row.testId ? [row.testId] : (row.review?.candidates ?? []).map((c) => c.testId)).some((t) => DERIVED_INPUTS.has(t))) return
+    const report = this.getReport(reportId)
+    if (report?.status === 'confirmed') this.markAiOutdated(report.profileId)
+  }
+
+  /**
+   * The numbers of a row read again, once a later page showed how the report writes decimals ("1,250" is 1.25, not 1250:
+   * audit A5). The printed text stays. The row waits with the question, also when it was already in the records.
+   */
+  rereadNumbers(resultId: string, now: Pick<StoredResult, 'value' | 'comparator' | 'valueDecimals' | 'refLow' | 'refHigh'>, issue: ReviewIssue): void {
+    this.transaction(() => {
+      const r = this.getResult(resultId)
+      if (!r) return
+      this.forgetPendingDuplicateAnswers('result', resultId)
+      this.db
+        .prepare("UPDATE results SET value = ?, comparator = ?, value_decimals = ?, ref_low = ?, ref_high = ?, accepted = 0, status = 'pending' WHERE id = ?")
+        .run(now.value, now.comparator, now.valueDecimals, now.refLow, now.refHigh, resultId)
+      this.setReviewIssues(resultId, [issue, ...(r.review?.issues ?? []).filter((i) => i.kind !== 'missing_decimal')], r)
+      if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
+    })
   }
 
   getResult(id: string): StoredResult | null {
@@ -1401,6 +1459,7 @@ export class Store {
     this.db
       .prepare('UPDATE results SET test_id = ?, accepted = 0, review_json = ? WHERE id = ?')
       .run(testId, JSON.stringify({ ...review, section, candidates }), resultId)
+    this.calculationsMayChange(r.reportId)
     this.forgetPendingDuplicateAnswers('result', resultId)
   }
 
@@ -1570,12 +1629,11 @@ export class Store {
       .map((id) => this.getReport(id))
       .filter((r): r is StoredReport => r !== null)
     if (family.some((r) => r.status === 'confirmed')) return
-    const day = (r: StoredReport) => r.reportDate?.slice(0, 10) ?? ''
     const earlier = family
       .filter((r) => r.status === 'superseded' && r.confirmedAt)
       .sort(
         (a, b) =>
-          Number(this.isAmendment(b)) - Number(this.isAmendment(a)) || day(b).localeCompare(day(a)) || (b.confirmedAt ?? '').localeCompare(a.confirmedAt ?? '')
+          Number(this.isAmendment(b)) - Number(this.isAmendment(a)) || issuedOrder(b, a) || (b.confirmedAt ?? '').localeCompare(a.confirmedAt ?? '')
       )
     if (earlier.length > 0) {
       this.db.prepare("UPDATE reports SET status = 'confirmed' WHERE id = ?").run(earlier[0].id)
@@ -1770,7 +1828,13 @@ export class Store {
     return rows.map((r) => String(r.id))
   }
 
+  /** Forgets one file of a batch (the rest of it is still needed). */
+  deleteBatchFile(batchId: string, idx: number): void {
+    this.db.prepare('DELETE FROM import_batch_files WHERE batch_id = ? AND idx = ?').run(batchId, idx)
+  }
+
   deleteBatch(batchId: string): void {
+    this.db.prepare('DELETE FROM settings WHERE key = ?').run(`import-cleared.${batchId}`)
     this.db.prepare('DELETE FROM import_batches WHERE id = ?').run(batchId)
   }
 
@@ -2118,7 +2182,6 @@ export class Store {
     return rows.map(toReport)
   }
 
-  /** Records Ali's answer to a possible-duplicate question (replacing an earlier answer). Nothing is merged or deleted. */
   /**
    * Drops possible-duplicate answers of a row (or of every row of a report) while its report, or the row itself, still waits:
    * the row or its collection date changed, so the old answer may no longer be about the same match. Answers on
@@ -2139,9 +2202,15 @@ export class Store {
            AND result_id IN (SELECT r.id FROM results r JOIN reports p ON p.id = r.report_id WHERE p.status = 'pending_review')`
       )
       .run(id)
+    // On a report already in the records the row was hidden by the answer: it waits again, with a word why (audit A11).
+    const from = scope === 'result' ? this.getResult(id)?.reportId : id
+    if (from) this.reopenLeftOut(scope === 'result' ? [id] : this.listReportResults(id).map((r) => r.id), from, scope === 'result' ? 'changed' : 'replaced')
   }
 
+  /** Records Ali's answer to a possible-duplicate question (replacing an earlier answer). Nothing is merged or deleted. */
   saveDuplicateAnswer(resultId: string, existingResultId: string, answer: 'keep_both' | 'skip_new'): void {
+    const r = this.getResult(resultId)
+    if (r) this.calculationsMayChange(r.reportId, r)
     this.db
       .prepare(`INSERT INTO duplicate_answers (result_id, existing_result_id, answer, answered_at) VALUES (?, ?, ?, ?)
         ON CONFLICT(result_id) DO UPDATE SET existing_result_id = excluded.existing_result_id, answer = excluded.answer, answered_at = excluded.answered_at`)

@@ -84,7 +84,8 @@ export function parseNumber(text: string, opts: NumberOptions = {}): ParsedNumbe
   }
   if (hasDot) {
     // On a decimal-comma report a dot only groups thousands: "248.000" = 248000, "150.000 - 400.000".
-    if (opts.decimalComma === true && !opts.typed && /^\d{1,3}(?:\.\d{3})+$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
+    // Nothing groups thousands after a lone 0: "0.125" is always a decimal (audit A5).
+    if (opts.decimalComma === true && !opts.typed && !s.startsWith('0.') && /^\d{1,3}(?:\.\d{3})+$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
     const m = /^(\d+)\.(\d+)$/.exec(s)
     if (m) return { value: sign * Number(s), comparator, decimals: m[2].length }
     // "1.234.567" dot thousands.
@@ -97,7 +98,8 @@ export function parseNumber(text: string, opts: NumberOptions = {}): ParsedNumbe
 /**
  * How a report writes decimals, from all its printed numbers together: true for commas ("13,1"), false for points
  * ("5.4"), null when nothing tells. A separator before exactly three digits says nothing ("11,450" and "248.000" are
- * as likely thousands), unless the number starts with 0 ("0,125") (audit A5).
+ * as likely thousands), unless the number starts with 0 ("0,125") (audit A5). A report that shows both styles has none:
+ * its "1,250" is asked about, never settled by counting.
  */
 export function decimalStyleOf(texts: (string | null | undefined)[]): boolean | null {
   let comma = 0
@@ -113,7 +115,7 @@ export function decimalStyleOf(texts: (string | null | undefined)[]): boolean | 
       else point++
     }
   }
-  return comma === point ? null : comma > point
+  return comma > 0 === point > 0 ? null : comma > 0
 }
 
 /** A printed number that is thousands or a decimal, on a report whose style is unknown: "1,250", "248.000" (audit A5). */

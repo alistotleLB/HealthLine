@@ -25,6 +25,7 @@ import {
   READER_NAME,
   READ_ONCE_HELP,
   aiCheckSentence,
+  canAnswerLine,
   clearRowIds,
   fieldIssue,
   isUncertain,
@@ -817,7 +818,7 @@ export function ReviewScreen({
                                   </button>
                                 </span>
                               )}
-                              {f === 'test' && !isEditing && <RowDetails row={x} onChanged={setView} />}
+                              {f === 'test' && !isEditing && <RowDetails row={x} selected={selected && view.report.status !== 'superseded'} onChanged={setView} />}
                               {f === 'test' && x.issues.length > 0 && !x.accepted && (
                                 <ul className="issue-list">
                                   {x.issues.map((iss, k) => (
@@ -949,12 +950,12 @@ export function ReviewScreen({
                         ) : (
                           <>
                             {l.answer === 'dismissed' && <span className="unread-state">Not a result</span>}
-                            <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerUnread(l, 'add')} disabled={r.status !== 'pending_review'}>
+                            <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerUnread(l, 'add')} disabled={!canAnswerLine(r.status, l.answer)}>
                               <Plus aria-hidden="true" size={16} />
                               Add as a result
                             </button>
                             {l.answer === null && (
-                              <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerUnread(l, 'dismissed')} disabled={r.status !== 'pending_review'}>
+                              <button type="button" className="btn btn-secondary btn-small" onClick={() => void answerUnread(l, 'dismissed')} disabled={!canAnswerLine(r.status, l.answer)}>
                                 <X aria-hidden="true" size={16} />
                                 Not a result
                               </button>

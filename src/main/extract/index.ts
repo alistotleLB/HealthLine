@@ -18,7 +18,7 @@ import {
   type NumberOptions
 } from '../../core/parse'
 import { checkPlausibility, checkUnit, isKnownUnit, plausibleBounds } from '../../core/plausibility'
-import { reportSamplesOf, type ReportSamples } from '../../core/sample'
+import { reportSamplesOf, sampleContradicts, sampleQuestion, type ReportSamples } from '../../core/sample'
 import { isUnitlessUnit } from '../../core/units'
 import { chooseNormalTier, continuesTiers, parseTierLine, type Tier } from '../../core/tiers'
 import { isPerFieldUnit, readInterval } from '../../core/interval'
@@ -524,11 +524,16 @@ function readMeta(page: PdfPage, lines: Line[], headerTop: number, rtl: boolean,
 }
 
 /** The patient each page prints beside a label. `tops` is where each page's table starts (Infinity: no table). */
-function readPagePatients(pages: PdfPage[], pageLines: Line[][], tops: number[]): PagePatient[] {
-  return pages.flatMap((p, i) => {
+/** What each page prints about itself beside a label: whose it is, and the day its sample was collected. */
+function readPageHeads(pages: PdfPage[], pageLines: Line[][], tops: number[]): Required<Pick<ExtractedReport, 'pagePatients' | 'pageCollected'>> {
+  const pagePatients: PagePatient[] = []
+  const pageCollected: NonNullable<ExtractedReport['pageCollected']> = []
+  pages.forEach((p, i) => {
     const m = readMeta(p, pageLines[i], tops[i], arabicShare(joinItems(p.items)) >= 0.3, true)
-    return m.patientName || m.dob ? [{ page: p.page, name: m.patientName, dateOfBirth: m.dob }] : []
+    if (m.patientName || m.dob) pagePatients.push({ page: p.page, name: m.patientName, dateOfBirth: m.dob })
+    if (m.collected) pageCollected.push({ page: p.page, collected: m.collected })
   })
+  return { pagePatients, pageCollected }
 }
 
 function detectLanguage(text: string): Lang | 'mixed' {
@@ -1247,6 +1252,7 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
   const amended = /amended|amendé|rectificatif|compterenducorrigé|correctedreport|تقريرمعدل|تقريرمصحح/i.test(compact(allText))
 
   readRowDetails(pages, rows, opts.catalogue)
+  matchBySample(rows, opts, { labName: meta.labName, fasting: fastingMarker, report: samples })
 
   const layoutKey = `${meta.labName ? normalizeLabel(meta.labName) : 'unknown lab'}|${firstHeader.words}`
   return {
@@ -1259,7 +1265,7 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
     accession: meta.accession,
     amended,
     patient: { name: meta.patientName, dateOfBirth: meta.dob, sex: meta.sex },
-    pagePatients: readPagePatients(
+    ...readPageHeads(
       pages,
       pageLines,
       headers.map((hs, i) => (hs.length ? Math.min(...hs.map((h) => h.yc - 0.5 * pageLines[i][h.lineIndex].h)) : Infinity))
@@ -1270,6 +1276,31 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
     decimalComma: numOpts.decimalComma ?? null,
     comments,
     rows
+  }
+}
+
+/**
+ * A row whose own printed sample contradicts the test its name was matched to ("Creatinine", Sample: Urine) is matched
+ * again as if that sample stood over it, and asked about when no test fits (audit A26). Runs after readRowDetails.
+ */
+export function matchBySample(rows: ExtractedRow[], opts: { catalogue: TestDef[]; labAliases?: LabAlias[] }, ctx: { labName: string | null; fasting: boolean | null; report?: ReportSamples | null }): void {
+  const testOf = (id: string | null): TestDef | undefined => opts.catalogue.find((t) => t.id === id)
+  for (const r of rows) {
+    const was = testOf(r.testId)
+    if (!r.current || !was || !sampleContradicts(r.specimen, was.specimen)) continue
+    const match = matchTest(r.reportedName, opts.catalogue, opts.labAliases ?? [], { ...ctx, unit: r.unit, section: r.specimen })
+    const test = testOf(match.testId)
+    const fits = test && !sampleContradicts(r.specimen, test.specimen)
+    r.testId = fits ? test.id : null
+    r.candidates = [...match.candidates.filter((c) => c.testId !== was.id), { testId: was.id, name: was.name }]
+    // What was asked about the row as that other test no longer applies.
+    const kept = r.issues.filter((i) => !['unknown_test', 'implausible', 'missing_decimal'].includes(i.kind))
+    const asked: ReviewIssue[] = fits
+      ? r.value === null
+        ? []
+        : checkPlausibility({ testId: test.id, value: r.value, comparator: r.comparator, text: r.reportedText, decimals: r.decimals ?? null, unit: r.unit, refLow: r.refLow, refHigh: r.refHigh })
+      : [issueFor('test', 'unknown_test', 'meaning', sampleQuestion(r.specimen!, was.name))]
+    r.issues = sortIssues(dedupeIssues([...kept, ...asked]))
   }
 }
 
@@ -1392,7 +1423,7 @@ export function readReportDetails(pages: PdfPage[]): ExtractedReport {
     accession: meta.accession,
     amended: /amended|amendé|rectificatif|compterenducorrigé|correctedreport|تقريرمعدل|تقريرمصحح/i.test(compact(allText)),
     patient: { name: meta.patientName, dateOfBirth: meta.dob, sex: meta.sex },
-    pagePatients: readPagePatients(pages, pages.map((p) => toLines(p)), pages.map(() => Infinity)),
+    ...readPageHeads(pages, pages.map((p) => toLines(p)), pages.map(() => Infinity)),
     collected: meta.collected,
     reported: meta.reported,
     fasting: null,

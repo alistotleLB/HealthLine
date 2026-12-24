@@ -33,13 +33,15 @@ function sameLine(a: Pick<StoredUnreadLine, 'page' | 'box' | 'text'>, b: Pick<St
  * Finds the report's unread lines again from its stored page readings, the rows of this reading (`ext`, which
  * also holds previous-only rows) and every stored row (rows the AI check or Ali added). Answers stay with lines
  * found again; lines added as results are always kept; unanswered lines no longer found are dropped.
- * Only pending reports change. Never throws: a failure here must not lose an import. The report then stays marked
+ * On a report already in the records only the lines of `pages` (read now by Retry) are looked for: what Ali settled before
+ * he confirmed stays as it is (audit A38). Never throws: a failure here must not lose an import. The report then stays marked
  * as unchecked (setLinesUnchecked), so nothing is added automatically and Review says so.
  */
-export function refreshUnread(store: Store, reportId: string, ext: Pick<ExtractedReport, 'rows' | 'comments'> | null): void {
+export function refreshUnread(store: Store, reportId: string, ext: Pick<ExtractedReport, 'rows' | 'comments'> | null, pages?: Set<number>): void {
   try {
     const report = store.getReport(reportId)
-    if (!report || report.status !== 'pending_review') return
+    if (!report || report.status === 'superseded' || (report.status === 'confirmed' && !pages)) return
+    const settled = (page: number): boolean => report.status === 'confirmed' && !pages!.has(page)
     const readings = pageReadings(store, reportId)
     if (readings.length === 0) return setLinesUnchecked(store, reportId, false)
     const stored: Cover[] = store.listReportResults(reportId).map((r) => ({
@@ -64,12 +66,13 @@ export function refreshUnread(store: Store, reportId: string, ext: Pick<Extracte
     const used = new Set<string>()
     const next: StoredUnreadLine[] = []
     for (const f of found) {
+      if (settled(f.page)) continue
       const old = before.find((b) => !used.has(b.id) && sameLine(b, f))
       if (old) used.add(old.id)
       next.push({ id: old?.id ?? randomUUID(), reportId, page: f.page, box: f.box, text: f.text, answer: old?.answer ?? null, resultId: old?.resultId ?? null })
     }
     // A line added as a result is now covered by its row: it stays, answered, so Review can still show it.
-    for (const b of before) if (!used.has(b.id) && b.answer === 'added') next.push(b)
+    for (const b of before) if (!used.has(b.id) && (b.answer === 'added' || settled(b.page))) next.push(b)
     next.sort((a, b) => a.page - b.page || a.box.y - b.box.y || a.box.x - b.box.x)
     store.replaceUnreadLines(reportId, next)
     refreshNote(store, store.getReport(reportId)!)

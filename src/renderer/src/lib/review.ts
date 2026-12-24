@@ -16,6 +16,7 @@ export const ISSUE_WORD: Record<IssueKind, string> = {
   readers_disagree: 'Readings differ',
   read_by_one: 'Only one reading',
   low_confidence: 'Hard to read',
+  other_page: 'Same report?',
   levels: 'Printed as levels',
   other_unit: 'Other unit'
 }
@@ -104,6 +105,14 @@ export function pageOfRow(row: ReviewRow): number | null {
     if (b) return b.page
   }
   return null
+}
+
+/**
+ * May a printed line HealthLine didn't read be answered now? A page read late can leave such lines on a report
+ * already in the records: those are open to answer, while an answer given before confirming stays (services/unread.ts).
+ */
+export function canAnswerLine(status: string, answer: 'added' | 'dismissed' | null): boolean {
+  return status === 'pending_review' || (status === 'confirmed' && answer === null)
 }
 
 /** Short explanation of the "Read once" marker. */

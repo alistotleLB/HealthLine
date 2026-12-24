@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { parseDate, parseNumber } from '../../src/core/parse'
+import { decimalStyleOf, parseDate, parseNumber } from '../../src/core/parse'
 import { ocrCheck } from '../../src/main/ai/ocr-check'
 import type { AiModelProvider } from '../../src/main/ai/types'
 import { rowsToExtracted, type VisionRow } from '../../src/main/ai/vision-rows'
@@ -14,11 +14,14 @@ import type { PageReading, TextItem } from '../../src/main/extract/page'
 import type { ExtractedReport, ExtractedRow } from '../../src/main/extract/types'
 import { aiFirstReport, detailsOf } from '../../src/main/services/airead'
 import { holdReason } from '../../src/main/services/autoadd'
-import { anyImportRunning, unfinishedBatches } from '../../src/main/services/batch'
+import { anyImportRunning, dismissBatch, unfinishedBatches } from '../../src/main/services/batch'
+import { derivedOf } from '../../src/main/services/derived'
 import { deleteReport } from '../../src/main/services/delete-report'
 import { answerDuplicate } from '../../src/main/services/duplicates'
 import { importFiles, retryBatch, withPrintedTime, type ImportDeps } from '../../src/main/services/import'
-import { acceptRows, confirmReport, correctRow, getReview, removeRow } from '../../src/main/services/review'
+import { savePages } from '../../src/main/services/pages'
+import { answerUnread } from '../../src/main/services/unread'
+import { acceptRows, answerDate, confirmReport, correctRow, getReview, removeRow } from '../../src/main/services/review'
 import type { ImportFile, Profile, ReviewIssue } from '../../src/shared/types'
 
 const root = join(process.cwd(), '.test-data')
@@ -419,5 +422,264 @@ describe('Retry', () => {
     store.supersede(first) // replaced meanwhile: Retry has nothing to do for it
     const out = await retryBatch(store, batchOf(), deps)
     expect(out.map((x) => [x.index, x.outcome.fileName])).toEqual([[1, 'second.pdf']])
+  })
+})
+
+// ---------- the second review of the audit fixes (24 December 2026) ----------
+
+describe('second review: whose report, which day, which version', () => {
+  const two = (more: Partial<ExtractedReport> = {}) => report([FERRITIN, { ...TSH, page: 2 }], { pageCount: 2, ...more })
+  const day = (iso: string) => ({ printed: iso, iso, candidates: [] })
+  const either = { printed: '04/11/2024', iso: null, candidates: ['2024-11-04', '2024-04-11'] }
+  /** Imports page 1, confirms it, then recovers page 2 with what `late` adds to the whole report. */
+  async function recovered(late: Partial<ExtractedReport>, first: Partial<ExtractedReport> = {}): Promise<string> {
+    const bad = new Set([2])
+    const deps = pagedReader((pages) => two({ ...first, ...(pages.includes(2) ? late : {}) }), 2, bad)
+    const [o] = await importFiles(store, rami.id, [file('late.pdf')], deps)
+    const id = (o as { reportId: string }).reportId
+    acceptAll(id)
+    confirmReport(store, id, {})
+    bad.clear()
+    await retryBatch(store, getReview(store, id).retryBatchId!, deps)
+    return id
+  }
+  const mayasPage = { pagePatients: [{ page: 2, name: 'Maya Khalil', dateOfBirth: { printed: '1990-01-01', iso: '1990-01-01', candidates: [] } }] as ExtractedReport['pagePatients'] }
+
+  it("A9: correcting a value does not answer that the page is someone else's", async () => {
+    const id = await recovered(mayasPage)
+    correctRow(store, { resultId: rowOf(id, 'TSH').resultId, field: 'value', value: '2.2' })
+    expect(rowOf(id, 'TSH').issues.map((i) => i.message).join(' ')).toMatch(/printed for Maya Khalil/)
+    expect(() => confirmReport(store, id, {})).toThrow(/needs checking/)
+    acceptRows(store, id, [rowOf(id, 'TSH').resultId])
+    expect(confirmReport(store, id, {})).toEqual({ confirmed: 1 })
+  })
+
+  it("A9: a page's own collection date is compared, not only the report's first one", async () => {
+    const id = await recovered({ pageCollected: [{ page: 1, collected: day('2025-03-01') }, { page: 2, collected: day('2025-01-09') }] })
+    expect(rowOf(id, 'TSH').issues.map((i) => i.message).join(' ')).toMatch(/another collection date \(2025-01-09\)/)
+    const whole = await importText('whole.pdf', two({ accession: 'Z-1', pageCollected: [{ page: 2, collected: day('2025-01-09') }] }))
+    expect(rowOf(whole, 'TSH').accepted).toBe(false)
+    expect(rowOf(whole, 'TSH').issues.map((i) => i.kind)).toContain('other_page')
+    expect(rowOf(whole, 'Ferritin').issues).toEqual([])
+  })
+
+  it('A6: an unclear birth date or a family name alone does not add anything by itself', async () => {
+    const hold = async (name: string | null, dob: { iso: string | null; candidates: string[] } | null) =>
+      holdReason(store, await importText(`${name}-${dob?.iso}.pdf`, report([FERRITIN], { patient: { name, dateOfBirth: dob && { printed: 'x', ...dob }, sex: null } })), [])
+    expect(await hold(null, { iso: null, candidates: ['1984-03-12', '1984-12-03'] })).toBe('patient to check')
+    expect(await hold(null, { iso: '1984-03-12', candidates: [] })).toBeNull()
+    expect(await hold('Rami Haddad', { iso: null, candidates: ['1984-03-12', '1984-12-03'] })).toBeNull()
+    store.createProfile({ name: 'Smith', dateOfBirth: '1970-01-01', sex: 'male' })
+    rami = store.listProfiles().find((p) => p.name === 'Smith')!
+    expect(await hold('Taylor Smith', null)).toBe('patient to check')
+  })
+
+  it('A2: an unclear date or an unread lab only asks; it never links two reports', async () => {
+    const original = await confirmed('one.pdf', report([FERRITIN], { accession: 'N-1', collected: day('2024-11-04') }))
+    const amended = await importText('two.pdf', report([{ ...FERRITIN, reportedText: '81', value: 81 }], { accession: 'N-1', amended: true, collected: either }))
+    expect(store.getReport(amended)!.supersedesReportId).toBeNull()
+    expect(getReview(store, amended).amendQuestion).toMatchObject({ reportId: original })
+    const noLab = await importText('three.pdf', report([{ ...FERRITIN, reportedText: '82', value: 82 }], { accession: 'N-1', amended: true, labName: null, collected: day('2024-11-04') }))
+    expect(store.getReport(noLab)!.supersedesReportId).toBeNull()
+    expect(getReview(store, noLab).amendQuestion).toMatchObject({ reportId: original })
+  })
+
+  it('A2: a link an older version made is dropped when the date turns out to be another day', async () => {
+    const original = await confirmed('one.pdf', report([FERRITIN], { accession: 'N-2', collected: day('2024-11-04') }))
+    const amended = await importText('two.pdf', report([{ ...FERRITIN, reportedText: '81', value: 81 }], { accession: 'N-2', amended: true, collected: either }))
+    store.setSupersedes(amended, original)
+    answerDate(store, amended, 'collectedAt', '2024-04-11')
+    expect(store.getReport(amended)!.supersedesReportId).toBeNull()
+    expect(getReview(store, amended).amendQuestion).toMatchObject({ reportId: original })
+  })
+
+  it('A10: a recovered page that says "Amended" replaces the earlier version of an added report', async () => {
+    const original = await confirmed('one.pdf', report([{ ...FERRITIN, reportedText: '80', value: 80 }], { accession: 'N-3' }))
+    const id = await recovered({ amended: true, accession: 'N-3' })
+    expect([store.getReport(original)!.status, store.getReport(id)!.status]).toEqual(['superseded', 'confirmed'])
+    expect(store.confirmedResults(rami.id, 'ferritin')).toHaveLength(1)
+  })
+
+  it('A1: of two amendments issued on one day the later one stays', async () => {
+    const amendment = (text: string, at: string) => report([{ ...FERRITIN, reportedText: text, value: Number(text) }], { accession: 'N-4', amended: true, reported: day(`2025-03-02T${at}`) })
+    await importText('late.pdf', amendment('90', '16:00'))
+    const early = await importText('early.pdf', amendment('91', '09:00'))
+    const late = store.listReports(rami.id).find((r) => r.id !== early)!.id
+    acceptAll(late)
+    confirmReport(store, late, {})
+    acceptAll(early)
+    confirmReport(store, early, {})
+    expect(store.confirmedResults(rami.id, 'ferritin').map((r) => r.value)).toEqual([90])
+  })
+
+  it('A3: an original imported after two amendments comes back when both are deleted', async () => {
+    const v = (text: string, amended: boolean) => report([{ ...FERRITIN, reportedText: text, value: Number(text) }], { accession: 'N-5', amended })
+    const a = await confirmed('a.pdf', v('90', true))
+    const b = await confirmed('b.pdf', v('91', true))
+    const original = await importText('o.pdf', v('80', false))
+    expect(store.getReport(original)!.status).toBe('superseded')
+    deleteReport(store, b)
+    deleteReport(store, a)
+    expect(store.getReport(original)!.status).toBe('pending_review')
+  })
+
+  it('A37: a critical mark, another method or another sample makes a reprint a new reading', async () => {
+    const v = (row: Partial<FakeRow>, amended = false) => report([{ ...FERRITIN, labFlag: 'H', method: 'ECLIA', specimen: 'Serum', ...row }], { accession: 'N-6', amended })
+    await confirmed('one.pdf', v({}))
+    const kind = async (name: string, row: Partial<FakeRow>) => (await importFiles(store, rami.id, [file(name)], { extract: async () => v(row) }))[0].kind
+    expect(await kind('same.pdf', { method: null, specimen: null })).toBe('duplicate_file')
+    expect(await kind('star.pdf', { labFlag: 'H*' })).toBe('imported')
+    expect(await kind('method.pdf', { method: 'ELISA' })).toBe('imported')
+    expect(await kind('sample.pdf', { specimen: 'Plasma' })).toBe('imported')
+    const amended = await importText('amended.pdf', v({ labFlag: 'H*', method: 'ELISA' }, true))
+    expect(getReview(store, amended).supersedes!.changes).toEqual([expect.objectContaining({ after: '88 ng/mL (flag H*, method ELISA)' })])
+  })
+})
+
+describe('second review: rows that wait', () => {
+  it('A5: page 1 is read again when page 2 shows decimal commas; typed values stay', async () => {
+    const bad = new Set([2])
+    const rows = [{ ...FERRITIN, reportedText: '1,250', value: 1250, decimals: 0 }, { ...FERRITIN, reportedName: 'Other', reportedText: '2,500', value: 2500, decimals: 0 }, { ...TSH, page: 2 }]
+    const deps = pagedReader((pages) => report(rows, { pageCount: 2, decimalComma: pages.includes(2) ? true : null }), 2, bad)
+    const [o] = await importFiles(store, rami.id, [file('comma.pdf')], deps)
+    const id = (o as { reportId: string }).reportId
+    correctRow(store, { resultId: rowOf(id, 'Other').resultId, field: 'value', value: '2400' })
+    acceptAll(id)
+    confirmReport(store, id, {})
+    bad.clear()
+    await retryBatch(store, batchOf(), deps)
+    expect(rowOf(id, 'Ferritin')).toMatchObject({ added: false, accepted: false, reportedText: '1,250', measure: { value: 1.25, decimals: 3 } })
+    expect(rowOf(id, 'Ferritin').issues[0].message).toMatch(/now read as 1.25, not 1250/)
+    expect(rowOf(id, 'Other')).toMatchObject({ added: true, measure: { value: 2400 } })
+  })
+
+  it('A11: a row left out of an added report waits again when the result it repeated is replaced', async () => {
+    const numbered = (text: string, amended: boolean) => report([{ ...FERRITIN, reportedText: text, value: Number(text) }], { accession: 'N-7', amended })
+    await confirmed('one.pdf', numbered('18', false))
+    const other = await importText('other.pdf', report([{ ...FERRITIN, reportedText: '18', value: 18 }, TSH]))
+    answerDuplicate(store, other, rowOf(other, 'Ferritin').resultId, 'skip_new')
+    acceptAll(other)
+    confirmReport(store, other, {})
+    expect(store.listReportsWithWaitingRows(rami.id)).toEqual([])
+    await confirmed('two.pdf', numbered('81', true))
+    expect(store.listReportsWithWaitingRows(rami.id).map((r) => r.id)).toEqual([other])
+    expect(rowOf(other, 'Ferritin').issues[0].message).toMatch(/since been replaced/)
+  })
+
+  it('A38: printed lines nobody read on a recovered page of an added report are listed; the settled ones stay', async () => {
+    const line = (y: number, text: string, value: string): TextItem[] => [item(text, 50, 250, y), item(value, 400, 450, y), item('mg/L', 500, 560, y)]
+    const bad = new Set([2])
+    const page = (n: number): PageReading => ({ page: n, source: 'ocr', width: 1000, height: 1400, meanConf: 0.95, items: line(700, n === 1 ? 'Old line' : 'Lost line', '5.4') })
+    const deps: ImportDeps = {
+      ...pagedReader(() => report([FERRITIN], { pageCount: 2 }), 2, bad),
+      readDocument: async (_b, _m, o) => {
+        const want = o?.pages ?? [1, 2]
+        return { kind: 'scan-pdf', pageCount: 2, pages: want.filter((n) => !bad.has(n)).map(page), images: new Map(), failedPages: want.filter((n) => bad.has(n)).map((n) => ({ page: n, message: 'OCR failed' })) }
+      },
+      savePages: savePages as ImportDeps['savePages'],
+      pageReadings: undefined
+    }
+    const [o] = await importFiles(store, rami.id, [file('lines.pdf')], deps)
+    const id = (o as { reportId: string }).reportId
+    const old = getReview(store, id).unreadLines
+    expect(old.map((l) => l.text)).toEqual(['Old line 5.4 mg/L'])
+    answerUnread(store, id, old[0].id, 'dismissed')
+    acceptAll(id)
+    confirmReport(store, id, {})
+    bad.clear()
+    await retryBatch(store, batchOf(), deps)
+    expect(getReview(store, id).unreadLines.map((l) => [l.text, l.answer])).toEqual([['Old line 5.4 mg/L', 'dismissed'], ['Lost line 5.4 mg/L', null]])
+    expect(store.listReportsWithWaitingRows(rami.id).map((r) => r.id)).toEqual([id])
+    expect(store.getReport(id)!.pendingNote).toBe('1 row to check')
+  })
+
+  it('A38: clearing the import from the list keeps Retry on a report that misses pages', async () => {
+    const bad = new Set([2])
+    const deps = pagedReader(() => report([FERRITIN, { ...TSH, page: 2 }], { pageCount: 2 }), 2, bad)
+    const [o] = await importFiles(store, rami.id, [file('x.pdf')], deps)
+    const id = (o as { reportId: string }).reportId
+    dismissBatch(store, batchOf())
+    expect(unfinishedBatches(store, rami.id)).toEqual([])
+    const again = getReview(store, id).retryBatchId!
+    expect(again).toBeTruthy()
+    bad.clear()
+    await retryBatch(store, again, deps)
+    expect(rowOf(id, 'TSH')).toMatchObject({ reportedText: '2.10' })
+  })
+})
+
+describe('second review: samples', () => {
+  const CREATININE: FakeRow = { reportedName: 'Creatinine', reportedText: '1.0', unit: 'mg/dL', testId: 'creatinine', specimen: 'Urine' }
+
+  it('A26: a sample typed on Review questions the test and stops the calculated value', async () => {
+    const id = await confirmed('c.pdf', report([{ ...CREATININE, specimen: null }]))
+    const calc = () => derivedOf(store, store.getProfile(rami.id)!).map((d) => d.testId)
+    expect(calc()).toEqual(['egfr'])
+    const v = correctRow(store, { resultId: rowOf(id, 'Creatinine').resultId, field: 'specimen', value: 'Urine' })
+    expect(v.rows[0].issues[0]).toMatchObject({ field: 'test', severity: 'meaning' })
+    expect(v.rows[0].accepted).toBe(false)
+    expect(calc()).toEqual([])
+    expect(correctRow(store, { resultId: v.rows[0].resultId, field: 'specimen', value: 'Serum' }).rows[0].issues).toEqual([])
+    expect(calc()).toEqual(['egfr'])
+  })
+
+  it('A26: the sample of its inputs travels with a calculated value', async () => {
+    await confirmed('s.pdf', report([{ ...CREATININE, specimen: 'Serum' }]))
+    expect(derivedOf(store, store.getProfile(rami.id)!)[0].specimen).toBe('Serum')
+  })
+
+  it('A55, A20: a second creatinine whose test is not settled blocks eGFR, and AI wording goes out of date', async () => {
+    const id = await confirmed('c.pdf', report([{ ...CREATININE, specimen: null }]))
+    const calc = () => derivedOf(store, store.getProfile(rami.id)!).map((d) => d.testId)
+    store.saveAiOutput({ profileId: rami.id, reportId: id, kind: 'summary', model: 'stand-in', promptVersion: 'x', text: 'eGFR 95', input: {}, evidence: [] } as never)
+    expect(store.latestAiOutput(rami.id, 'summary')!.outdated).toBe(false)
+    store.addResult({
+      reportId: id, testId: null, position: 9, reportedName: 'Creat.', reportedText: '1.4', value: 1.4, unit: 'mg/dL', status: 'pending',
+      review: { section: null, labelAlt: null, printedUnit: 'mg/dL', printedRef: null, printedFlag: null, issues: [], fieldBoxes: {}, candidates: [{ testId: 'creatinine', name: 'Creatinine' }], box: null }
+    })
+    expect(calc()).toEqual([])
+    expect(store.latestAiOutput(rami.id, 'summary')!.outdated).toBe(true)
+  })
+
+  it('A54: a test that gets the id of one long gone does not inherit its target', () => {
+    const id = store.ensureOwnTest('فحص خاص', null, 'quantitative')
+    store.setTarget(rami.id, id, { low: 1, high: 2, unit: 'mg/L', note: null })
+    ;(store as unknown as { db: { exec(sql: string): void } }).db.exec(`DELETE FROM tests WHERE id = '${id}'`)
+    const next = store.ensureOwnTest('تحليل آخر', null, 'quantitative')
+    expect(next).toBe(id)
+    expect(store.getTarget(rami.id, next)).toBeNull()
+  })
+})
+
+describe('second review: numbers and units on a scan', () => {
+  it('A5: a number that starts with 0 is never thousands, and mixed styles settle nothing', () => {
+    expect(parseNumber('0.125', { decimalComma: true })).toMatchObject({ value: 0.125, decimals: 3 })
+    expect(parseNumber('248.000', { decimalComma: true })!.value).toBe(248000)
+    expect(decimalStyleOf(['13,1', '5,1', '0.125'])).toBeNull()
+    expect(decimalStyleOf(['13,1', '0,125'])).toBe(true)
+    const rows = rowsToExtracted([vision('Hb', '13,1', 'g/dL'), vision('K', '5,1', 'mmol/L'), vision('TSH', '0.125', 'mIU/L')], 1)
+    expect(rows[2].value).toBe(0.125)
+  })
+
+  it('A4: a power of ten printed as a word of its own is part of the unit', () => {
+    const loose = (ai: string, ...words: string[]) => {
+      const items = [item('WBC', 50, 160), item('125', 300, 340), ...words.map((w, i) => item(w, 380 + i * 60, 430 + i * 60))]
+      return ocrCheck(vision('WBC', '125', ai), { page: 1, source: 'ocr', width: 1000, height: 1000, items }, { decimalComma: false }).loose
+    }
+    expect(loose('/uL', '10^3', '/uL')).toBe(true)
+    expect(loose('/uL', 'x', '10', '3', '/uL')).toBe(true)
+    expect(loose('/uL', 'K', '/uL')).toBe(true)
+    expect(loose('cells/uL', '10^3', 'cells/uL')).toBe(true)
+    expect(loose('mg', 'mg', '/24h')).toBe(true)
+    expect(loose('/uL', '/uL')).toBe(false)
+    expect(loose('10^3/uL', '10^3', '/uL')).toBe(false)
+  })
+
+  it('A28: a range of counts is compared at its own place, both ends', () => {
+    const items = [item('RBC', 50, 160), item('4–8', 300, 340), item('/HPF', 380, 450), item('0–2', 600, 660)]
+    const loose = (value: string) => ocrCheck(vision('RBC', value, '/HPF', '0–2'), { page: 1, source: 'ocr', width: 1000, height: 1000, items }, { decimalComma: false }).loose
+    expect(loose('0-2')).toBe(true)
+    expect(loose('4-9')).toBe(true)
+    expect(loose('4 - 8')).toBe(false)
   })
 })

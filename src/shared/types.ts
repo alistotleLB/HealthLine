@@ -295,6 +295,7 @@ export type IssueKind =
   | 'read_by_one' // only one of OCR / AI vision found this row (meaning)
   | 'low_confidence' // OCR is unsure of these characters (check)
   | 'other_unit' // the range is in another unit than the result (per field vs per millilitre): never compared (check)
+  | 'other_page' // the row's page is printed for someone else or another day: only accepting the row answers it (meaning)
   | 'levels' // the range was printed as labelled levels (Desirable / Borderline / High); which one is the working range (check)
 
 export interface ReviewIssue {

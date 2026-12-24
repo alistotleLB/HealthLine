@@ -12,6 +12,7 @@ import { readRowDetails } from '../../src/main/extract/row-details'
 import { segmentsOf } from '../../src/main/services/history'
 import { importFiles } from '../../src/main/services/import'
 import { correctRow, getReview } from '../../src/main/services/review'
+import { canAnswerLine } from '../../src/renderer/src/lib/review'
 
 // ---------- a printed page: each line is [y, [x, text], ...] in points ----------
 type Cell = [number, string]
@@ -31,6 +32,26 @@ const HEAD: [number, ...Cell[]][] = [
 const COLUMNS: [number, ...Cell[]] = [120, [40, 'Test'], [200, 'Result'], [270, 'Unit'], [340, 'Reference range']]
 const read = (lines: [number, ...Cell[]][]) => readReport([page([...HEAD, ...lines])], { catalogue: CATALOGUE })
 const details = (lines: [number, ...Cell[]][]) => read(lines).rows.filter((r) => r.current).map((r) => [r.reportedName, r.reportedText, r.refText, r.method ?? null, r.specimen ?? null])
+
+describe('a sample that contradicts the test', () => {
+  const TABLE: [number, ...Cell[]] = [120, [40, 'Test'], [160, 'Result'], [210, 'Unit'], [270, 'Reference range'], [380, 'Method'], [500, 'Sample type']]
+  const of = (sample: string, name = 'Creatinine', value = '1.0', unit = 'mg/dL') =>
+    read([TABLE, [140, [40, 'TSH'], [160, '2.10'], [210, 'mIU/L'], [270, '0.40 - 4.00'], [500, 'Serum']], [160, [40, name], [160, value], [210, unit], [270, '0.7 - 1.3'], [500, sample]]]).rows[1]
+  it('is never kept as the blood test', () => {
+    expect(of('Serum')).toMatchObject({ testId: 'creatinine', specimen: 'Serum' })
+    const urine = of('Urine')
+    expect(urine.specimen).toBe('Urine')
+    expect(urine.testId).not.toBe('creatinine')
+    if (urine.testId === null) expect(urine.issues.map((i) => i.message).join()).toMatch(/sample is printed as "Urine"/)
+    else expect(CATALOGUE.find((t) => t.id === urine.testId)!.specimen).toBe('urine')
+  })
+  it('is asked about when no test fits', () => {
+    const r = of('Urine', 'Ferritin', '88', 'ng/mL')
+    expect(r.testId).toBeNull()
+    expect(r.candidates.map((c) => c.testId)).toContain('ferritin')
+    expect(r.issues[0]).toMatchObject({ field: 'test', kind: 'unknown_test', severity: 'meaning' })
+  })
+})
 
 describe('reading the method and sample', () => {
   it('reads columns of their own, and keeps them out of the range', () => {
@@ -169,5 +190,14 @@ describe('saving and correcting', () => {
     expect([after.method, after.specimen, after.accepted]).toEqual(['CMIA', 'Serum', row.accepted])
     expect(store.listCorrections(row.resultId).map((c) => [c.field, c.oldValue, c.newValue])).toEqual([['method', 'ECLIA', 'CMIA']])
     expect(correctRow(store, { resultId: row.resultId, field: 'method', value: '' }).rows[0].method).toBeNull()
+  })
+})
+
+describe('A printed line not read, on a report already in the records (audit A38, second review)', () => {
+  it('can be answered when nobody answered it yet, and stays as answered otherwise', () => {
+    expect(canAnswerLine('confirmed', null)).toBe(true)
+    expect(canAnswerLine('confirmed', 'dismissed')).toBe(false)
+    expect(canAnswerLine('pending_review', 'dismissed')).toBe(true)
+    expect(canAnswerLine('superseded', null)).toBe(false)
   })
 })

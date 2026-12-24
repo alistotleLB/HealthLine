@@ -106,6 +106,25 @@ describe('a page without usable text is read whole (audit A25)', () => {
     expect((await read(onePage(`${letter(60, 740)} BT /F1 10 Tf 72 700 Td (Glucose 5.4 mmol/L) Tj ET`))).kind).toBe('text')
   })
 
+  /** A picture of printed lines: short strokes, `n` lines from `top` (in pixels) on white. */
+  const written = (w: number, h: number, n: number, top: number): Pic => {
+    const p = flat(w, h, 255)
+    for (let l = 0; l < n; l++) for (let y = top + l * 24; y < top + l * 24 + 10; y++) for (let x = 40; x < w - 40; x++) if (x % 8 < 4) p.data[y * w + x] = 20
+    return p
+  }
+  const typed = (n: number): string => `BT /F1 10 Tf ${Array.from({ length: n }, (_, i) => `1 0 0 1 ${60 + (i % 3) * 180} ${760 - Math.floor(i / 3) * 14} Tm (Label${i}) Tj`).join(' ')} ET`
+
+  it('reads the scanned table under a typed heading', async () => {
+    const table = 'q 612 0 0 600 0 60 cm /Im0 Do Q'
+    expect((await read(onePage(`${table} ${typed(13)}`, [written(612, 600, 12, 100)])))).toMatchObject({ kind: 'image', writing: true })
+  })
+
+  it('keeps the exact text of a page printed over a letterhead or a watermark', async () => {
+    const letterhead = written(612, 792, 3, 10)
+    for (let y = 330; y < 470; y++) for (let x = 200; x < 400; x++) letterhead.data[y * 612 + x] = 120
+    expect((await read(onePage(`q 612 0 0 792 0 0 cm /Im0 Do Q ${typed(60)}`, [letterhead]))).kind).toBe('text')
+  })
+
   it('fails a page when one of its pictures cannot be decoded', async () => {
     const broken: Pic = { dict: '/Width 100 /Height 100 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode', data: Buffer.from('not a jpeg at all') }
     expect((await read(onePage(HALVES, [flat(100, 50, 60), broken]))).kind).toBe('failed')

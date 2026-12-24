@@ -23,14 +23,16 @@ export function namesMatch(profileName: string, printed: string): boolean {
 }
 
 /**
- * Whether something printed really shows the report is this person's: their birth date, or their name with at least one
- * whole word in common. Unlike namesMatch, nothing readable, or a profile named only "M", is no proof (audit A6).
+ * Whether something printed really shows the report is this person's: their birth date, read one way only, or their name
+ * with at least two whole words in common. Unlike namesMatch, nothing readable, a birth date that can mean two days, a
+ * family name alone or a profile named only "M" is no proof (audit A6).
  */
 export function printedForPerson(profile: { name: string; dateOfBirth: string }, printed: PrintedPerson): boolean {
-  if (printed.days.some((d) => d.slice(0, 10) === profile.dateOfBirth)) return true
+  const days = new Set(printed.days.map((d) => d.slice(0, 10)))
+  if (days.size === 1 && days.has(profile.dateOfBirth)) return true
   const want = nameTokens(profile.name)
   const have = nameTokens(printed.name ?? '')
-  return want.some((w) => w.length > 1 && have.includes(w)) && namesMatch(profile.name, printed.name ?? '')
+  return new Set(want.filter((w) => w.length > 1 && have.includes(w))).size >= 2 && namesMatch(profile.name, printed.name ?? '')
 }
 
 /** A person as printed on a page. `days` are the possible birth dates (yyyy-mm-dd; two when day and month are unclear). */

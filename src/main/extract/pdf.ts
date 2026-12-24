@@ -406,6 +406,58 @@ async function pageImage(page: PdfPageProxy, b: Picture): Promise<Raster> {
  */
 const OUTLINED_TEXT = 40
 
+/** This many lines of writing that are not the page's own text make it a page to read as a picture. */
+const HIDDEN_LINES = 4
+
+/**
+ * Lines of writing seen on the drawn page, away from its edges, where the page has no text of its own: the rows of a
+ * scanned or outlined table. The head and foot of the page are left out (a letterhead's address), and so are tall marks
+ * (a watermark, a photo) and thin rules.
+ */
+export function linesBesideText(img: Raster, items: TextItem[], width: number, height: number): number {
+  const grey = toGray(img)
+  const d = grey.data.slice()
+  const { width: W, height: H } = grey
+  const counts = new Uint32Array(256)
+  for (let i = 0; i < d.length; i++) counts[d[i]]++
+  const paper = counts.indexOf(Math.max(...counts))
+  for (const it of items) {
+    const x0 = Math.max(0, Math.floor((Math.min(it.x0, it.x1) / width) * W) - 3)
+    const x1 = Math.min(W, Math.ceil((Math.max(it.x0, it.x1) / width) * W) + 3)
+    const pad = 0.35 * (it.bottom - it.top)
+    const y1 = Math.min(H, Math.ceil(((it.bottom + pad) / height) * H))
+    for (let y = Math.max(0, Math.floor(((it.top - pad) / height) * H)); y < y1; y++) d.fill(paper, y * W + x0, y * W + x1)
+  }
+  const [top, bottom] = [Math.floor(0.15 * H), Math.ceil(0.9 * H)]
+  // Upright rules of a table would join its lines into one block.
+  const column = new Uint32Array(W)
+  const ink = (v: number): boolean => Math.abs(v - paper) > 70
+  for (let y = top; y < bottom; y++) for (let x = 0; x < W; x++) if (ink(d[y * W + x])) column[x]++
+  const rule = (x: number): boolean => column[x] > 0.4 * (bottom - top)
+  let lines = 0
+  let run = 0
+  for (let y = top; y <= bottom; y++) {
+    let dark = 0
+    let turns = 0
+    let was = false
+    if (y < bottom)
+      for (let x = 0; x < W; x++) {
+        const on = !rule(x) && ink(d[y * W + x])
+        if (on) dark++
+        if (on !== was) turns++
+        was = on
+      }
+    // A row of writing has several separate strokes; a rule or a box is one long one.
+    if (dark >= 0.004 * W && turns >= 12) {
+      run++
+    } else {
+      if (run >= 0.004 * H && run <= 0.035 * H) lines++
+      run = 0
+    }
+  }
+  return lines
+}
+
 /** What one page holds, for the readers (see PdfPageContent). Throws when the page cannot be read. */
 async function pageContent(pdfjs: PdfJs, doc: PdfDoc, page: PdfPageProxy, p: number): Promise<PdfPageContent> {
   const { items, width, height } = await textItemsOf(page)
@@ -415,7 +467,14 @@ async function pageContent(pdfjs: PdfJs, doc: PdfDoc, page: PdfPageProxy, p: num
   // page and the text is painted invisibly. That text is the scanner's OCR, so the pictures are read instead.
   const hiddenLayer = found.coverage >= 0.8 && found.hiddenText > 0 && found.hiddenText >= 4 * found.visibleText
   const text: PdfPageContent = { page: p, kind: 'text', reading: { page: p, source: 'text', width, height, items } }
-  if (!hiddenLayer && (letters >= 12 || (letters > 0 && found.coverage < 0.4 && found.letterShapes < OUTLINED_TEXT))) return text
+  if (!hiddenLayer && (letters >= 12 || (letters > 0 && found.coverage < 0.4 && found.letterShapes < OUTLINED_TEXT))) {
+    // A typed heading can stand over a scanned or outlined table, which the text alone would leave out without a word.
+    // A logo or a letterhead behind printed text holds no such lines, and that page keeps its exact text (A25).
+    if (found.coverage < 0.15 && found.letterShapes < OUTLINED_TEXT) return text
+    // A picture that cannot be decoded must not cost the page its printed text.
+    const whole = await drawPage(doc, page, found).catch(() => null)
+    return whole && linesBesideText(whole, items, width, height) >= HIDDEN_LINES ? { page: p, kind: 'image', image: whole, writing: true } : text
+  }
   const nothing: PdfPageContent = letters > 0 ? text : { page: p, kind: 'empty' }
   if (!found.painted) return nothing
   // The usual scan, one picture and nothing else to read: its own pixels, untouched. Anything more (a page in
