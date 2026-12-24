@@ -12,6 +12,7 @@ import { Ruler } from '../components/Ruler'
 import { StatusPill } from '../components/StatusPill'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
+import { useTurns } from '../lib/turns'
 import { fmtDate, fmtPct, fmtShortDate, fmtSigned, fmtValue, measureDecimals, plural, unitLabel } from '../lib/format'
 import { PageViewerDialog } from './HistoryScreen'
 import '../styles/compare.css'
@@ -57,19 +58,20 @@ export function CompareScreen({
   const swapBtn = useRef<HTMLButtonElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
 
+  const loads = useTurns()
   const load = useCallback(async () => {
     if (!profile) return
     setError(null)
     setView(undefined)
-    try {
-      const api = await getApi()
-      const v = await api.compare.get(profile.id, reportA, reportB)
-      setView(v)
-      setSelectedKey((k) => k ?? v?.rows[0]?.key ?? null)
-    } catch (e) {
-      setError(errorText(e))
-    }
-  }, [profile, reportA, reportB])
+    await loads.run(
+      async () => (await getApi()).compare.get(profile.id, reportA, reportB),
+      (v) => {
+        setView(v)
+        setSelectedKey((k) => k ?? v?.rows[0]?.key ?? null)
+      },
+      (e) => setError(errorText(e))
+    )
+  }, [profile, reportA, reportB, loads])
 
   useEffect(() => {
     void load()

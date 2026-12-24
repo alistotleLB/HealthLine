@@ -6,16 +6,9 @@ export interface ChangelogEntry {
   items: string[]
 }
 
-/** The only line a fix-only release has (Ali's release-notes rule). */
-export const STABILITY_LINE = 'General performance and stability improvements.'
-
 function parts(v: string): number[] | null {
   const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(v.trim())
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null
-}
-
-export function isVersion(v: string): boolean {
-  return parts(v) !== null
 }
 
 /** Negative when a is older than b, 0 when the same, positive when newer. Text that is not a version sorts oldest. */

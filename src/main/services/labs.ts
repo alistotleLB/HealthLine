@@ -1,5 +1,4 @@
 // Lab names (N-020): Ali corrects a lab's name in place, and says once whether a close spelling is a known lab.
-import { closeLab } from '../../core/labs'
 import type { ReportSummary } from '../../shared/types'
 import type { Store, StoredReport } from '../db/store'
 
@@ -51,9 +50,4 @@ export function answerLab(store: Store, reportId: unknown, same: unknown): void 
   if (!q) return
   if (same) store.renameLab(report.labName, q.sameAs)
   else store.markLabsDistinct(report.labName, q.sameAs)
-}
-
-/** A new report's lab, checked against known labs (exported for tests). */
-export function closeKnownLab(store: Store, name: string): string | null {
-  return closeLab(name, store.listLabNames(), (a, b) => store.labsDistinct(a, b))
 }

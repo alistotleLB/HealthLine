@@ -9,7 +9,7 @@ import { CATALOGUE } from '../../src/main/db/catalogue'
 import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
 import { addQuestion } from '../../src/main/services/questions'
-import { addManual } from '../../src/main/services/manual'
+import { addManual } from '../support/add-manual'
 import { setDisplayUnit } from '../../src/main/services/history'
 import { aiWordingFits, buildVisitData } from '../../src/main/services/visit'
 import { renderVisitHtml, VISIT_FOOTER_TEXT, visitFooterTemplate } from '../../src/main/services/visit-html'
@@ -282,7 +282,7 @@ describe('visit report: the demo profile', () => {
 
     // Flags come from the result as reported: 101 mg/dL against 70-100 stays high when shown in mmol/L, where both
     // the value and the limit round to 5.6.
-    expect(addManual(store, { profileId: demo.id, testId: 'glucose-fasting', collectedAt: '2026-12-10', valueText: '101', unit: 'mg/dL', refText: '70 - 100', labName: null, note: null }, true).kind).toBe('saved')
+    expect(addManual(store, { profileId: demo.id, testId: 'glucose-fasting', collectedAt: '2026-12-10', valueText: '101', unit: 'mg/dL', refText: '70 - 100', labName: null }, true).kind).toBe('saved')
     setDisplayUnit(store, demo.id, 'glucose-fasting', 'mmol/L')
     const glucose = buildVisitData(store, demo.id).series.find((x) => x.key === 'glucose-fasting')!.values.find((x) => x.day === '2026-12-10')!
     expect(glucose.measure!.unit).toBe('mmol/L')

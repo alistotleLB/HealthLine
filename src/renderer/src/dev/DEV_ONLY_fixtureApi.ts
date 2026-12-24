@@ -1018,16 +1018,6 @@ export function createDevFixtureApi(): HealthlineApi {
       answer: async () => {}
     },
     manual: {
-      add: async (input, confirmed) => {
-        await delay()
-        const m = parseMeasure(input.valueText, input.unit ?? '')
-        if (!m) return { kind: 'invalid', message: 'Type the result as a number, for example 5.6 or <0.01.' }
-        if (!input.unit?.trim()) return { kind: 'invalid', message: 'Type the unit, for example mg/dL.' }
-        if (!/^\d{4}-\d{2}-\d{2}/.test(input.collectedAt)) return { kind: 'invalid', message: 'Choose the date the sample was taken.' }
-        if (!confirmed && m.value >= 1000) return { kind: 'check', messages: [`${input.valueText} is far outside what this test usually shows; check for a missing decimal point.`], duplicate: null }
-        const n = ++manualCount
-        return { kind: 'saved', reportId: `dev-manual-rep-${n}`, resultId: `dev-manual-res-${n}` }
-      },
       // Preview only: simple checks (a missing unit, a value of 1000 or more), no duplicate search.
       addReport: async (input, confirmed) => {
         await delay()

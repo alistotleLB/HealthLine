@@ -13,7 +13,7 @@ import { buildFindings } from '../../src/main/services/findings'
 import { buildTestHistory, setDisplayUnit } from '../../src/main/services/history'
 import { buildLatest } from '../../src/main/services/latest'
 import { searchEverything } from '../../src/main/services/search'
-import { addManual } from '../../src/main/services/manual'
+import { addManual } from '../support/add-manual'
 import { buildAllResults, buildCompare } from '../../src/main/services/sheets'
 import { buildVisitData } from '../../src/main/services/visit'
 import { renderVisitHtml } from '../../src/main/services/visit-html'
@@ -25,7 +25,7 @@ let dir: string
 let profileId: string
 
 function glucose(collectedAt: string, valueText: string): void {
-  const out = addManual(store, { profileId, testId: 'glucose-fasting', collectedAt, valueText, unit: 'mg/dL', refText: '70 - 100', labName: 'Test lab', note: null }, true)
+  const out = addManual(store, { profileId, testId: 'glucose-fasting', collectedAt, valueText, unit: 'mg/dL', refText: '70 - 100', labName: 'Test lab' }, true)
   expect(out.kind).toBe('saved')
 }
 

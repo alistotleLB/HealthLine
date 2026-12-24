@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store } from '../../src/main/db/store'
-import { MANUAL_LAB, addManual, addManualReport, validCollectedAt } from '../../src/main/services/manual'
+import { MANUAL_LAB, addManualReport, validCollectedAt } from '../../src/main/services/manual'
+import { addManual, type ManualResultInput } from '../support/add-manual'
 import { getReview, readingOf } from '../../src/main/services/review'
-import type { ManualReportInput, ManualReportLine, ManualResultInput, Profile, ReviewIssue } from '../../src/shared/types'
+import type { ManualReportInput, ManualReportLine, Profile, ReviewIssue } from '../../src/shared/types'
 
 const root = join(process.cwd(), '.test-data')
 let store: Store
@@ -35,14 +36,13 @@ function input(extra: Partial<ManualResultInput> = {}): ManualResultInput {
     unit: 'mg/dL',
     refText: '70 - 99',
     labName: null,
-    note: null,
     ...extra
   }
 }
 
 describe('addManual', () => {
   it('saves a clear result at once as a confirmed manual report, text kept as typed', () => {
-    const out = addManual(store, input({ valueText: ' 5,6 ', unit: 'mmol/L', refText: '3,9 - 5,5', note: 'Pharmacy finger-prick' }), false)
+    const out = addManual(store, input({ valueText: ' 5,6 ', unit: 'mmol/L', refText: '3,9 - 5,5' }), false)
     expect(out.kind).toBe('saved')
     if (out.kind !== 'saved') return
     const report = store.getReport(out.reportId)!
@@ -55,7 +55,6 @@ describe('addManual', () => {
     expect(r.unit).toBe('mmol/L')
     expect(r.refLow).toBe(3.9)
     expect(r.refHigh).toBe(5.5)
-    expect(r.note).toBe('Pharmacy finger-prick')
     expect(store.confirmedResults(profile.id, 'glucose-fasting')).toHaveLength(1)
   })
 
@@ -111,7 +110,7 @@ describe('addManual', () => {
       [{ testId: 'not-a-test' }, /Choose a test/],
       [{ collectedAt: '2999-01-01' }, /future/],
       [{ collectedAt: '04/05/2025' }, /such as 2025-05-04/],
-      [{ valueText: '' }, /Type the result/],
+      [{ valueText: '' }, /Type the result|line is empty/],
       [{ valueText: 'high-ish' }, /Type a number/],
       [{ valueText: '6,800' }, /could mean 6800 or 6.8\b/],
       [{ unit: null }, /Choose the unit/],
@@ -123,7 +122,7 @@ describe('addManual', () => {
       expect(out.kind, JSON.stringify(extra)).toBe('invalid')
       if (out.kind === 'invalid') expect(out.message).toMatch(msg)
     }
-    expect(addManual(store, null, false).kind).toBe('invalid')
+    expect(addManualReport(store, null, false).kind).toBe('invalid')
     expect(store.confirmedResults(profile.id)).toHaveLength(0)
   })
 

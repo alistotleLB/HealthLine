@@ -237,18 +237,25 @@ test('Stage 2: manual entry back end through the api', async () => {
   const { page, errors } = L
   const profileId = await createProfile(page)
   const res = await page.evaluate(async (pid) => {
-    const base = { profileId: pid, testId: 'glucose-fasting', collectedAt: '2026-11-02', unit: 'mg/dL', refText: '70 - 99', labName: null, note: null }
-    const ambiguous = await window.healthline.manual.add({ ...base, valueText: '6,800' }, false)
-    const implausible = await window.healthline.manual.add({ ...base, valueText: '9600' }, false)
-    const plain = await window.healthline.manual.add({ ...base, valueText: '96' }, false)
-    const again = await window.healthline.manual.add({ ...base, valueText: '96' }, false)
+    const line = (valueText: string) => ({
+      profileId: pid, collectedAt: '2026-11-02', labName: null, fasting: null,
+      lines: [{ testId: 'glucose-fasting', valueText, unit: 'mg/dL', refText: '70 - 99', markedRight: false }]
+    })
+    const state = async (valueText: string) => {
+      const out = await window.healthline.manual.addReport(line(valueText), true)
+      return out.kind === 'checked' ? out.lines[0].state : out.kind
+    }
+    const ambiguous = await state('6,800')
+    const implausible = await state('9600')
+    const plain = await state('96')
+    const again = await state('96')
     const history = await window.healthline.history.test(pid, 'glucose-fasting')
     return { ambiguous, implausible, plain, again, rows: history.points.length + history.excluded.length }
   }, profileId)
-  expect(res.ambiguous.kind).toBe('invalid')
-  expect(res.implausible.kind).toBe('check')
-  expect(res.plain.kind).toBe('saved')
-  expect(res.again.kind).toBe('check') // same test, day and value as a confirmed result
+  expect(res.ambiguous).toBe('invalid')
+  expect(res.implausible).toBe('check')
+  expect(res.plain).toBe('saved')
+  expect(res.again).toBe('check') // same test, day and value as a confirmed result
   expect(res.rows).toBe(1)
   expect(errors).toEqual([])
 })

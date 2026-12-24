@@ -36,12 +36,6 @@ export interface FieldRef {
   field: ReviewField
 }
 
-/** Fields where the two readers (OCR and AI) read different text. */
-export function differingFields(row: ReviewRow): ReviewField[] {
-  const fields = row.otherReading?.fields ?? {}
-  return FIELD_ORDER.filter((f) => f in fields)
-}
-
 /**
  * A field needs a look only when it carries an issue: the cross-check flags every field the two readings differ
  * on. Once Ali keeps one reading, the field's readers_disagree issue is gone and the field is settled, though

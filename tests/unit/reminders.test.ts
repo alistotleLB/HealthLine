@@ -8,7 +8,7 @@ import { migrate } from '../../src/main/db/database'
 import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
 import { buildLatest } from '../../src/main/services/latest'
-import { addManual } from '../../src/main/services/manual'
+import { addManual } from '../support/add-manual'
 import { listReminders, removeReminder, setReminder } from '../../src/main/services/reminders'
 
 const root = join(process.cwd(), '.test-data')
@@ -31,7 +31,7 @@ afterEach(() => {
 
 /** A confirmed hand-entered result (dates must be in the real past). */
 function result(testId: string, day: string, value: string, unit: string): void {
-  const out = addManual(store, { profileId: pid, testId, collectedAt: day, valueText: value, unit, refText: null, labName: null, note: null }, true)
+  const out = addManual(store, { profileId: pid, testId, collectedAt: day, valueText: value, unit, refText: null, labName: null }, true)
   if (out.kind !== 'saved') throw new Error(`expected saved, got ${JSON.stringify(out)}`)
 }
 

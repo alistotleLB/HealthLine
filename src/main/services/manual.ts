@@ -12,8 +12,6 @@ import type {
   ManualReportInput,
   ManualReportLine,
   ManualReportOutcome,
-  ManualResultInput,
-  ManualResultOutcome,
   RefRange,
   TestDef
 } from '../../shared/types'
@@ -23,10 +21,6 @@ import { isRealPastDate, type Store } from '../db/store'
 export const MANUAL_LAB = 'Entered by hand'
 
 const MAX = { value: 40, unit: 40, ref: 80, lab: 120, note: 1000 }
-
-function invalid(message: string): ManualResultOutcome {
-  return { kind: 'invalid', message }
-}
 
 function optText(v: unknown, max: number, what: string): string | null | Error {
   if (v === null || v === undefined) return null
@@ -175,38 +169,6 @@ function addLine(store: Store, reportId: string, c: CheckedLine, position: numbe
     accepted: true,
     valueDecimals: c.num ? c.num.decimals : null
   })
-}
-
-export function addManual(store: Store, input: unknown, confirmed: unknown): ManualResultOutcome {
-  const i = input as Partial<ManualResultInput> | null
-  if (!i || typeof i !== 'object') return invalid('A result needs a test, a date and a value.')
-  if (typeof i.profileId !== 'string' || !store.getProfile(i.profileId)) return invalid('Choose a profile first.')
-  if (typeof i.testId !== 'string' || !store.getTest(i.testId)) return invalid('Choose a test from the list.')
-  const collectedAt = validCollectedAt(i.collectedAt)
-  if (!collectedAt) return invalid('Enter the date the blood was taken, such as 2025-05-04. It cannot be in the future.')
-  const lab = optText(i.labName, MAX.lab, 'The lab name')
-  const note = optText(i.note, MAX.note, 'The note')
-  for (const x of [lab, note]) if (x instanceof Error) return invalid(x.message)
-
-  const c = checkLine(store, i.profileId, collectedAt, i)
-  if ('invalid' in c) return invalid(c.invalid)
-  if ((c.messages.length > 0 || c.duplicate) && confirmed !== true) return { kind: 'check', messages: c.messages, duplicate: c.duplicate }
-
-  let resultId = ''
-  let reportId = ''
-  store.transaction(() => {
-    reportId = store.createReport({
-      profileId: i.profileId as string,
-      labName: (lab as string | null) ?? MANUAL_LAB,
-      collectedAt,
-      pages: 0,
-      status: 'pending_review',
-      sourceKind: 'manual'
-    })
-    resultId = addLine(store, reportId, c, 0, null, note as string | null)
-    store.confirmReport(reportId) // confirms the row too and marks the profile's AI outputs outdated
-  })
-  return { kind: 'saved', reportId, resultId }
 }
 
 /** Most lines one hand-entered report may hold. */

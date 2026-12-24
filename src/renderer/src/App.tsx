@@ -10,6 +10,8 @@ import { Tour } from './components/Tour'
 import { LEFT_OUT_TITLE } from '../../core/file-limits'
 import { receiveDrop } from './lib/drop'
 import { errorText } from './lib/errors'
+import { loadActive } from './lib/loadActive'
+import { useTurns } from './lib/turns'
 import { fmtDate, plural } from './lib/format'
 import { leaveOrAsk } from './lib/leaving'
 import { hasUnsavedWork } from './lib/updates'
@@ -147,25 +149,27 @@ export function App() {
     setDocDropOn(fn !== null)
   }, [])
 
+  const loads = useTurns()
   /** quiet = keep the current screen while fresh data loads (after a unit switch, import or confirm). */
   const reload = useCallback(async (quiet = false) => {
     if (!quiet) setLoad({ state: 'loading' })
-    try {
-      const api = await getApi()
-      const active = await api.profiles.getActive()
-      setProfile(active)
-      const data: LatestResponse = active ? await api.home.latest(active.id) : { kind: 'empty', profile: null, pending: [] }
-      if (data.kind === 'report') {
-        const rows = data.view.rows
-        setSelectedId((prev) => (prev && rows.some((r) => r.rowId === prev) ? prev : (rows[0]?.rowId ?? null)))
-        setProfile(data.view.profile)
+    await loadActive(loads, getApi, {
+      person: setProfile,
+      ready: ({ profile: active, data }) => {
+        if (data.kind === 'report') {
+          const rows = data.view.rows
+          setSelectedId((prev) => (prev && rows.some((r) => r.rowId === prev) ? prev : (rows[0]?.rowId ?? null)))
+        }
+        setProfile(active)
+        setLoad({ state: 'ready', data })
+      },
+      failed: (e) => {
+        if (quiet) setMessage({ title: "Couldn't refresh your results", body: errorText(e) })
+        // Also when a quiet refresh took the place of a first load: the screen must not stay on "loading".
+        setLoad((l) => (quiet && l.state !== 'loading' ? l : { state: 'error', message: errorText(e) }))
       }
-      setLoad({ state: 'ready', data })
-    } catch (e) {
-      if (quiet) setMessage({ title: "Couldn't refresh your results", body: errorText(e) })
-      else setLoad({ state: 'error', message: errorText(e) })
-    }
-  }, [])
+    })
+  }, [loads])
 
   useEffect(() => {
     void reload()

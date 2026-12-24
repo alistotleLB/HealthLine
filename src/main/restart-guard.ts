@@ -11,10 +11,6 @@ export function markRestarting(): void {
   restarting = true
 }
 
-export function isRestarting(): boolean {
-  return restarting
-}
-
 export function resetRestartingForTests(): void {
   restarting = false
 }

@@ -1,5 +1,6 @@
 // Audit 1.4.0, "wrong statements": every screen, the visit report and the AI input say the same true thing about a
 // result (its value, unit, change and status). Synthetic data only.
+import { limitWords } from '../../src/core/format'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -18,7 +19,6 @@ import { buildAllResults, buildCompare } from '../../src/main/services/sheets'
 import { buildTimeline } from '../../src/main/services/timeline'
 import { buildVisitData } from '../../src/main/services/visit'
 import { renderVisitHtml } from '../../src/main/services/visit-html'
-import { rangePhrase } from '../../src/renderer/src/lib/format'
 import type { LatestView, RefRange, ResultRow } from '../../src/shared/types'
 
 const root = join(process.cwd(), '.test-data')
@@ -256,9 +256,9 @@ describe('limits that include or exclude their own number (A48)', () => {
     expect(conv('Below: 40', null, 40)).toBe('< 1.03')
   })
   it('is worded the same way on screen', () => {
-    expect(rangePhrase(upper('(<5)'))).toBe('the lab range of below 5')
-    expect(rangePhrase(upper('up to 5'))).toBe('the lab range of up to 5')
-    expect(rangePhrase(lower('at least 5'))).toBe('the lab range of at least 5')
+    expect(limitWords(upper('(<5)'))).toBe('below 5')
+    expect(limitWords(upper('up to 5'))).toBe('up to 5')
+    expect(limitWords(lower('at least 5'))).toBe('at least 5')
   })
   it('a value on an excluded limit is already outside when its yearly change is judged', () => {
     const rate = { status: 'ok' as const, perYear: 2, n: 5, months: 40 }

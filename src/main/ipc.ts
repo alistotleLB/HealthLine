@@ -62,7 +62,7 @@ import {
   updateDocument,
   type DocumentDeps
 } from './services/documents'
-import { addManual, addManualReport } from './services/manual'
+import { addManualReport } from './services/manual'
 import { acceptRows, answerDate, confirmReport, correctRow, discardReport, getReview, refreshNote, removeRow } from './services/review'
 import { guardWhileRestarting } from './restart-guard'
 import { recoverInterruptedRestore } from './services/backup'
@@ -229,7 +229,6 @@ export function registerIpc(): void {
   handle(IPC.importUnfinished, (_e, profileId: unknown) => unfinishedBatches(s, requireProfile(s, profileId)))
   handle(IPC.importRetry, (e, batchId: unknown) => retryBatch(s, text(batchId, 'Import id'), importDeps(e.sender)))
   handle(IPC.importDismiss, (_e, batchId: unknown) => dismissBatch(s, text(batchId, 'Import id')))
-  handle(IPC.manualAdd, (_e, input: unknown, confirmed: unknown) => addManual(s, input, confirmed === true))
   // Shape checks (profile, date, lab, line list and each field's type and length) are done by addManualReport.
   handle(IPC.manualAddReport, (_e, input: unknown, confirmed: unknown) => {
     if (typeof confirmed !== 'boolean') throw new Error('Confirmed must be true or false.')

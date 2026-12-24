@@ -7,6 +7,7 @@ import type { AllResultsCell, AllResultsColumn, AllResultsRow, AllResultsView, P
 import { getApi } from '../api'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
+import { useTurns } from '../lib/turns'
 import { fmtDate, fmtValue, statusWords, unitLabel } from '../lib/format'
 import '../styles/all-results.css'
 
@@ -89,19 +90,19 @@ export function AllResultsScreen({ profile, onOpenHistory, onImport }: { profile
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
   const focusNext = useRef<string | null>(null)
 
+  const loads = useTurns()
   const load = useCallback(async () => {
     if (!profile) {
       setState({ kind: 'ready', view: null })
       return
     }
     setState({ kind: 'loading' })
-    try {
-      const api = await getApi()
-      setState({ kind: 'ready', view: await api.allResults.get(profile.id) })
-    } catch (e) {
-      setState({ kind: 'failed', message: errorText(e) })
-    }
-  }, [profile])
+    await loads.run(
+      async () => (await getApi()).allResults.get(profile.id),
+      (view) => setState({ kind: 'ready', view }),
+      (e) => setState({ kind: 'failed', message: errorText(e) })
+    )
+  }, [profile, loads])
 
   useEffect(() => {
     void load()

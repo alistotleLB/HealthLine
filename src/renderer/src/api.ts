@@ -11,10 +11,6 @@ export function apiMissing(): boolean {
   return typeof window.healthline === 'undefined'
 }
 
-export function usingDevFixture(): boolean {
-  return import.meta.env.DEV && apiMissing()
-}
-
 export function getApi(): Promise<HealthlineApi> {
   if (!cached) {
     if (!apiMissing()) cached = Promise.resolve(window.healthline)

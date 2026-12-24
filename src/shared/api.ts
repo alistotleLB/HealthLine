@@ -24,8 +24,6 @@ import type {
   BatchProgress,
   ManualReportInput,
   ManualReportOutcome,
-  ManualResultInput,
-  ManualResultOutcome,
   CorrectionInput,
   ImportFile,
   PickedList,
@@ -108,8 +106,6 @@ export interface HealthlineApi {
     dismiss(batchId: string): Promise<void>
   }
   manual: {
-    /** confirmed=false runs the checks first; confirmed=true saves despite plausibility/duplicate notes. */
-    add(input: ManualResultInput, confirmed: boolean): Promise<ManualResultOutcome>
     /** A paper report copied by hand, saved as ONE confirmed report (sourceKind 'manual').
      *  confirmed=false only checks every line (nothing saved); confirmed=true saves the typed lines when each is
      *  clear or marked right, else returns the checks again. Empty lines are left out. */
@@ -310,7 +306,6 @@ export const IPC = {
   importUnfinished: 'import:unfinished',
   importRetry: 'import:retry',
   importDismiss: 'import:dismiss',
-  manualAdd: 'manual:add',
   manualAddReport: 'manual:addReport',
   reviewCheckWithAi: 'review:checkWithAi',
   reviewAnswerDuplicate: 'review:answerDuplicate',

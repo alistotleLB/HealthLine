@@ -58,7 +58,6 @@ const api: HealthlineApi = {
     dismiss: (batchId) => call(IPC.importDismiss, batchId)
   },
   manual: {
-    add: (input, confirmed) => call(IPC.manualAdd, input, confirmed),
     addReport: (input, confirmed) => call(IPC.manualAddReport, input, confirmed)
   },
   review: {

@@ -164,9 +164,9 @@ describe('screen calls while HealthLine restarts (A29b)', () => {
   })
 })
 
-describe('test-only switches (A31)', () => {
+describe('test-only switches (A31), and the page the window loads (A75)', () => {
   it('are removed in the packaged app and kept in development', () => {
-    const env = (): NodeJS.ProcessEnv => ({ HEALTHLINE_AI_STANDIN: '1', HEALTHLINE_TODAY: '2026-01-01', HEALTHLINE_TEST_NO_RELAUNCH: '1', HEALTHLINE_DATA_DIR: 'D:/x', PATH: 'p' })
+    const env = (): NodeJS.ProcessEnv => ({ HEALTHLINE_AI_STANDIN: '1', HEALTHLINE_TODAY: '2026-01-01', HEALTHLINE_TEST_NO_RELAUNCH: '1', HEALTHLINE_DATA_DIR: 'D:/x', ELECTRON_RENDERER_URL: 'http://localhost:1/', PATH: 'p' })
     const packaged = env()
     scrubTestSwitches(packaged, true)
     expect(packaged).toEqual({ HEALTHLINE_DATA_DIR: 'D:/x', PATH: 'p' })

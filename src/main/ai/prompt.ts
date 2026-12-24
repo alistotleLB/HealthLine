@@ -3,7 +3,6 @@
 import { PLACEHOLDER_RULES } from './result-tokens'
 
 export const PROMPT_VERSION = 4
-export const AI_LABEL = 'AI-generated'
 
 export const SUMMARY_SYSTEM_PROMPT = `You write a short plain-language summary of one blood test report for the person it belongs to.
 The user message is JSON prepared by the HealthLine app. It holds only results the person has confirmed, values the app has already calculated, and the person's age and sex.

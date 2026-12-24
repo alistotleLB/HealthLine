@@ -82,14 +82,6 @@ export function statusWords(status: RangeStatus): string {
   }
 }
 
-/** "the lab range of 30 to 400", "the lab range of below 130" */
-export function rangePhrase(ref: RefRange | null): string | null {
-  if (!ref) return null
-  if (ref.low !== null && ref.high !== null) return `the lab range of ${fmtNum(ref.low)} to ${fmtNum(ref.high)}`
-  const limit = limitWords(ref)
-  return limit && `the lab range of ${limit}`
-}
-
 const SOURCE_WORDS: Record<ReportSummary['sourceKind'], string> = {
   pdf: 'PDF',
   scan: 'Scan',

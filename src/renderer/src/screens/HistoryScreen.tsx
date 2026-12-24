@@ -11,6 +11,7 @@ import { SourcePage } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
+import { useTurns } from '../lib/turns'
 import { markLatestStale } from '../lib/latestStale'
 import { readTypedLimit } from '../../../core/parse'
 import { fmtDate, fmtNum, fmtPct, fmtRate, fmtSigned, fmtValue, isoTime, measureDecimals, plural, rateBasis, unitLabel, rangeText } from '../lib/format'
@@ -377,24 +378,31 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
   const [timelineBusy, setTimelineBusy] = useState(false)
   const wantEvents = eventChoice.medicines || eventChoice.illnesses
   const profileId = profile?.id ?? null
+  const timelineLoads = useTurns()
   useEffect(() => {
+    // An answer still on its way is for the person before.
+    timelineLoads.next()
+    setTimelineBusy(false)
     setTimeline(null)
     setTimelineError(null)
-  }, [profileId])
+  }, [profileId, timelineLoads])
 
   const loadTimeline = useCallback(async () => {
     if (!profileId) return
     setTimelineBusy(true)
     setTimelineError(null)
-    try {
-      const api = await getApi()
-      setTimeline(await api.timeline.get(profileId))
-    } catch (e) {
-      setTimelineError(errorText(e))
-    } finally {
-      setTimelineBusy(false)
-    }
-  }, [profileId])
+    await timelineLoads.run(
+      async () => (await getApi()).timeline.get(profileId),
+      (t) => {
+        setTimeline(t)
+        setTimelineBusy(false)
+      },
+      (e) => {
+        setTimelineError(errorText(e))
+        setTimelineBusy(false)
+      }
+    )
+  }, [profileId, timelineLoads])
 
   useEffect(() => {
     if (wantEvents && !timeline && !timelineError && !timelineBusy) void loadTimeline()
@@ -405,18 +413,19 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
     saveEventChoice(c)
   }
 
+  const loads = useTurns()
   const load = useCallback(async () => {
     if (!profile) return
     setError(null)
-    try {
-      const api = await getApi()
-      const v = await api.history.test(profile.id, testId)
-      setView(v)
-      setSelectedId((prev) => (prev && v.points.some((p) => p.resultId === prev) ? prev : (v.points[v.points.length - 1]?.resultId ?? null)))
-    } catch (e) {
-      setError(errorText(e))
-    }
-  }, [profile, testId])
+    await loads.run(
+      async () => (await getApi()).history.test(profile.id, testId),
+      (v) => {
+        setView(v)
+        setSelectedId((prev) => (prev && v.points.some((p) => p.resultId === prev) ? prev : (v.points[v.points.length - 1]?.resultId ?? null)))
+      },
+      (e) => setError(errorText(e))
+    )
+  }, [profile, testId, loads])
 
   useEffect(() => {
     void load()

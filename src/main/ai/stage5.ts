@@ -97,7 +97,7 @@ The user message is JSON prepared by the app. Each finding has a key, a kind, th
 What to write:
 - One item per finding you were given, using its key. 1 or 2 sentences, at most 45 words, plain English at about a 12-year-old's reading level.
 - Keep what the app's wording says, including how many results and over how long. The app's wording has its values typed out; in yours use placeholders with the resultIds of that finding's evidence. Do not add findings, causes or advice.
-- For repeated_out_of_range say how many times it was outside the lab range and whether the latest result was. For sustained_change say it moved the same way over the stated number of results and months, and whether it stayed inside the lab range. For baseline_shift say it is still inside the lab range but has moved more than usual day-to-day variation from the first comparable result. For single_unusual say it is one result and not a pattern.
+- For repeated_out_of_range say how many times it was outside the lab range and whether the latest result was. For sustained_change say it moved the same way over the stated number of results and months, and whether it stayed inside the lab range. For baseline_shift say it has moved more than usual day-to-day variation from the first comparable result. For single_unusual say it is one result and not a pattern.
 - Order the items with the ones most worth raising with a doctor first.
 
 ${COMMON_RULES}`
@@ -379,7 +379,7 @@ export function buildAskInput(realStore: Store, profileId: string, question: str
       // HealthLine's own changes, the same sums the history screen shows: only between exact values of one segment
       // (no change across a known change of method or sample type). The model never works one out itself.
       const segment = p.measure
-        ? view.points.filter((q) => q.measure && q.segment === p.segment).map((q) => ({ resultId: q.resultId, collectedAt: q.collectedAt, measure: q.measure! }))
+        ? view.points.filter((q) => q.measure && q.segment === p.segment).map((q) => ({ resultId: q.resultId, collectedAt: q.collectedAt, measure: q.measure!, exact: q.exact }))
         : []
       const first = p.measure ? baselineChange(segment, p.resultId) : null
       // The same point baselineChange compared with: the earliest exact one before this result.

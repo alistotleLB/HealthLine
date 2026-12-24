@@ -5,8 +5,13 @@
 // No electron import: unit tests run this in plain Node.
 
 const KEPT = new Set(['HEALTHLINE_DATA_DIR'])
+/** Set by the development server: the page the window loads. The installed app only ever loads its own (audit A75). */
+const DEV = new Set(['ELECTRON_RENDERER_URL'])
 
 export function scrubTestSwitches(env: NodeJS.ProcessEnv, isPackaged: boolean): void {
   if (!isPackaged) return
-  for (const key of Object.keys(env)) if (key.toUpperCase().startsWith('HEALTHLINE_') && !KEPT.has(key.toUpperCase())) delete env[key]
+  for (const key of Object.keys(env)) {
+    const name = key.toUpperCase()
+    if ((name.startsWith('HEALTHLINE_') && !KEPT.has(name)) || DEV.has(name)) delete env[key]
+  }
 }

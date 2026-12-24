@@ -373,6 +373,15 @@ value is painted over.
   left out because of it waits again and says why (`store.reopenLeftOut`).
 - **Reprints (A37):** the lab flag counts when deciding whether a report is the same one again; the list of changes names a
   changed range or flag.
+- **Method and sample (A26, `core/method.ts`, `extract/row-details.ts`, `tests/unit/row-details.test.ts`):** read from the
+  page beside the rows, never from the model: a Method or Sample column (`layout.ts` kinds `method`/`specimen`: whole name
+  only, never enough to make a line a header, left out of the layout key), a "Method: ..." / "Specimen: ..." line beside or
+  under a row or over a group, or a method in brackets after the name. One line under the last of several rows could stand
+  for all of them, so nothing is recorded. A sample printed once for the report goes only to tests measured in it. Saved as
+  printed in `results.method`/`specimen`, shown under the test's name on Review and correctable there (fields `method` and
+  `specimen` of `review.correct`; no warnings, history kept). `methodKey`/`specimenKey` decide what is a KNOWN difference
+  (spellings, OCR slips, general words such as "Immunoassay" and "Blood" never split a history); every screen and the AI
+  input use them.
 - **Batches (A39, A41, A80):** an error while closing a batch never leaves the app busy; Retry's outcomes name their file by
   index; the import list shows only the person on screen.
 
@@ -550,6 +559,11 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   under the answer). "Today" is the computer's own day (A63). The table under an answer has no row limit (A62).
 - Late answers: conversations live in `lib/conversations.ts`, outside the screen (A61); the summary panel's state
   carries its report's key and ignores answers for another (`lib/summaryPanel.ts`, A24).
+
+## Loading a screen (audit V4, `renderer/src/lib/turns.ts`)
+Latest, History, Compare and All results load through `useTurns().run`: when a newer load starts (another person, test or
+report), the answer of the older one is dropped, however late it comes. `lib/loadActive.ts` holds the first screen's load.
+A new screen that isn't remounted by a `key` with the profile id must load the same way.
 
 ## Timeline (Stage 6, direction B "Lanes")
 
@@ -844,7 +858,7 @@ threads cannot load scripts from inside it.
 
 The packaged app ignores every test-only `HEALTHLINE_*` switch (stand-in AI, fixed today, update stand-in, OCR tuning,
 no relaunch...): `main/packaged-env.ts`, imported first by index.ts, removes them when `app.isPackaged`; only
-`HEALTHLINE_DATA_DIR` (where the data lives) is kept. The main window runs sandboxed (`sandbox: true`,
+`HEALTHLINE_DATA_DIR` (where the data lives) is kept; `ELECTRON_RENDERER_URL` (the development server's page) is removed too (audit A75). The main window runs sandboxed (`sandbox: true`,
 context isolation, no Node): the preload is one bundled CommonJS file that needs only `electron`'s contextBridge,
 ipcRenderer and webUtils. The renderer's development fixture (`renderer/src/dev/DEV_ONLY_fixtureApi.ts`) is used only in a
 development build and is not in a release build; a release build without `window.healthline` shows a plain

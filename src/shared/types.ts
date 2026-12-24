@@ -480,23 +480,6 @@ export interface BatchProgress {
 }
 
 /** A result typed in by hand, with no document. valueText as typed ("5.6", "<0.01", "Negative"). */
-export interface ManualResultInput {
-  profileId: string
-  testId: string
-  collectedAt: string // yyyy-mm-dd or yyyy-mm-ddThh:mm
-  valueText: string
-  unit: string | null
-  refText: string | null
-  labName: string | null
-  note: string | null
-}
-
-export type ManualResultOutcome =
-  | { kind: 'saved'; reportId: string; resultId: string }
-  /** Plausibility or duplicate concerns: nothing saved; saving again with confirmed=true stores it. */
-  | { kind: 'check'; messages: string[]; duplicate: DuplicateQuestion['existing'] | null }
-  | { kind: 'invalid'; message: string }
-
 /** One line of a paper report copied by hand. An empty valueText means the line is left out. */
 export interface ManualReportLine {
   testId: string
