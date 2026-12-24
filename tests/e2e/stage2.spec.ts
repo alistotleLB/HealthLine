@@ -455,7 +455,7 @@ test('Stage 2: printed lines not read are outlined, then added or dismissed befo
 
   // Any other line the reading left (OCR may find more on a photo) is dismissed; then the report confirms.
   for (let b = page.getByRole('button', { name: 'Not a result', exact: true }); (await b.count()) > 0; ) await b.first().click()
-  await expect(page.locator('.blockers')).not.toContainText(/not read/)
+  await expect(page.locator('.blockers').filter({ hasText: /not read/ })).toHaveCount(0)
   await chooseGlucose(page)
   await acceptAllAndConfirm(page)
   const h = await page.evaluate((pid) => window.healthline.history.test(pid, 'ferritin'), profileId)

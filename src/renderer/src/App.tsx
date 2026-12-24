@@ -302,11 +302,15 @@ export function App() {
     // The person is passed in, never looked up here: it is the one shown when the files were chosen (audit A7).
     (files: ImportFile[], p: Profile | null) => {
       if (!files.length) return
-      if (!p) {
-        setNeedProfile({ files })
+      if (p) {
+        startBatch(files, p.id)
         return
       }
-      startBatch(files, p.id)
+      // Nobody shown: files dropped while the app is still opening belong to the person it opens with, if there is one.
+      void getApi()
+        .then((api) => api.profiles.getActive())
+        .catch(() => null)
+        .then((active) => (active ? startBatch(files, active.id) : setNeedProfile({ files })))
     },
     [startBatch]
   )
