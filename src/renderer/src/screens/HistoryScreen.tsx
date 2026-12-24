@@ -329,6 +329,18 @@ function Inspector({ point, unit, onOpenSource }: { point: HistoryPointDetail; u
         )}
         <dt>Lab</dt>
         <dd>{point.labName}</dd>
+        {point.method && !point.inputIds && (
+          <>
+            <dt>Method</dt>
+            <dd>{point.method}</dd>
+          </>
+        )}
+        {point.specimen && (
+          <>
+            <dt>Sample</dt>
+            <dd>{point.specimen}</dd>
+          </>
+        )}
         <dt>Collected</dt>
         <dd>{fmtDate(point.collectedAt)}</dd>
         {point.corrected && (

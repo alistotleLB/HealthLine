@@ -1939,6 +1939,10 @@ kbd {
   gap: 2px;
 }
 
+.row-details-field .input {
+  color: var(--ink);
+}
+
 .field-editor {
   display: grid;
   gap: 4px;
