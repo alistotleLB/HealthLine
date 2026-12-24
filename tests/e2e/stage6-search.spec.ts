@@ -107,16 +107,22 @@ test('Stage 6: search across everything finds results, timeline entries and docu
   await shot('year', [[1440, '1440']])
   await results.locator('.sr-row').first().click()
   await expect(page).toHaveURL(/#\/review\//)
+  // The address changes some milliseconds before the screen does, and Search needs as long to open: faster than any
+  // person presses, so both are waited for.
+  await expect(page.locator('#search-page-input')).toHaveCount(0)
 
   // The whole of a measurement kind opens its chart.
   await page.keyboard.press('Control+f')
+  await expect(page.locator('#search-page-input')).toBeFocused()
   await page.keyboard.type('weight')
   const weight = page.locator('.sr-row', { hasText: '8 measurements' })
   await weight.click()
   await expect(page).toHaveURL(/#\/measurement\/weight$/)
+  await expect(page.locator('#search-page-input')).toHaveCount(0)
 
   // Nothing found says so and offers to clear; Escape clears; the empty page says what search covers.
   await page.keyboard.press('Control+f')
+  await expect(page.locator('#search-page-input')).toBeFocused()
   await page.keyboard.type('zzzz')
   await expect(page.getByText('Nothing matches “zzzz”. Every word must appear', { exact: false })).toBeVisible()
   await page.keyboard.press('Escape')
