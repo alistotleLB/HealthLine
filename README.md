@@ -51,9 +51,11 @@ It was made for one person's own records, kept on one computer.
 
 - **Import a report in seconds.** Drag PDF lab reports, scans or phone photos (JPG, PNG, HEIC) onto the window. HealthLine reads them on your computer, several at once. Reports already imported are refused, so nothing is counted twice.
 - **Blood, urine, semen and stool tests, kept apart.** Each report is labelled with its type, and a urine result is never mixed up with the blood test of the same name.
-- **Check every number against the page.** On **Review**, each result sits beside the original page, with the spot it came from outlined. Correct anything, then confirm. Lines HealthLine couldn't read are marked, never skipped quietly.
+- **Check every number against the page.** On **Review**, each result sits beside the original page, with the spot it came from outlined. Correct anything, then confirm. When a unit, number, date or name is unclear, HealthLine asks instead of guessing. Lines it couldn't read are marked, never skipped quietly.
 - **See what changed.** **Latest** shows your newest report with a range bar per test, the change since last time and the rate per year. Red always comes with a word and an arrow (▲ High, ▼ Low).
 - **Follow one test over the years.** Click a test to see its full history as a chart and a table. Click any point to open the page it came from. Add the target range your doctor gave you.
+- **Compare like with like.** HealthLine shows the method and sample printed for a result, and doesn't compare results measured in different ways.
+- **Get the corrected version.** When a lab sends an amended report, it replaces the earlier one once you confirm it, and the old one stays viewable.
 - **Compare two reports side by side,** or see **All results** as one sheet: tests down the side, dates across.
 - **Switch units.** Show a test in mg/dL or mmol/L; values and ranges convert together, using published conversion rules.
 - **Know if a change matters.** HealthLine says when a change is bigger than the usual day-to-day variation for that test, using published figures, and works out values like non-HDL cholesterol and eGFR, showing how.
@@ -70,7 +72,7 @@ It was made for one person's own records, kept on one computer.
 <table>
   <tr>
     <td width="50%"><img src="docs/img/02-check-a-report.png" alt="Review screen: the original lab report page on the left with the selected value outlined, the results it read on the right with an Accept button on each row"><br><sub><b>Check a report.</b> Each result beside the page it came from. Accept or correct, then confirm.</sub></td>
-    <td width="50%"><img src="docs/img/03-test-history.png" alt="Ferritin history: a chart of five results over 29 months with the lab range shaded and the doctor's target range outlined, and the table of results underneath"><br><sub><b>Test history.</b> Every result for one test, with the lab range and your target.</sub></td>
+    <td width="50%"><img src="docs/img/03-test-history.png" alt="Ferritin history: a chart of five results over 29 months with the lab range shaded, and the table of results underneath"><br><sub><b>Test history.</b> Every result for one test, with the lab range on each date.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/img/04-compare-reports.png" alt="Compare two reports: two report dates side by side with the change for each test"><br><sub><b>Compare two reports.</b> What changed between two dates, and what's new or missing.</sub></td>
