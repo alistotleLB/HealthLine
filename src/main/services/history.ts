@@ -109,8 +109,11 @@ export function shownChange(previous: { r: StoredResult; measure: Measure }, cur
   if (previous.measure.comparator !== null || current.measure.comparator !== null) return { change: null, verdict: null }
   const c = changeBetween(current.measure.value, previous.measure.value)
   const x = exactChange(previous.r, current.r, current.measure.unit)
+  const abs = Number(c.abs.toFixed(Math.max(places(current.measure.value), places(previous.measure.value))))
   return {
-    change: { abs: Number(c.abs.toFixed(Math.max(places(current.measure.value), places(previous.measure.value)))), pct: x.pct ?? c.pct },
+    // Rounding for display can turn a tiny change around (5.56 as printed, then 100 mg/dL shown as 5.6): an amount that
+    // goes against the exact change is no amount at all (audit A16).
+    change: { abs: x.pct !== null && abs * x.pct < 0 ? 0 : abs, pct: x.pct ?? c.pct },
     verdict: testName !== null && x.verdict ? verdictInfo(testName, x.verdict, x.judgedIn) : null
   }
 }

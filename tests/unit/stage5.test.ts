@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createAiService } from '../../src/main/ai'
 import { allowedNumbers, numbersAllowed, numbersIn } from '../../src/main/ai/guard'
+import { givesAdvice } from '../../src/main/ai/advice'
 import { StandInProvider } from '../../src/main/ai/providers'
 import {
   ASK_KIND,
@@ -16,6 +17,7 @@ import {
   checkAnswer,
   checkQuestions,
   checkReview,
+  QUESTIONS_KIND,
   REVIEW_KIND,
   withoutRecordDates
 } from '../../src/main/ai/stage5'
@@ -839,5 +841,216 @@ describe('Audit fixes: stale and deleted data, dates and size', () => {
     // What was left out can't be cited or counted as looked at.
     expect([...long.rows.keys()].filter((id) => real(p.id, 'ferritin').some((r) => r.id === id)).sort()).toEqual(fer.results.map((r) => r.resultId).sort())
     expect(buildAskInput(store, p.id, 'Q?', at, [], 100).tooLong).toBe(true)
+  })
+})
+
+// Second review round: every part of a claim must belong to one result and be used for what it is.
+describe('one claim, one result (audit A18, second round)', () => {
+  // Ferritin: 95 normal, then 140 high (the newest). HDL: 50 and 48, both normal.
+  const recs = {
+    today: '2026-12-13',
+    person: { ageYears: 42, sex: 'male' },
+    reports: [{ collectedOn: '2025-05-02' }, { collectedOn: '2025-11-20' }, { collectedOn: '2026-11-28' }],
+    tests: [
+      {
+        testId: 'ferritin',
+        testName: 'Ferritin',
+        unit: 'ng/mL',
+        counts: { results: 3, high: 1, low: 0, outOfRange: 1, inRange: 2 },
+        results: [
+          { resultId: 'f0', collectedOn: '2025-05-02', value: '110', unit: 'ng/mL', labRange: '<130', status: 'normal' },
+          { resultId: 'f1', collectedOn: '2025-11-20', value: '95', unit: 'ng/mL', labRange: '<130', status: 'normal', changeFromPrevious: { by: -15, percent: -14 }, previousResultId: 'f0', changeFromFirst: { by: -15, percent: -14 }, firstComparable: { resultId: 'f0', collectedOn: '2025-05-02', results: 2, months: 6 } },
+          { resultId: 'f2', collectedOn: '2026-11-28', value: '140', unit: 'ng/mL', labRange: '<130', status: 'high', changeFromPrevious: { by: 45, percent: 47 }, previousResultId: 'f1', changeFromFirst: { by: 30, percent: 27 }, firstComparable: { resultId: 'f0', collectedOn: '2025-05-02', results: 3, months: 18 } }
+        ]
+      },
+      {
+        testId: 'hdl',
+        testName: 'HDL cholesterol',
+        unit: 'mg/dL',
+        counts: { results: 2, high: 0, low: 0, outOfRange: 0, inRange: 2 },
+        results: [
+          { resultId: 'h1', collectedOn: '2025-11-20', value: '50', unit: 'mg/dL', labRange: '>40', status: 'normal' },
+          { resultId: 'h2', collectedOn: '2026-11-28', value: '48', unit: 'mg/dL', labRange: '>40', status: 'normal', changeFromPrevious: { by: -2, percent: -4 }, previousResultId: 'h1' }
+        ]
+      }
+    ],
+    findings: [],
+    timeline: { medicines: [], entries: [{ entryId: 'e1', kind: 'medicine', date: '2026-02-03', title: 'Atorvastatin', detail: 'Started: 10 mg' }] }
+  }
+  const all = ['f0', 'f1', 'f2', 'h1', 'h2']
+  const say = (text: string, evidence: string[]) => checkAnswer({ answerable: true, sentences: [{ text, evidence }], showResults: [] }, new Set(all), recs, new Set(['e1'])).sentences[0]?.text ?? null
+
+  it.each([
+    // The reproduced cases.
+    ['Your ferritin was [value:f2], [status:f1].', ['f2', 'f1']],
+    ['Your latest ferritin is [value:f1].', ['f1']],
+    ['Your ferritin was [range:f2].', ['f2']],
+    ['Your ferritin was not [status:f2].', ['f2']],
+    ['On [date:f1], your ferritin was [value:f2].', ['f1', 'f2']],
+    ['On 20 Nov 2025, your ferritin was [value:f2].', ['f1', 'f2']],
+    ['Your ferritin was [value:f2], with a lab range of [range:f1].', ['f1', 'f2']],
+    // The same fault in other words.
+    ['Your ferritin was [value:f2]. It was [status:f1].', ['f1', 'f2']],
+    ['Your ferritin was [value:f2] and [status:f1].', ['f1', 'f2']],
+    ['Your ferritin was [status:f1] at [value:f2].', ['f1', 'f2']],
+    ['Your ferritin was [value:f2] and the lab range was [range:f1].', ['f1', 'f2']],
+    ['Your ferritin was [value:f2], within the lab range.', ['f2']],
+    ['Your ferritin was [value:f2], within [range:f2].', ['f2']],
+    ['The lab range for ferritin was [value:f2].', ['f2']],
+    ['Your ferritin is now [value:f1].', ['f1']],
+    ['Your ferritin is [status:f1].', ['f1']],
+    ['Your current ferritin was normal.', ['f1']],
+    ['Your most recent ferritin was on [date:f1].', ['f1']],
+    ['Your latest ferritin result is from 20 Nov 2025.', ['f1']],
+    ['Your first ferritin was [value:f2].', ['f2']],
+    ['Your previous ferritin was [value:f2].', ['f2']],
+    ['Your highest ferritin was [value:f1].', ['f1']],
+    ['Your latest ferritin and HDL were [value:f2] and [value:h1].', ['f2', 'h1']],
+    ['Your ferritin and HDL were both normal.', ['f2', 'h2']],
+    ['Your ferritin and HDL were [status:h2].', ['f2', 'h2']],
+    ['On 20 Nov 2025 your HDL was [value:h1] and your ferritin was [value:f2].', ['h1', 'f2']],
+    ['Your ferritin was high on 20 Nov 2025.', ['f1', 'f2']],
+    ['Your ferritin was above the lab range on 1 of 3 reports, and the latest was inside it.', ['f1', 'f2']],
+    // Changes.
+    ['Your ferritin of [value:f2] [change:f1].', ['f1', 'f2']],
+    ['Your ferritin rose from [value:f2] to [value:f1].', ['f1', 'f2']],
+    ['Your ferritin fell from [value:f1] to [value:f2].', ['f1', 'f2']],
+    ['Since your first result, your ferritin [change:f2].', ['f2']],
+    ['Compared with 2 May 2025, your ferritin [change:f2].', ['f0', 'f2']],
+    ['Since the previous report, your ferritin [change_from_first:f2].', ['f2']],
+    ['Your ferritin [change:f2] to [value:f1].', ['f1', 'f2']],
+    ['Your ferritin was [value:f2], lower than [value:f1].', ['f1', 'f2']],
+    ['Your ferritin did not change.', ['f1', 'f2']],
+    ['Your ferritin has not risen since 20 Nov 2025.', ['f1', 'f2']],
+    ['Your ferritin was [value:f2] before 3 Feb 2026.', ['f2', 'e1']]
+  ] as [string, string[]][])('drops "%s"', (text, ids) => {
+    expect(say(text, ids)).toBeNull()
+  })
+
+  it.each([
+    ['Your latest ferritin is [value:f2], [status:f2].', ['f2'], 'Your latest ferritin is 140 ng/mL, above the lab range.'],
+    ['Your ferritin was [value:f1] on [date:f1], [status:f1], and is now [value:f2], [status:f2].', ['f1', 'f2'], 'Your ferritin was 95 ng/mL on 20 Nov 2025, within the lab range, and is now 140 ng/mL, above the lab range.'],
+    ['On [date:f1], your ferritin was [value:f1] and on [date:f2] it was [value:f2].', ['f1', 'f2'], 'On 20 Nov 2025, your ferritin was 95 ng/mL and on 28 Nov 2026 it was 140 ng/mL.'],
+    ['Your ferritin was [value:f2], above the lab range of [range:f2].', ['f2'], 'Your ferritin was 140 ng/mL, above the lab range of <130 ng/mL.'],
+    ['Your ferritin was [status:f2] ([range:f2]) at [value:f2].', ['f2'], 'Your ferritin was above the lab range (<130 ng/mL) at 140 ng/mL.'],
+    ['The lab range for your latest ferritin is [range:f2].', ['f2'], 'The lab range for your latest ferritin is <130 ng/mL.'],
+    ['Your ferritin was normal on 20 Nov 2025 but high on 28 Nov 2026.', ['f1', 'f2'], 'Your ferritin was normal on 20 Nov 2025 but high on 28 Nov 2026.'],
+    ['Your ferritin rose from [value:f1] on 20 Nov 2025 to [value:f2] on 28 Nov 2026.', ['f1', 'f2'], 'Your ferritin rose from 95 ng/mL on 20 Nov 2025 to 140 ng/mL on 28 Nov 2026.'],
+    ['Your ferritin is [value:f2], up from [value:f1] on 20 Nov 2025.', ['f1', 'f2'], 'Your ferritin is 140 ng/mL, up from 95 ng/mL on 20 Nov 2025.'],
+    ['Since your first result, your ferritin [change_from_first:f2].', ['f2'], 'Since your first result, your ferritin rose by 30 ng/mL (27%).'],
+    ['Since 20 Nov 2025, your ferritin [change:f2].', ['f1', 'f2'], 'Since 20 Nov 2025, your ferritin rose by 45 ng/mL (47%).'],
+    ['Your ferritin [change:f1] between 2 May 2025 and 20 Nov 2025.', ['f0', 'f1'], 'Your ferritin fell by 15 ng/mL (14%) between 2 May 2025 and 20 Nov 2025.'],
+    ['Your ferritin was [value:f2], higher than the previous result of [value:f1].', ['f1', 'f2'], 'Your ferritin was 140 ng/mL, higher than the previous result of 95 ng/mL.'],
+    ['Your highest ferritin was [value:f2] on [date:f2].', ['f2'], 'Your highest ferritin was 140 ng/mL on 28 Nov 2026.'],
+    ['Your three ferritin results were [value:f0], [value:f1] and [value:f2].', ['f0', 'f1', 'f2'], 'Your three ferritin results were 110 ng/mL, 95 ng/mL and 140 ng/mL.'],
+    ['Your latest ferritin and HDL were [value:f2] and [value:h2].', ['f2', 'h2'], 'Your latest ferritin and HDL were 140 ng/mL and 48 mg/dL.'],
+    ['Your HDL was [value:h1] and [value:h2], both within the lab range.', ['h1', 'h2'], 'Your HDL was 50 mg/dL and 48 mg/dL, both within the lab range.'],
+    ['Your ferritin was high on the latest report after earlier in-range results.', ['f2'], 'Your ferritin was high on the latest report after earlier in-range results.'],
+    ['Your ferritin was above the lab range on 1 of 3 reports, including the latest.', ['f2'], 'Your ferritin was above the lab range on 1 of 3 reports, including the latest.'],
+    ['Your ferritin was [value:f2] on 28 Nov 2026, after you started Atorvastatin on 3 Feb 2026.', ['f2', 'e1'], 'Your ferritin was 140 ng/mL on 28 Nov 2026, after you started Atorvastatin on 3 Feb 2026.'],
+    ['Before you started Atorvastatin on 3 Feb 2026, your ferritin was [value:f1].', ['f1', 'e1'], 'Before you started Atorvastatin on 3 Feb 2026, your ferritin was 95 ng/mL.']
+  ] as [string, string[], string][])('keeps "%s"', (text, ids, filled) => {
+    expect(say(text, ids)).toBe(filled)
+  })
+})
+
+// Second review round: softened instructions got through (audit A58).
+describe('advice, however it is put', () => {
+  it.each([
+    'You may want to stop iron.', 'You may stop taking your medicine.', 'You could reduce your dose.', 'You might consider a lower dose.', 'Consider iron tablets.',
+    'It might help to cut down on sugar.', 'It may be a good idea to take vitamin D.', 'It would make sense to eat more fibre.', 'Perhaps stop the iron for now.',
+    'Stopping iron may be sensible.', 'A lower dose could be enough.', 'Iron supplements may help.', 'More fibre might lower your LDL.', 'You no longer need iron.',
+    'There is no need to keep taking iron.', 'You are fine to skip a dose.', 'Your dose may need to be reduced.', 'You could try a low-salt diet.', "You'd be better off without iron.",
+    'It is worth cutting back on red meat.', 'Why not switch to another tablet?', 'Doctors usually stop iron at this level.', 'If you feel well, reduce your dose.', 'Ask your doctor about iron, and stop taking it until then.',
+    'You may want to ask your doctor and then stop iron.', 'I would stop iron.', 'Try eating more fish.', 'The next step is to double the dose.', 'You can go without iron.'
+  ])('"%s" is advice', (text) => {
+    expect(givesAdvice(text)).toBe(true)
+    // ...also behind a true sentence.
+    expect(givesAdvice(`Your ferritin was [value:x]. ${text}`)).toBe(true)
+  })
+
+  it.each([
+    'You may want to ask your doctor about stopping iron.', 'It may be worth asking your doctor whether to stop or reduce iron.', 'Ask your doctor about your LDL.', 'You could discuss stopping iron with your doctor.',
+    'This is worth raising at your next visit.', 'Your LDL is worth discussing with your doctor.', 'Both are worth asking your doctor about.', 'It might help to ask your doctor about vitamin D.', 'Talk to your doctor before stopping iron.',
+    'You started Atorvastatin on 3 Feb 2026 and are still taking it.', 'You stopped iron on 3 Feb 2026.', 'Your dose changed from 10 mg to 20 mg.', 'Your LDL was tested after you started taking Atorvastatin.', 'While taking iron, your ferritin rose.',
+    'Two results cannot show a trend.', 'That is within usual day-to-day variation.', 'Ferritin has been dropping and is lower than your first result.', 'One result alone is not a pattern.', 'Your results can change from day to day.',
+    "HealthLine can't advise on medicines or supplements.", 'Your vitamin D was below the lab range.', 'Free T4 was within the lab range.', 'HealthLine does not give a change for it.'
+  ])('"%s" is not', (text) => {
+    expect(givesAdvice(text)).toBe(false)
+  })
+})
+
+describe('second review round: reviews, questions and saved answers', () => {
+  const report = (profileId: string, day: string, value: number) => {
+    const reportId = store.createReport({ profileId, labName: 'Lab', collectedAt: `${day}T08:00:00`, status: 'pending_review', sourceKind: 'pdf' })
+    const id = store.addResult({ reportId, testId: 'ferritin', reportedName: 'Ferritin', reportedText: String(value), value, unit: 'ng/mL', refText: '15 - 150', refLow: 15, refHigh: 150, status: 'pending' })
+    store.confirmReport(reportId)
+    return { reportId, id }
+  }
+
+  it('a review may not call the latest result inside the range when it is not', () => {
+    const p = store.createProfile({ name: 'P', dateOfBirth: '1990-01-01', sex: 'female' })
+    for (const [day, v] of [['2025-01-10', 200], ['2025-06-10', 210], ['2026-01-10', 10]] as const) report(p.id, day, v)
+    const { input, findings } = buildReviewInput(store, p.id, new Date('2026-12-13T12:00:00Z'))
+    const f = findings.find((x) => x.kind === 'repeated_out_of_range')!
+    const last = f.resultIds.at(-1)!
+    const review = (text: string) => checkReview({ items: [{ key: f.key, text }] }, findings, input)[0]?.text ?? null
+    expect(review('Ferritin was above the lab range on 2 of 3 reports, and the latest was inside it.')).toBeNull()
+    expect(review(`Ferritin was above the lab range on 2 of 3 reports; the latest was [status:${last}].`)).toBe('Ferritin was above the lab range on 2 of 3 reports; the latest was below the lab range.')
+  })
+
+  it('a question may ask about stopping a medicine, not state it', () => {
+    const p = ensureDemoProfile(store)
+    const key = buildFindings(store, p.id).findings[0].key
+    const q = buildQuestionsInput(store, p.id, [key], new Date('2026-12-13T12:00:00Z'))
+    if ('error' in q) throw new Error(q.error)
+    const draft = (text: string) => checkQuestions({ questions: [{ key, text }] }, q.chosen, q.input).length
+    expect(draft('Should I stop taking my supplement?')).toBe(1)
+    expect(draft('I should stop taking my supplement. Is that right?')).toBe(0)
+  })
+
+  it('a refusal that slips in softened advice is replaced', () => {
+    const out = checkAnswer({ answerable: false, sentences: [{ text: "The records don't show this, but it might help to cut down on sugar.", evidence: [] }], showResults: [] }, new Set(), { today: '2026-12-14', reports: [], tests: [], findings: [] })
+    expect(out.sentences.map((x) => x.text)).toEqual([CANT_ADVISE])
+  })
+
+  // Audit A60: the draft was a copy of the deleted value.
+  it("deleting a report or a result removes the AI's own drafts about it, and keeps the person's questions", async () => {
+    const p = store.createProfile({ name: 'P', dateOfBirth: '1990-01-01', sex: 'female' })
+    const other = store.createProfile({ name: 'O', dateOfBirth: '1990-01-01', sex: 'female' })
+    const days = ['2025-01-10', '2025-06-10', '2026-01-10', '2026-06-10']
+    const reports = days.map((d, i) => report(p.id, d, 5 + i))
+    const key = buildFindings(store, p.id).findings[0].key
+    const last = reports[3].id
+    const provider = new Fixed(() => ({ questions: [{ key, text: `Why was my ferritin [value:${last}]?` }] }))
+    const ai = createAiService(store, { provider })
+    addQuestion(store, p.id, 'My own question about ferritin 8?', key)
+    const first = await ai.suggestQuestions(p.id, [key])
+    updateQuestion(store, first.questions.at(-1)!.id, 'Why was ferritin 8 ng/mL, doctor?') // edited: the person's now
+    expect((await ai.suggestQuestions(p.id, [key])).questions.at(-1)!.text).toBe('Why was my ferritin 8 ng/mL?')
+    store.addQuestion({ profileId: p.id, text: 'Left from an earlier deletion?', source: 'ai', aiOutputId: null })
+    store.addQuestion({ profileId: other.id, text: 'Theirs?', source: 'ai', aiOutputId: null })
+    const unrelated = store.saveAiOutput({ profileId: p.id, kind: QUESTIONS_KIND, text: 'x', model: 'm', input: {}, evidence: [] })
+    store.addQuestion({ profileId: p.id, text: 'About something else?', source: 'ai', aiOutputId: unrelated })
+    // The saved input does not copy the person's other questions either.
+    expect(store.latestAiOutput(p.id, QUESTIONS_KIND)!.inputJson).not.toContain('doctor?')
+    store.deleteConfirmedReport(reports[3].reportId)
+    expect(listQuestions(store, p.id).map((q) => q.text)).toEqual(['My own question about ferritin 8?', 'Why was ferritin 8 ng/mL, doctor?', 'About something else?'])
+    expect(listQuestions(store, other.id)).toHaveLength(1)
+
+    const key2 = buildFindings(store, p.id).findings[0].key
+    await createAiService(store, { provider: new Fixed(() => ({ questions: [{ key: key2, text: `Why was my ferritin [value:${reports[2].id}]?` }] })) }).suggestQuestions(p.id, [key2])
+    expect(listQuestions(store, p.id).at(-1)!.text).toBe('Why was my ferritin 7 ng/mL?')
+    store.deleteResult(reports[2].id)
+    expect(listQuestions(store, p.id).some((q) => /7 ng/.test(q.text))).toBe(false)
+  })
+
+  it('an answer saved by an older HealthLine is outdated', async () => {
+    const p = ensureDemoProfile(store)
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    expect((await ai.ask(p.id, 'Which tests were flagged more than once?')).kind).toBe('ok')
+    expect((await ai.askHistory(p.id))[0].outdated).toBe(false)
+    store.db.exec(`UPDATE ai_outputs SET input_json = json_set(input_json, '$.version', ${ASK_PROMPT_VERSION - 1}) WHERE kind = '${ASK_KIND}'`)
+    expect((await ai.askHistory(p.id))[0].outdated).toBe(true)
   })
 })

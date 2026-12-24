@@ -210,15 +210,15 @@ export class StandInProvider implements AiModelProvider {
     const input = req.input as SummaryInput
     const sentences: { text: string; evidence: string[] }[] = []
     for (const c of input.criticalFlags ?? []) sentences.push({ text: `The lab marked ${c.testName} with the flag "${c.flag}".`, evidence: [c.resultId] })
-    const byTest = new Map<string, InputTestHistory>((input.history ?? []).map((h) => [h.testId, h]))
+    const byResult = new Map<string, InputTestHistory>((input.history ?? []).map((h) => [h.currentResultId, h]))
     // Flags first, then results outside the range; within each, results with an earlier comparable result first.
-    const compared = (r: InputResult): number => (r.testId && byTest.get(r.testId)?.calculated.changeFromPrevious ? 0 : 1)
+    const compared = (r: InputResult): number => (byResult.get(r.resultId)?.calculated.changeFromPrevious ? 0 : 1)
     const ordered = [...(input.results ?? [])].sort((a, b) => rank(a) - rank(b) || compared(a) - compared(b))
     for (const r of ordered.slice(0, 6)) {
       const compared = r.partlyOutside || r.status !== 'unknown'
       const hasValue = r.value !== null || r.qualitative
       sentences.push({ text: `${r.testName} was ${hasValue ? `[value:${r.resultId}]` : 'not a number'}, ${compared ? `[status:${r.resultId}]` : 'without a range comparison'}.`, evidence: [r.resultId] })
-      const h = r.testId ? byTest.get(r.testId) : undefined
+      const h = byResult.get(r.resultId)
       const ch = h?.calculated.changeFromPrevious
       if (h && ch) {
         const prev = h.points.find((p) => p.resultId === ch.previousResultId)

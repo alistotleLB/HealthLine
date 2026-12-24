@@ -25,6 +25,7 @@ import {
   cleanQuestion,
   tableFor
 } from './stage5'
+import { isCurrent } from './saved'
 import type { ModelRequest, ModelResponse } from './types'
 
 type Call = (req: ModelRequest) => Promise<ModelResponse>
@@ -46,14 +47,14 @@ export function historyReview(store: Store, profileId: string): HistoryReview {
     // The AI's order first (most worth raising), then findings it has not seen, in HealthLine's order.
     .sort((a, b) => (order.get(a.key) ?? 1e9) - (order.get(b.key) ?? 1e9))
   const matched = findings.some((f) => f.aiText)
-  return { ...run, findings, ai: matched ? { id: out.id, model: out.model, createdAt: out.createdAt, outdated: out.outdated } : null }
+  return { ...run, findings, ai: matched ? { id: out.id, model: out.model, createdAt: out.createdAt, outdated: out.outdated || !isCurrent(out) } : null }
 }
 
 function toAnswer(o: StoredAiOutput): AskAnswer {
   const saved = JSON.parse(o.text) as Omit<AskAnswer, 'id' | 'model' | 'createdAt' | 'outdated'>
   // Answers saved before 0.11.0 cite results only.
   const sentences = (saved.sentences ?? []).map((x) => ({ ...x, resultIds: x.resultIds ?? [], entryKeys: x.entryKeys ?? [] }))
-  return { ...saved, sentences, entries: saved.entries ?? [], basedOnEntries: saved.basedOnEntries ?? 0, id: o.id, model: o.model, createdAt: o.createdAt, outdated: o.outdated }
+  return { ...saved, sentences, entries: saved.entries ?? [], basedOnEntries: saved.basedOnEntries ?? 0, id: o.id, model: o.model, createdAt: o.createdAt, outdated: o.outdated || !isCurrent(o) }
 }
 
 export function createStage5(store: Store, call: Call, now: () => Date) {
@@ -102,7 +103,8 @@ export function createStage5(store: Store, call: Call, now: () => Date) {
       kind: QUESTIONS_KIND,
       text: drafts.map((d) => d.text).join('\n'),
       model: res.model,
-      input: built.input,
+      // Without the person's other questions: they may hold values of a report that is deleted later (audit A60).
+      input: { ...built.input, existingQuestions: undefined },
       evidence: drafts.map((d) => ({ label: d.text, resultIds: byKey.get(d.key)!.resultIds, key: d.key })),
       createdAt: now().toISOString()
     })
