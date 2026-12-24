@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0 (24 Dec 2026)
+
+- Corrected reports: the newest version of a lab report always counts, and HealthLine asks when it can't tell whether two belong together.
+- Importing: HealthLine asks instead of guessing when a unit, number, date, person or sample is unclear.
+- Method and sample: shown with each result, and results measured in different ways are no longer compared.
+- AI wording: every sentence is checked against your results, and older AI text is marked Outdated.
+- General performance and stability improvements.
+
 ## 1.4.0 (22 Dec 2026)
 
 - Delete profile: remove a person and everything recorded for them, from the profile menu (an old demo profile too).
