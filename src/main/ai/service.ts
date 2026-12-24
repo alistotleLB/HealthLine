@@ -8,7 +8,9 @@ import { buildSummaryInput } from './input'
 import { SUMMARY_OUTPUT_SCHEMA, SUMMARY_SYSTEM_PROMPT } from './prompt'
 import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, OLD_DEFAULT_MODELS, StandInProvider } from './providers'
 import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
-import { fillAndCheck, givesAdvice, Records } from './result-tokens'
+import { givesAdvice } from './advice'
+import { fillAndCheck, Records } from './result-tokens'
+import { isCurrent } from './saved'
 import { createStage5, REPORT_DELETED } from './stage5-service'
 
 export type AiService = HealthlineApi['ai'] & {
@@ -61,6 +63,7 @@ function summaryRecords(input: unknown): Records {
   const valueOf = (r: Json): string | null => (num(r.value) === null ? (str(r.qualitative) ?? str(r.text)) : `${str(r.comparator) ?? ''}${r.value}`)
   for (const r of list(o.results)) {
     const test = str(r.testId) ?? str(r.testName) ?? ''
+    if (r.newerResultExists === true) rec.newest.set(test, null)
     rec.addName(r.testName, test)
     rec.addName(r.reportedName, test)
     const range = str(r.refText)
@@ -85,23 +88,25 @@ function summaryRecords(input: unknown): Records {
     const pattern = (calc.pattern ?? {}) as Json
     for (const n of [list(h.points).length, pattern.n, pattern.months, pattern.monthsApart]) rec.addCount(test, n)
     rec.addCount(test, calc.outOfRangeCount, 'out')
-    // The app's change and rate end at this report's own result of the test.
+    // The change and rate are those of the one result this history was worked out for, never of another row of the
+    // same test on the report. Without its id (older input) only a test with a single row can have them.
+    const rows = list(o.results).filter((r) => (str(r.testId) ?? str(r.testName) ?? '') === test)
+    const own = str(h.currentResultId) ?? (rows.length === 1 ? str(rows[0].resultId) : null)
+    const fact = own === null ? undefined : rec.facts.get(own)
+    if (!fact || fact.test !== test) continue
     const change = calc.changeFromPrevious as Json | null | undefined
     const rate = (calc.rate ?? {}) as Json
-    for (const r of list(o.results)) {
-      const fact = typeof r.resultId === 'string' ? rec.facts.get(r.resultId) : undefined
-      if (!fact || fact.test !== test) continue
-      const by = num(change?.abs)
-      if (by !== null && change?.previousResultId !== r.resultId) fact.change = { by, percent: num(change?.pct), unit: str(change?.unit) }
-      const perYear = rate.status === 'ok' ? num(rate.perYear) : null
-      if (perYear !== null) fact.rate = { perYear, unit: str(rate.unit) }
-    }
+    const by = num(change?.abs)
+    if (by !== null) fact.change = { by, percent: num(change?.pct), unit: str(change?.unit), from: str(change?.previousResultId) ?? undefined }
+    const perYear = rate.status === 'ok' ? num(rate.perYear) : null
+    if (perYear !== null) fact.rate = { perYear, unit: str(rate.unit) }
   }
   for (const c of list(o.calculated)) {
     const basedOn = Array.isArray(c.basedOnResultIds) ? c.basedOnResultIds.filter((x): x is string => typeof x === 'string') : []
     // Its own "test", so a printed eGFR and the calculated one are never taken for each other.
     const test = `calculated:${String(c.id)}`
     rec.addName(c.name, test)
+    if (c.newerResultExists === true) rec.newest.set(test, null)
     if (str(c.formula)) rec.fixedTexts.add(c.formula as string)
     if (typeof c.id === 'string' && !rec.facts.has(c.id)) rec.addFact(c.id, { test, value: valueOf(c), unit: str(c.unit), range: null, status: null, day: str(report.collectedOn), basedOn })
   }
@@ -168,7 +173,7 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
   }
 
   function toSummary(o: NonNullable<ReturnType<Store['latestAiOutput']>>): AiSummary {
-    return { id: o.id, text: o.text, model: o.model, createdAt: o.createdAt, outdated: o.outdated, evidence: o.evidence }
+    return { id: o.id, text: o.text, model: o.model, createdAt: o.createdAt, outdated: o.outdated || !isCurrent(o), evidence: o.evidence }
   }
 
   async function summarize(profileId: string, reportId: string): Promise<AiSummaryResult> {

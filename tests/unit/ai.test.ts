@@ -4,6 +4,9 @@ import { spawn } from 'node:child_process'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store } from '../../src/main/db/store'
+import { ensureDemoProfile } from '../support/demo'
+import { buildAskInput } from '../../src/main/ai/stage5'
+import { buildTestHistory, setDisplayUnit } from '../../src/main/services/history'
 import { buildLatest } from '../../src/main/services/latest'
 import {
   ANTHROPIC_URL,
@@ -546,5 +549,129 @@ describe('summary written while the data changed', () => {
     if (res.kind !== 'ok') throw new Error(JSON.stringify(res))
     expect(res.summary.outdated).toBe(true)
     expect(await ai.latestSummary(s.profile.id, s.r2)).toMatchObject({ id: res.summary.id, outdated: true })
+  })
+})
+
+// Second review round (24 Dec 2026): what a summary may say of which result.
+describe('summary: each fact stays with its own result', () => {
+  type Row = { value: number; unit?: string; testId?: string; specimen?: string; ref?: [string, number | null, number | null] }
+  function report(store: Store, profileId: string, day: string, rows: Row[]) {
+    const reportId = store.createReport({ profileId, labName: 'Lab', collectedAt: `${day}T08:00:00`, status: 'pending_review', sourceKind: 'pdf' })
+    const ids = rows.map((r, position) =>
+      store.addResult({
+        reportId, testId: r.testId ?? 'ferritin', reportedName: 'Ferritin', reportedText: String(r.value), value: r.value, unit: r.unit ?? 'ng/mL', specimen: r.specimen ?? null, position, status: 'pending',
+        refText: r.ref?.[0] ?? null, refLow: r.ref?.[1] ?? null, refHigh: r.ref?.[2] ?? null
+      })
+    )
+    store.confirmReport(reportId)
+    return { reportId, ids }
+  }
+  const person = (store: Store) => store.createProfile({ name: 'P', dateOfBirth: '1980-01-01', sex: 'female' }).id
+  const built = (store: Store, p: string, reportId: string) => {
+    const b = buildSummaryInput(store, p, reportId)
+    if (b.kind !== 'ok') throw new Error(b.message)
+    return { input: b.input, say: (text: string, evidence: string[]) => checkClaims({ sentences: [{ text, evidence }] }, b.resultIds, b.input)[0]?.text ?? null }
+  }
+
+  // Audit A16, A51: one report with the test twice.
+  it("never gives a result another row's change", () => {
+    const store = freshStore()
+    const p = person(store)
+    const old = report(store, p, '2025-05-02', [{ value: 26, specimen: 'plasma' }])
+    const now = report(store, p, '2026-11-28', [{ value: 31, specimen: 'plasma' }, { value: 98, specimen: 'serum' }])
+    const { say } = built(store, p, now.reportId)
+    expect(say(`Your ferritin [change:${now.ids[0]}].`, [old.ids[0], now.ids[0]])).toBe('Your ferritin rose by 5 ng/mL (19%).')
+    expect(say(`Your ferritin [change:${now.ids[1]}].`, [now.ids[1]])).toBeNull()
+  })
+
+  it('each of three rows of one test has the change worked out for it', () => {
+    const store = freshStore()
+    const p = person(store)
+    report(store, p, '2025-05-02', [{ value: 30 }])
+    const now = report(store, p, '2026-11-28', [{ value: 15 }, { value: 8 }, { value: 18 }])
+    const { input, say } = built(store, p, now.reportId)
+    expect(input.history.map((h) => h.currentResultId)).toEqual(now.ids)
+    expect(say(`Your ferritin of [value:${now.ids[0]}] [change:${now.ids[0]}].`, [now.ids[0]])).toBe('Your ferritin of 15 ng/mL fell by 15 ng/mL (50%).')
+  })
+
+  // Audit A17, A18: the unit was the corrected one, the value the first printed one.
+  it('a result left out of the comparison keeps its corrected value, in the summary and in Ask', () => {
+    const store = freshStore()
+    const p = person(store)
+    const old = report(store, p, '2025-05-02', [{ value: 18, specimen: 'plasma' }, { value: 18, unit: 'blips' }])
+    for (const id of old.ids) store.correctResult(id, 'value', 20)
+    store.correctResult(old.ids[0], 'comparator', '<')
+    const now = report(store, p, '2026-11-28', [{ value: 98, specimen: 'serum' }])
+    const { input, say } = built(store, p, now.reportId)
+    expect(input.history[0].notCompared.map((n) => n.text).sort()).toEqual(['20', '<20'])
+    expect(say(`An earlier ferritin was [value:${old.ids[0]}].`, [old.ids[0]])).toBe('An earlier ferritin was <20 ng/mL.')
+    const ask = buildAskInput(store, p, 'Q?', new Date('2026-12-13T10:00:00Z'))
+    expect(ask.rows.get(old.ids[1])?.text).toBe('20')
+    expect(JSON.stringify(ask.input)).not.toContain('"value":"18"')
+  })
+
+  // Audit A16: 100 and 101 mg/dL are both shown as 5.6 mmol/L.
+  it('a change too small for the shown values is still a change, in its true direction', () => {
+    const store = freshStore()
+    const p = person(store)
+    const glucose = (value: number, unit = 'mg/dL'): Row => ({ value, unit, testId: 'glucose-fasting' })
+    const a = report(store, p, '2025-05-02', [glucose(100)])
+    const b = report(store, p, '2025-11-20', [glucose(101)])
+    setDisplayUnit(store, p, 'glucose-fasting', 'mmol/L')
+    const one = built(store, p, b.reportId)
+    expect(one.input.history[0].calculated.changeFromPrevious).toMatchObject({ abs: 0, pct: 1 })
+    expect(one.say(`Your fasting glucose [change:${b.ids[0]}].`, [a.ids[0], b.ids[0]])).toBe('Your fasting glucose rose by 1%.')
+    expect(one.say('Your fasting glucose did not change.', [a.ids[0], b.ids[0]])).toBeNull()
+    const again = report(store, p, '2026-02-01', [glucose(101)])
+    expect(built(store, p, again.reportId).say(`Your fasting glucose [change:${again.ids[0]}].`, [again.ids[0]])).toBe('Your fasting glucose did not change.')
+    // 5.56 mmol/L as printed, then 100 mg/dL (exactly 5.551, shown as 5.6): down, although the shown values go up.
+    const c1 = report(store, p, '2026-03-01', [glucose(5.56, 'mmol/L')])
+    const c2 = report(store, p, '2026-04-01', [glucose(100)])
+    const c = built(store, p, c2.reportId)
+    expect(c.input.history[0].calculated.changeFromPrevious).toMatchObject({ abs: 0, pct: -0.2 })
+    expect(c.say(`Your fasting glucose [change:${c2.ids[0]}].`, [c1.ids[0], c2.ids[0]])).toBe('Your fasting glucose fell by 0.2%.')
+    const point = buildTestHistory(store, p, 'glucose-fasting').points.at(-1)!
+    expect(point.change!.abs).toBe(0)
+  })
+
+  it('"latest" and "is" are refused for a report that has a newer one', () => {
+    const store = freshStore()
+    const p = person(store)
+    const old = report(store, p, '2025-05-02', [{ value: 95 }])
+    const id = old.ids[0]
+    expect(built(store, p, old.reportId).say(`Your latest ferritin was [value:${id}].`, [id])).toBe('Your latest ferritin was 95 ng/mL.')
+    report(store, p, '2026-11-28', [{ value: 140 }])
+    const { say } = built(store, p, old.reportId)
+    expect(say(`Your latest ferritin was [value:${id}].`, [id])).toBeNull()
+    expect(say(`Your ferritin is [value:${id}].`, [id])).toBeNull()
+    expect(say(`Your ferritin was [value:${id}].`, [id])).toBe('Your ferritin was 95 ng/mL.')
+  })
+
+  // Audit A18: a summary checked by an older version is not shown as current.
+  it('a summary saved by an older HealthLine is outdated', async () => {
+    const store = freshStore()
+    const s = seed(store)
+    const ai = createAiService(store, { provider: new StandInProvider() })
+    expect((await ai.summarize(s.profile.id, s.r2)).kind).toBe('ok')
+    expect((await ai.latestSummary(s.profile.id, s.r2))?.outdated).toBe(false)
+    const input = JSON.parse(store.latestAiOutput(s.profile.id, 'report_summary', s.r2)!.inputJson)
+    store.saveAiOutput({ profileId: s.profile.id, reportId: s.r2, kind: 'report_summary', text: 'LDL is normal.', model: 'm', input: { ...input, version: 3 }, evidence: [], createdAt: '2099-01-01T00:00:00Z' })
+    expect(await ai.latestSummary(s.profile.id, s.r2)).toMatchObject({ text: 'LDL is normal.', outdated: true })
+  })
+
+  it('keeps every ordinary sentence the stand-in model writes, for each demo report', async () => {
+    const store = freshStore()
+    const p = ensureDemoProfile(store)
+    let kept = 0
+    for (const r of store.listReports(p.id, 'confirmed')) {
+      const b = buildSummaryInput(store, p.id, r.id)
+      if (b.kind !== 'ok') throw new Error(b.message)
+      const res = await new StandInProvider().generate({ system: '', user: '', input: b.input, schema: {} })
+      if (res.kind !== 'ok') throw new Error('expected ok')
+      const said = (res.json as { sentences: unknown[] }).sentences
+      kept += said.length
+      expect(checkClaims(res.json, b.resultIds, b.input)).toHaveLength(said.length)
+    }
+    expect(kept).toBeGreaterThan(20)
   })
 })

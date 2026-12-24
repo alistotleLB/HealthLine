@@ -505,29 +505,44 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - `src/core/findings.ts`: the patterns HealthLine finds itself (repeated out of range, sustained change, shift from
   the first result beyond the EFLM limit, one unusual result), each with result ids, count and months. "In a row"
   counts reports, not rows; the latest result's own status is passed on (`outOfRange.latest`), never assumed.
+  Two results of the latest report outside the range are never "one unusual result", here and in the AI input.
   `src/main/services/findings.ts` builds them per test (display units) with HealthLine's own sentence.
 - `src/main/ai/result-tokens.ts` (audit A18): the model never types a result's value, unit, lab range, status or
   change. It writes a placeholder with the result's id (`[value:ID]`, `[status:ID]`, `[range:ID]`, `[date:ID]`,
   `[change:ID]`; Ask also `[change_from_first:ID]`, the report summary `[rate:ID]`) and `fillAndCheck` writes it from
   the exact input. The answer schemas are unchanged: placeholders sit inside the sentence text. The rules for the
   model are `PLACEHOLDER_RULES`, part of every prompt. A sentence is dropped when:
-  - a placeholder is unknown, has nothing to fill in, stands beside another test's name, or is followed by another
-    unit or another result's date;
+  - a placeholder is unknown, has nothing to fill in, stands beside another test's name, or is followed by another unit;
   - a typed number is not a date HealthLine gave, a count of the cited test (`Records.addCount`), the person's age, or
     a dose or measurement of a cited timeline entry with its own unit (0-2 pass only as counts);
-  - a status in words ("in range", "high", "above the lab range on 3 of 5 reports") is not true of the cited results
-    of the test named before it, or "rose"/"fell" goes against the change HealthLine worked out;
-  - it gives medical advice (`givesAdvice`, audit A58), also when it cites a result. Not applied to doctor questions.
+  - its parts do not belong together (`claim-binding.ts`, second round of A18). The sentence is cut into clauses, each
+    about one result: value, status, range and date must be that result's, in placeholders and in words. A range is
+    never the result; "latest", "now" and a present-tense "is" need the test's newest result (`Records.latestDay`;
+    `newerResultExists` and `latestResultOn` say when the input does not hold it), "first", "previous" and "highest"
+    theirs; "always" and "none" need every result. "Rose", "higher than" and `[change:ID]` must fit the two results
+    compared (`FactChange.from`). Anything it can't tie with certainty drops the sentence;
+  - it gives medical advice (`advice.ts` `givesAdvice`, audit A58), sentence by sentence, also softened ("you may want
+    to stop", "it might help to") and also when it cites a result. "Ask your doctor about..." is let through. In a
+    doctor question only a statement counts (`statesAdvice`): the question itself may be about stopping something.
   Used by Explain this report (`service.ts summaryRecords`, `checkClaims`), Review my history and Questions for my
   doctor (`stage5.ts findingRecords`: only that finding's evidence and counts; HealthLine's own wording repeated word
   for word passes) and Ask my records (`askRecords`). A result a placeholder points to is added to the evidence.
   A calculated value in a summary (`[value:egfr]`) cites the results it rests on.
 - `src/main/ai/guard.ts`: the older number guard, still used for "can't answer" sentences (against the question) and
   the visit report's AI wording. Digits inside ids and keys never count (audit A57).
+- A change smaller than the shown values can tell (5.6 and 5.6 mmol/L, exactly 1% apart) has amount 0 and its exact
+  percentage: `[change:ID]` then says "rose by 1%", never "did not change" (audit A16).
+- In a report summary each history names its own result (`currentResultId`), and only that one gets its change and rate:
+  a report can hold a test more than once (audit A16, A51).
+- Saved wording and versions (`saved.ts`): the saved input holds a schema and version. An output with another version
+  than this HealthLine's was checked by older rules, so it counts as outdated everywhere, and the doctor's report uses
+  HealthLine's own sentence. Raise `SUMMARY_INPUT_VERSION`, `STAGE5_PROMPT_VERSION` and `ASK_PROMPT_VERSION` whenever
+  the checks get stricter.
 - The lab's critical flags always open a report summary in HealthLine's own words (audit A56).
 - Stale data: doctor questions are not added when results changed while the model was writing (A59). Deleting a report
   deletes every saved AI output whose input, evidence or text holds one of its ids, and an answer being written
-  meanwhile is not saved (`store.reportDeletions`, A60).
+  meanwhile is not saved (`store.reportDeletions`, A60). Doctor questions the AI drafted from the deleted report or
+  result go too (`deleteAiDraftsUsing`); questions the person wrote or edited stay.
 - After a failed call `ai.status()` keeps reporting it, but no screen blocks on it: `canTryAi`, `failureToShow` (A23).
 - The API key (`credentials.ts`): stored in Windows Credential Manager through a PowerShell call. The AI service
   wraps that store in `CachedCredentialStore` (audit A16): the first status check or call reads it once, and the
@@ -700,7 +715,8 @@ A new screen that isn't remounted by a `key` with the profile id must load the s
   Back) and shows "Leave without saving?" while the screen's `registerUnsavedWork` check says something is typed.
   Closing the window (X, Alt+F4) goes through it too: `main/close-guard.ts` holds the close, asks the page
   (`app:closeAsked`) and closes on its answer. No answer within 3 s (hung or crashed page), quitting ("Restart to
-  update", the app menu's Exit) and a Windows shutdown close without asking.
+  update") and a Windows shutdown close without asking. The Alt menu (`setMenu` in `main/index.ts`) holds text size and
+  full screen only: Electron's default one could reload or quit past the question.
   Review's "Is this report yours?" shows the printed birth date as a date when it was read unambiguously
   (`dobIso`), otherwise exactly as printed (it used to format the printed text as if it were ISO: "1 Jan 0").
 

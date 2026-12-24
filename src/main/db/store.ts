@@ -860,8 +860,7 @@ export class Store {
     return r ? String(r.id) : null
   }
 
-  /** Removes a source file row (the caller removes the stored bytes). */
-  /** The import that brought the file in lets go of it too: its original is deleted, so nothing may still name it (audit A71). */
+  /** Removes a source file row (the caller removes the stored bytes). The import that brought the file in lets go of it too: its original is deleted, so nothing may still name it (audit A71). */
   deleteSourceFile(id: string): void {
     this.db.prepare('UPDATE import_batch_files SET stored_path = NULL WHERE stored_path = (SELECT stored_path FROM source_files WHERE id = ?)').run(id)
     this.db.prepare('DELETE FROM source_files WHERE id = ?').run(id)
@@ -1130,6 +1129,7 @@ export class Store {
       if (!r) return
       if (r.status === 'confirmed') this.reopenLeftOut([resultId], r.reportId)
       this.calculationsMayChange(r.reportId, r)
+      if (r.status === 'confirmed') this.deleteAiDraftsUsing(r.profileId, [resultId])
       this.db.prepare('DELETE FROM results WHERE id = ?').run(resultId)
       if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
     })
@@ -1346,6 +1346,7 @@ export class Store {
   /** Every saved AI output (summaries of other reports, reviews, questions, Ask answers) that was built on this
    *  report's results goes with it, so neither HealthLine nor later backups keep the values (audit A60). */
   private deleteAiOutputsUsing(report: StoredReport): void {
+    this.deleteAiDraftsUsing(report.profileId, [report.id, ...this.listReportResults(report.id).map((r) => r.id)])
     const ids = [report.id, ...(this.db.prepare('SELECT id FROM results WHERE report_id = ?').all(report.id) as Row[]).map((r) => String(r.id))]
     const outputs = this.db.prepare('SELECT id, report_id, text, input_json, evidence_json FROM ai_outputs WHERE profile_id = ?').all(report.profileId) as Row[]
     const del = this.db.prepare('DELETE FROM ai_outputs WHERE id = ?')
@@ -1355,6 +1356,15 @@ export class Store {
     }
     const key = `${report.profileId}\u0000deleted reports`
     this.aiVersions.set(key, (this.aiVersions.get(key) ?? 0) + 1)
+  }
+
+  /** Doctor questions the AI drafted from these results, or whose AI output is already gone with an earlier deletion,
+   *  still hold their values: they go too. Questions the person wrote or edited stay (audit A60). */
+  private deleteAiDraftsUsing(profileId: string, ids: string[]): void {
+    const drafts = this.db
+      .prepare("SELECT q.id, o.input_json || o.evidence_json AS saved FROM doctor_questions q LEFT JOIN ai_outputs o ON o.id = q.ai_output_id WHERE q.profile_id = ? AND q.source = 'ai'")
+      .all(profileId) as Row[]
+    for (const d of drafts) if (d.saved === null || ids.some((id) => String(d.saved).includes(id))) this.removeQuestion(String(d.id))
   }
 
   /** Newest outputs of a kind first (Stage 5: Ask my records history). */

@@ -9,24 +9,28 @@ import type { AskAnswer, AskEntry, HistoryFinding, Sex, TimelineView } from '../
 import type { Store } from '../db/store'
 import { buildFindings, humanDate, valueText } from '../services/findings'
 import { CALC_PREFIX, deriveAll } from '../services/derived'
-import { buildTestHistory } from '../services/history'
+import { buildTestHistory, measureOf } from '../services/history'
 import { baselineChange } from '../services/insight'
 import { buildTimeline } from '../services/timeline'
 import { allowedNumbers, numbersAllowed } from './guard'
-import { fillAndCheck, givesAdvice, PLACEHOLDER_RULES, Records, roundPercent, type FactChange } from './result-tokens'
+import { givesAdvice, statesAdvice } from './advice'
+import { fillAndCheck, PLACEHOLDER_RULES, Records, roundPercent, type FactChange } from './result-tokens'
 
 export const REVIEW_SCHEMA = 'healthline.ai.history_review'
 export const ASK_SCHEMA = 'healthline.ai.ask'
 export const QUESTIONS_SCHEMA = 'healthline.ai.questions'
 /** 2: Ask my records takes the last few exchanges of the conversation ("earlier") for follow-up questions.
- *  3: values, ranges and statuses are placeholders that HealthLine fills in (audit A18). */
-export const STAGE5_PROMPT_VERSION = 3
+ *  3: values, ranges and statuses are placeholders that HealthLine fills in (audit A18).
+ *  4: latestResultOn, and one claim is tied to one result. Saved wording with another version is treated as outdated
+ *  (saved.ts), so raise this, ASK_PROMPT_VERSION and SUMMARY_INPUT_VERSION too when the checks get stricter. */
+export const STAGE5_PROMPT_VERSION = 4
 /** How many earlier exchanges a follow-up question carries. */
 export const MAX_EARLIER = 3
 /** Ask my records input and prompt. 3: the person's timeline (medicines, measurements, symptoms, illnesses, doctor's
  *  notes, document titles), cited by entryId like results (Stage 6). 4 (1.2.0): each result carries HealthLine's own
- *  change from the previous and from the first comparable result, so "how much did it change?" has an answer. 5: placeholders (audit A18); no limit on showResults (A62). */
-export const ASK_PROMPT_VERSION = 5
+ *  change from the previous and from the first comparable result, so "how much did it change?" has an answer. 5: placeholders (audit A18); no limit on showResults (A62).
+ *  6: previousResultId, corrected values under notCompared, and one claim is tied to one result. */
+export const ASK_PROMPT_VERSION = 6
 export const REVIEW_KIND = 'history_review'
 export const ASK_KIND = 'ask'
 export const QUESTIONS_KIND = 'doctor_questions'
@@ -66,7 +70,18 @@ function person(store: Store, profileId: string, onDate: string): { ageYears: nu
 /** Today in the computer's own calendar, as on every screen (audit A63). */
 const today = (d: Date): string => localToday(d)
 
-function findingInput(f: HistoryFinding): Record<string, unknown> {
+/** The day of the newest confirmed result of each finding's test, which "latest" in a sentence must mean. */
+function latestDays(store: Store, profileId: string): (testId: string) => string | null {
+  const profile = store.getProfile(profileId)!
+  const all = store.confirmedResults(profileId)
+  const calculated = deriveAll(all, profile)
+  return (testId) => {
+    const own = testId.startsWith(CALC_PREFIX) ? calculated.filter((r) => CALC_PREFIX + r.testId === testId) : all.filter((r) => r.testId === testId)
+    return own.map((r) => r.collectedAt.slice(0, 10)).sort().at(-1) ?? null
+  }
+}
+
+function findingInput(f: HistoryFinding, latestOn: string | null): Record<string, unknown> {
   return {
     key: f.key,
     kind: f.kind,
@@ -75,6 +90,7 @@ function findingInput(f: HistoryFinding): Record<string, unknown> {
     direction: f.direction,
     results: f.n,
     months: f.months,
+    latestResultOn: latestOn,
     appWording: f.text,
     evidence: f.points.map((p) => ({
       resultId: p.resultId,
@@ -116,6 +132,7 @@ export const REVIEW_OUTPUT_SCHEMA: Record<string, unknown> = {
 
 export function buildReviewInput(store: Store, profileId: string, now: Date): { input: Record<string, unknown>; findings: HistoryFinding[] } {
   const run = buildFindings(store, profileId)
+  const latest = latestDays(store, profileId)
   return {
     findings: run.findings,
     input: {
@@ -124,7 +141,7 @@ export function buildReviewInput(store: Store, profileId: string, now: Date): { 
       today: today(now),
       person: person(store, profileId, today(now)),
       basedOn: run.basedOn,
-      findings: run.findings.map(findingInput)
+      findings: run.findings.map((f) => findingInput(f, latest(f.testId)))
     }
   }
 }
@@ -155,6 +172,7 @@ function findingRecords(input: unknown): Map<string, Records> {
     rec.addCount(test, f.results)
     rec.addCount(test, f.months)
     rec.addWordingCounts(test, f.appWording)
+    if (text(f.latestResultOn)) rec.newest.set(test, f.latestResultOn as string)
     for (const e of rows(f.evidence))
       rec.addFact(e.resultId, { test, value: text(e.value), unit: text(e.unit), range: rangeWithUnit(e.labRange, e.unit), status: text(e.status), day: text(e.collectedOn) })
     out.set(f.key, rec)
@@ -163,7 +181,7 @@ function findingRecords(input: unknown): Map<string, Records> {
 }
 
 /** One checked and filled text per known finding key, in the model's order. A text that is HealthLine's own wording,
- *  word for word, needs no check. Advice is dropped (audit A58), except in a question to the doctor. */
+ *  word for word, needs no check. Advice is dropped (audit A58); a question to the doctor may ask about it. */
 function checkFindingTexts(list: unknown, findings: HistoryFinding[], input: unknown, max: number, question: boolean): { key: string; text: string }[] {
   const byKey = new Map(findings.map((f) => [f.key, f]))
   const records = findingRecords(input)
@@ -174,7 +192,7 @@ function checkFindingTexts(list: unknown, findings: HistoryFinding[], input: unk
     const said = typeof it.text === 'string' ? it.text.trim() : ''
     const finding = byKey.get(key)
     const rec = records.get(key)
-    if (!finding || !rec || seen.has(key) || !said || (!question && givesAdvice(said))) continue
+    if (!finding || !rec || seen.has(key) || !said || (question ? statesAdvice(said) : givesAdvice(said))) continue
     const ids = finding.resultIds.filter((id) => rec.facts.has(id))
     const checked = said === finding.text ? said : fillAndCheck(said, ids, rec, (id) => rec.facts.has(id))?.text
     if (!checked || checked.length > max) continue
@@ -219,6 +237,7 @@ export function buildQuestionsInput(store: Store, profileId: string, keys: strin
   const run = buildFindings(store, profileId)
   const wanted = new Set(keys)
   const chosen = run.findings.filter((f) => wanted.has(f.key))
+  const latest = latestDays(store, profileId)
   if (chosen.length === 0) return { error: 'Those findings are no longer in your history. Look at the list again.' }
   return {
     chosen,
@@ -227,7 +246,7 @@ export function buildQuestionsInput(store: Store, profileId: string, keys: strin
       version: STAGE5_PROMPT_VERSION,
       today: today(now),
       person: person(store, profileId, today(now)),
-      findings: chosen.map(findingInput),
+      findings: chosen.map((f) => findingInput(f, latest(f.testId))),
       existingQuestions: store.listQuestions(profileId).map((q) => q.text)
     }
   }
@@ -358,6 +377,7 @@ export function buildAskInput(realStore: Store, profileId: string, question: str
   if (!profile) throw new Error('That profile does not exist.')
   const all = store.confirmedResults(profileId)
   const flags = new Map(all.map((r) => [r.id, r.labFlag]))
+  const byId = new Map(all.map((r) => [r.id, r]))
   const ids = new Set<string>()
   for (const r of all) if (r.testId) ids.add(r.testId)
   for (const d of deriveAll(all, profile)) if (d.testId) ids.add(CALC_PREFIX + d.testId)
@@ -381,6 +401,7 @@ export function buildAskInput(realStore: Store, profileId: string, question: str
       const segment = p.measure
         ? view.points.filter((q) => q.measure && q.segment === p.segment).map((q) => ({ resultId: q.resultId, collectedAt: q.collectedAt, measure: q.measure!, exact: q.exact }))
         : []
+      const before = p.change ? segment[segment.findIndex((q) => q.resultId === p.resultId) - 1] : undefined
       const first = p.measure ? baselineChange(segment, p.resultId) : null
       // The same point baselineChange compared with: the earliest exact one before this result.
       const firstPoint = first ? segment.slice(0, segment.findIndex((q) => q.resultId === p.resultId)).find((q) => q.measure.comparator === null) : undefined
@@ -394,7 +415,7 @@ export function buildAskInput(realStore: Store, profileId: string, question: str
         labRange: p.ref?.text ?? null,
         status: p.interval?.partly ? (p.interval.partly === 'above' ? 'partly high' : 'partly low') : p.status,
         labFlag: flags.get(p.resultId) ?? null,
-        ...(p.change ? { changeFromPrevious: changeInput(p.change) } : {}),
+        ...(p.change ? { changeFromPrevious: changeInput(p.change), ...(before ? { previousResultId: before.resultId } : {}) } : {}),
         ...(first && firstPoint
           ? {
               changeFromFirst: changeInput(first),
@@ -404,8 +425,11 @@ export function buildAskInput(realStore: Store, profileId: string, question: str
       }
     })
     const notCompared = view.excluded.map((x) => {
-      rows.set(x.resultId, { resultId: x.resultId, testName: name, collectedAt: x.collectedAt, labName: '', measure: null, text: x.text, ref: null, status: 'unknown' })
-      return { resultId: x.resultId, collectedOn: x.collectedAt.slice(0, 10), value: x.text, unit: x.unit, reason: x.reason }
+      // As it is now, like its unit: a corrected value, never the first printed one (audit A18).
+      const m = byId.get(x.resultId) ? measureOf(byId.get(x.resultId)!) : null
+      const said = m ? valueText(m) : x.text
+      rows.set(x.resultId, { resultId: x.resultId, testName: name, collectedAt: x.collectedAt, labName: '', measure: null, text: said, ref: null, status: 'unknown' })
+      return { resultId: x.resultId, collectedOn: x.collectedAt.slice(0, 10), value: said, unit: x.unit, reason: x.reason }
     })
     if (results.length === 0 && notCompared.length === 0) continue
     const count = (s: string): number => results.filter((r) => r.status === s).length
@@ -535,9 +559,9 @@ function askRecords(records: Json): { rec: Records; medicineNames: string[]; cau
   for (const r of rows(records.reports)) rec.addDay(r.collectedOn)
   const age = (records.person as Json | undefined)?.ageYears
   rec.ageYears = typeof age === 'number' ? age : null
-  const change = (c: unknown, unit: unknown): FactChange | undefined => {
+  const change = (c: unknown, unit: unknown, from: unknown): FactChange | undefined => {
     const x = c as { by?: unknown; percent?: unknown } | undefined
-    return typeof x?.by === 'number' ? { by: x.by, percent: typeof x.percent === 'number' ? x.percent : null, unit: text(unit) } : undefined
+    return typeof x?.by === 'number' ? { by: x.by, percent: typeof x.percent === 'number' ? x.percent : null, unit: text(unit), from: text(from) ?? undefined } : undefined
   }
   const testOf = new Map<string, string>()
   for (const t of rows(records.tests)) {
@@ -546,6 +570,7 @@ function askRecords(records: Json): { rec: Records; medicineNames: string[]; cau
     rec.addName(t.testName, test)
     rec.addUnit(t.unit)
     if (text(t.calculatedWith)) rec.fixedTexts.add(t.calculatedWith as string)
+    if (t.olderResultsLeftOut) rec.partial.add(test)
     const c = (t.counts ?? {}) as Json
     rec.addCount(test, c.results)
     rec.addCount(test, c.high, 'high')
@@ -564,8 +589,8 @@ function askRecords(records: Json): { rec: Records; medicineNames: string[]; cau
         status: text(r.status),
         day: text(r.collectedOn),
         flag: text(r.labFlag),
-        change: change(r.changeFromPrevious, r.unit ?? t.unit),
-        changeFirst: change(r.changeFromFirst, r.unit ?? t.unit)
+        change: change(r.changeFromPrevious, r.unit ?? t.unit, r.previousResultId),
+        changeFirst: change(r.changeFromFirst, r.unit ?? t.unit, first?.resultId)
       })
     }
   }
@@ -619,7 +644,7 @@ export function checkAnswer(json: unknown, validIds: Set<string>, input: unknown
     if (ids.length === 0) {
       // Only a "can't answer" sentence may stand without evidence, and only with numbers the person typed.
       if (answerable || text.length > MAX_SENTENCE) continue
-      if (ADVICE.test(plain)) refusalRejected = 'advice'
+      if (ADVICE.test(plain) || givesAdvice(plain)) refusalRejected = 'advice'
       else if (numbersAllowed(withoutRecordDates(text, recordDays), fromQuestion) && (REFUSAL.test(plain) || REFERRAL.test(plain))) sentences.push({ text, resultIds: [], entryKeys: [] })
       else refusalRejected ??= 'other'
       continue

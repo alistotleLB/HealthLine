@@ -60,7 +60,7 @@ test('Stage 6: Ask my records answers from the timeline and links each entry', a
   await add.getByRole('button', { name: 'Add symptom' }).click()
   await expect(add).toBeHidden()
   await page.getByRole('link', { name: 'Ask my records' }).click()
-  await expect(page.locator('.ask-turn').first().locator('.ai-outdated')).toHaveText('Outdated: your records changed after this answer. Ask again for a fresh one.')
+  await expect(page.locator('.ask-turn').first().locator('.ai-outdated')).toHaveText('Outdated: your records or HealthLine’s checks changed after this answer. Ask again for a fresh one.')
 
   expect(errors).toEqual([])
 })

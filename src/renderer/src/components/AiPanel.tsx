@@ -116,7 +116,7 @@ export function AiPanel({
         <>
           {summary.outdated && (
             <div className="ai-outdated-row">
-              <p className="ai-outdated">Outdated: your confirmed results changed after this summary was written.</p>
+              <p className="ai-outdated">Outdated: your confirmed results or HealthLine’s checks changed after this summary was written.</p>
               {ready && (
                 <button type="button" className="btn btn-ink" onClick={() => void generate()}>
                   <RefreshCw aria-hidden="true" size={18} />

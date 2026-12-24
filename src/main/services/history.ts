@@ -26,6 +26,12 @@ export function refOf(r: StoredResult): RefRange | null {
   return { text: r.refText ?? '', low: r.refLow, high: r.refHigh }
 }
 
+/** The value of a result left off the chart, beside its working unit: as printed, or as corrected when it was. */
+function leftOutText(r: StoredResult, corrected: boolean): string {
+  const m = corrected ? measureOf(r) : null
+  return m ? `${m.comparator ?? ''}${m.value.toFixed(m.decimals ?? places(m.value))}` : r.reportedText
+}
+
 /** The working value as stored (corrections included), with the precision printed or typed. */
 export function measureOf(r: StoredResult): Measure | null {
   if (r.value === null || !Number.isFinite(r.value)) return null
@@ -109,8 +115,11 @@ export function shownChange(previous: { r: StoredResult; measure: Measure }, cur
   if (previous.measure.comparator !== null || current.measure.comparator !== null) return { change: null, verdict: null }
   const c = changeBetween(current.measure.value, previous.measure.value)
   const x = exactChange(previous.r, current.r, current.measure.unit)
+  const abs = Number(c.abs.toFixed(Math.max(places(current.measure.value), places(previous.measure.value))))
   return {
-    change: { abs: Number(c.abs.toFixed(Math.max(places(current.measure.value), places(previous.measure.value)))), pct: x.pct ?? c.pct },
+    // Rounding for display can turn a tiny change around (5.56 as printed, then 100 mg/dL shown as 5.6): an amount that
+    // goes against the exact change is no amount at all (audit A16).
+    change: { abs: x.pct !== null && abs * x.pct < 0 ? 0 : abs, pct: x.pct ?? c.pct },
     verdict: testName !== null && x.verdict ? verdictInfo(testName, x.verdict, x.judgedIn) : null
   }
 }
@@ -184,7 +193,7 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
     }
     const shown = toDisplay(r, displayUnit)
     if ('error' in shown) {
-      excluded.push({ resultId: r.id, collectedAt: r.collectedAt, text: r.reportedText, unit: r.unit, reason: shown.error })
+      excluded.push({ resultId: r.id, collectedAt: r.collectedAt, text: leftOutText(r, corrected.has(r.id)), unit: r.unit, reason: shown.error })
       continue
     }
     points.push({

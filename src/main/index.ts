@@ -1,6 +1,6 @@
 // First: in the packaged app, test-only HEALTHLINE_* switches are removed before any module reads them.
 import './packaged-env'
-import { app, BrowserWindow, shell } from 'electron'
+import { app, BrowserWindow, Menu, shell } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -45,6 +45,13 @@ let quitting = false
 
 function windowIcon(): string {
   return app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png')
+}
+
+/** The Alt menu: text size and full screen only. Electron's own one has Reload (Ctrl+R) and Exit, which drop typed results
+ *  without a question (audit A22). */
+function setMenu(): void {
+  const view = [{ role: 'zoomIn' }, { role: 'zoomIn', accelerator: 'CommandOrControl+=', visible: false }, { role: 'zoomOut' }, { role: 'resetZoom' }, { type: 'separator' }, { role: 'togglefullscreen' }] as const
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'View', submenu: [...view, ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as const])] }]))
 }
 
 /** Closing the window asks the page first, so typed results are never dropped without a question (close-guard.ts). */
@@ -140,6 +147,7 @@ if (!firstInstance) {
     if (!testBehind) win.focus()
   })
   app.whenReady().then(() => {
+    setMenu()
     if (dataDirProblem) {
       showStartupProblem("HealthLine can't save its data here", [
         `HealthLine keeps its data in a folder next to itself ("${dataDirProblem}"), and that folder can't be created or written.`,

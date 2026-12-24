@@ -196,7 +196,7 @@ export function VisitScreen({
               </button>
             )}
           </div>
-          {review.ai?.outdated && <p className="ai-outdated visit-outdated">Outdated: your confirmed results changed after the AI wording below.</p>}
+          {review.ai?.outdated && <p className="ai-outdated visit-outdated">Outdated: your confirmed results or HealthLine’s checks changed after the AI wording below.</p>}
 
           {review.findings.length === 0 ? (
             <p className="visit-empty">

@@ -316,7 +316,7 @@ function Answer({
     <div className="ask-answer-wrap">
       <div className="ai-box ask-answer">
         <span className="caption ai-tag">AI-generated</span>
-        {a.outdated && <p className="ai-outdated">Outdated: your records changed after this answer. Ask again for a fresh one.</p>}
+        {a.outdated && <p className="ai-outdated">Outdated: your records or HealthLine’s checks changed after this answer. Ask again for a fresh one.</p>}
         {a.sentences.map((s, i) => {
           const cited = s.resultIds.map((id) => rows.get(id)).filter((r): r is Row => !!r)
           const onTimeline = s.entryKeys.map((k) => entries.get(k)).filter((e): e is AskAnswer['entries'][number] => !!e)

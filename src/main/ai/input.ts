@@ -4,17 +4,20 @@
 // Every number in here comes from the lab or from src/core; the model is never asked to calculate.
 // Values are in the profile's display units, converted exactly as Latest and History convert them
 // (services/history toDisplay), so the summary, the eGFR and the screen always show the same numbers.
-import { ageOn, changeBetween, monthsBetween, robustTrend } from '../../core/calc'
+import { ageOn, monthsBetween, robustTrend } from '../../core/calc'
 import { methodsDiffer, specimensDiffer } from '../../core/method'
-import type { Comparator, ConversionInfo, RangeStatus, RateResult, Sex } from '../../shared/types'
+import type { Comparator, ConversionInfo, Measure, RangeStatus, RateResult, Sex } from '../../shared/types'
 import type { ConfirmedResult, Store, StoredResult } from '../db/store'
-import { displayUnitOf, exactChange, refOf, reportedStatus, resultInterval, segmentsOf, toDisplay } from '../services/history'
+import { valueText } from '../services/findings'
+import { displayUnitOf, exactChange, measureOf, refOf, reportedStatus, resultInterval, segmentsOf, shownChange, toDisplay } from '../services/history'
 import { calcUnit, derivedOf } from '../services/derived'
 
 export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
 /** 2: values, ranges and history in the profile's display units (as on screen), printed values kept beside.
- *  3: changeFromPrevious carries the EFLM usual-variation verdict, as History shows it. */
-export const SUMMARY_INPUT_VERSION = 3
+ *  3: changeFromPrevious carries the EFLM usual-variation verdict, as History shows it.
+ *  4: each history names its own result (currentResultId), newerResultExists, corrected values under notCompared.
+ *  A saved summary with another version is treated as outdated (saved.ts): raise it too when the checks change. */
+export const SUMMARY_INPUT_VERSION = 4
 
 type Converted = { printedValue: number; printedUnit: string; ruleId: string; ruleVersion: number; source: string } | null
 
@@ -42,6 +45,8 @@ export interface InputResult {
   criticalFlag: boolean
   /** Set when value, unit and range were converted to the display unit with a verified rule. */
   converted: (NonNullable<Converted> & { printedRefText: string | null }) | null
+  /** True when a later report holds a newer result of this test: this one is not the latest. */
+  newerResultExists?: true
 }
 
 export interface InputPoint {
@@ -65,6 +70,8 @@ export type Pattern =
 export interface InputTestHistory {
   testId: string
   testName: string
+  /** The result of this report the history, change and rate belong to: a report can hold a test more than once. */
+  currentResultId: string
   unit: string
   /** Comparable confirmed results in this unit up to this report's date, oldest first; includes this report's result. */
   points: InputPoint[]
@@ -95,6 +102,7 @@ export interface InputCalculated {
   formula: string
   source: string
   basedOnResultIds: string[]
+  newerResultExists?: true
 }
 
 export interface SummaryInput {
@@ -118,6 +126,13 @@ export function isCriticalFlag(flag: string | null): boolean {
   if (!flag) return false
   const f = flag.trim().toLowerCase()
   return /^(hh|ll|h\*|l\*|\*\*|!+|c|crit|critical|critique|panic|urgent|alert)$/.test(f) || /crit|panic|urgen/.test(f)
+}
+
+/** A result that was not compared, as it is now: corrections included, never the first printed text beside a corrected
+ *  unit. */
+function workingText(r: StoredResult): string {
+  const m = measureOf(r)
+  return m ? valueText(m) : (r.qualitative ?? r.reportedText)
 }
 
 const day = (iso: string): string => iso.slice(0, 10)
@@ -162,7 +177,7 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
     if (r.value === null || !Number.isFinite(r.value)) continue
     const d = toDisplay(r, unit)
     if ('error' in d) {
-      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason: 'Different unit and no verified conversion rule.' })
+      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: workingText(r), unit: r.unit, reason: 'Different unit and no verified conversion rule.' })
       continue
     }
     convertible.push({ r, d })
@@ -173,7 +188,7 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
   for (const [i, { r, d }] of convertible.entries()) {
     if (segments[i] !== mine) {
       const reason = specimensDiffer(r.specimen, current.specimen) ? 'Different sample type.' : methodsDiffer(r.method, current.method) ? 'Different assay method.' : 'Before a change of method or sample type.'
-      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason })
+      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: workingText(r), unit: r.unit, reason })
       continue
     }
     points.push({
@@ -194,25 +209,30 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
   const prev = idx > 0 ? points[idx - 1] : null
   let changeFromPrevious: InputTestHistory['calculated']['changeFromPrevious'] = null
   if (cur && prev && cur.comparator === null && prev.comparator === null) {
-    const c = changeBetween(cur.value, prev.value)
-    const p = Math.max(places(cur.value), places(prev.value))
-    // The percentage and verdict come from the unrounded values, as on History (audit A16).
-    const x = exactChange(convertible.find((q) => q.r.id === prev.resultId)!.r, current, unit)
+    // The amount, percentage and verdict as History shows them (audit A16).
+    const at = (id: string): { r: StoredResult; measure: Measure } => {
+      const q = convertible.find((x) => x.r.id === id)!
+      return { r: q.r, measure: q.d.measure }
+    }
+    const { abs, pct } = shownChange(at(prev.resultId), at(cur.resultId), null).change!
+    const x = exactChange(at(prev.resultId).r, current, unit)
     const v = x.verdict
-    const pct = x.pct ?? c.pct
     const usualVariation = v
       ? { beyondUsual: v.beyond, risePct: round(v.limits.upPct, 1), fallPct: round(Math.abs(v.limits.downPct), 1), basis: `EFLM published biological variation${x.judgedIn ? `, compared in ${x.judgedIn}` : ''}` }
       : null
-    changeFromPrevious = { previousResultId: prev.resultId, abs: round(c.abs, p), pct: pct === null ? null : round(pct, 1), unit, usualVariation }
+    changeFromPrevious = { previousResultId: prev.resultId, abs, pct: pct === null ? null : round(pct, 1), unit, usualVariation }
   }
   const rate = robustTrend(points.map((p) => ({ date: p.collectedOn, value: p.value, comparator: p.comparator })))
   const p = places(current.value) + 1
   const rateOut = rate.status === 'ok' ? { ...rate, perYear: round(rate.perYear, p), unit: `${unit} per year` } : { ...rate, unit: null }
   const earlier = points.slice(0, Math.max(idx, 0))
   const out = (s: RangeStatus): boolean => s === 'low' || s === 'high'
+  // Two results of one report outside the range are not "one unusual result" (audit A46), whichever comes first.
+  const sameReportOut = points.some((x) => x.resultId !== current.id && x.reportId === current.reportId && out(x.status))
   return {
     testId: current.testId,
     testName,
+    currentResultId: current.id,
     unit,
     points,
     notCompared,
@@ -221,7 +241,7 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
       rate: rateOut,
       pattern: patternOf(points),
       outOfRangeCount: points.filter((x) => out(x.status)).length,
-      onlyThisResultOutOfRange: !!cur && out(cur.status) && earlier.length > 0 && earlier.every((x) => !out(x.status))
+      onlyThisResultOutOfRange: !!cur && out(cur.status) && !sameReportOut && earlier.length > 0 && earlier.every((x) => !out(x.status))
     }
   }
 }
@@ -272,7 +292,8 @@ export function buildSummaryInput(store: Store, profileId: string, reportId: str
       ...(partly ? { partlyOutside: partly === 'above' ? ('above the lab range' as const) : ('below the lab range' as const) } : {}),
       labFlag: r.labFlag,
       criticalFlag: isCriticalFlag(r.labFlag),
-      converted: conv ? { ...conv, printedRefText: r.refText } : null
+      converted: conv ? { ...conv, printedRefText: r.refText } : null,
+      ...(r.testId && all.some((x) => x.testId === r.testId && x.collectedAt > report.collectedAt) ? { newerResultExists: true as const } : {})
     }
   })
 
@@ -301,7 +322,8 @@ export function buildSummaryInput(store: Store, profileId: string, reportId: str
       unit: m ? m.unit : (d.unit ?? ''),
       formula: d.calculated.formula,
       source: d.calculated.source,
-      basedOnResultIds: d.calculated.inputIds
+      basedOnResultIds: d.calculated.inputIds,
+      ...(derived.some((x) => x.testId === d.testId && x.collectedAt > report.collectedAt) ? { newerResultExists: true as const } : {})
     })
   }
 

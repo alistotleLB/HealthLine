@@ -5,6 +5,7 @@
 import { parseRange } from '../../src/core/parse'
 import type { Comparator, Profile } from '../../src/shared/types'
 import { CATALOGUE } from '../../src/main/db/catalogue'
+import { SUMMARY_INPUT_SCHEMA, SUMMARY_INPUT_VERSION } from '../../src/main/ai/input'
 import { addDemoDocuments } from './demo-documents'
 import type { Store } from '../../src/main/db/store'
 
@@ -168,7 +169,7 @@ export function createDemoProfile(store: Store): Profile {
       createdAt: '2026-11-29T09:16:00.000Z',
       text:
         'LDL cholesterol has been above the lab range on three reports in a row. Ferritin is in range but lower at each of five tests. Both are worth asking your doctor about.',
-      input: { note: 'Demo profile: invented text, no model was called.' },
+      input: { schema: SUMMARY_INPUT_SCHEMA, version: SUMMARY_INPUT_VERSION, note: 'Demo profile: invented text, no model was called.' },
       evidence: [
         { label: 'LDL cholesterol above the lab range', resultIds: ldlHigh },
         { label: 'Ferritin lower at each test', resultIds: ferritinAll }

@@ -7,6 +7,8 @@ import { COLUMNS_PER_TABLE, defaultSelection, normaliseRange, pickVisitReport, p
 import type { Profile, RangeStatus, VisitData, VisitSeries, VisitValue } from '../../src/shared/types'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { ensureDemoProfile } from '../support/demo'
+import { REVIEW_KIND, REVIEW_SCHEMA, STAGE5_PROMPT_VERSION } from '../../src/main/ai/stage5'
+import { historyReview } from '../../src/main/ai/stage5-service'
 import { Store } from '../../src/main/db/store'
 import { addQuestion } from '../../src/main/services/questions'
 import { addManual } from '../support/add-manual'
@@ -292,5 +294,37 @@ describe('visit report: the demo profile', () => {
     const since = presetRange(v, 'last-visit')!
     const after = pickVisitReport(v, defaultSelection(v, since.from, since.to))
     expect(after).toMatchObject({ keyChanges: [], tables: [], medicineChanges: [] })
+  })
+})
+
+// Audit A13, A18: wording saved before the checks got stricter replaced HealthLine's corrected sentence.
+describe('visit report: AI wording saved by an older HealthLine', () => {
+  it('is not used: the report has the current sentence', () => {
+    mkdirSync('.test-data', { recursive: true })
+    const dir = mkdtempSync(join('.test-data', 'visit-ai-'))
+    const store = Store.open(dir)
+    try {
+      store.seedCatalogue(CATALOGUE)
+      const p = store.createProfile({ name: 'P', dateOfBirth: '1990-01-01', sex: 'female' })
+      for (const [day, value] of [['2025-01-10', 200], ['2025-06-10', 210], ['2026-01-10', 10]] as const) {
+        const reportId = store.createReport({ profileId: p.id, labName: 'Lab', collectedAt: `${day}T08:00:00`, status: 'pending_review', sourceKind: 'pdf' })
+        store.addResult({ reportId, testId: 'ferritin', reportedName: 'Ferritin', reportedText: String(value), value, unit: 'ng/mL', refText: '15 - 150', refLow: 15, refHigh: 150, status: 'pending' })
+        store.confirmReport(reportId)
+      }
+      const finding = buildVisitData(store, p.id).findings[0]
+      expect(finding.text).toMatch(/was below it/)
+      const label = 'Ferritin was above the lab range on 2 of 3 reports; the latest was inside it.'
+      const save = (version: number, createdAt: string) =>
+        store.saveAiOutput({ profileId: p.id, kind: REVIEW_KIND, text: label, model: 'm', input: { schema: REVIEW_SCHEMA, version }, evidence: [{ key: finding.key, label, resultIds: [] }], createdAt })
+      save(STAGE5_PROMPT_VERSION - 1, '2026-02-01T00:00:00Z')
+      expect(historyReview(store, p.id).ai?.outdated).toBe(true)
+      expect(buildVisitData(store, p.id).findings[0]).toMatchObject({ ai: false, text: finding.text })
+      // Wording of the current version still goes in.
+      save(STAGE5_PROMPT_VERSION, '2026-03-01T00:00:00Z')
+      expect(buildVisitData(store, p.id).findings[0]).toMatchObject({ ai: true })
+    } finally {
+      store.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

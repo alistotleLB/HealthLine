@@ -247,6 +247,20 @@ describe('one value, unit and status everywhere', () => {
     expect(view.rows[0].notComparable).toMatch(/different methods/)
     expect(view.counts.nowOutside).toBe(0)
   })
+
+  it('a corrected value left off the chart is listed as corrected, beside its corrected unit (A18)', () => {
+    const { rows } = report('2025-01-10', [{ testId: 'ferritin', text: '18', unit: 'blips' }])
+    report('2026-01-10', [{ testId: 'ferritin', text: '90', unit: 'ng/mL' }])
+    store.correctResult(rows[0], 'value', 20)
+    expect(buildTestHistory(store, pid, 'ferritin').excluded.map((x) => `${x.text} ${x.unit}`)).toEqual(['20 blips'])
+  })
+
+  it('two results of one report outside the range are never "only this result" for the AI, in either order (A46)', () => {
+    const na = (text: string): Line => ({ testId: 'sodium', text, unit: 'mmol/L', ...range(135, 145) })
+    report('2025-01-10', [na('140')])
+    const { id } = report('2026-01-10', [na('150'), na('151')])
+    expect(input(id).history.map((h) => h.calculated.onlyThisResultOutOfRange)).toEqual([false, false])
+  })
 })
 
 describe('limits that include or exclude their own number (A48)', () => {
