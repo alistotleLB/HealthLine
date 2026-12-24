@@ -1084,7 +1084,7 @@ describe('second review round: reviews, questions and saved answers', () => {
     expect((await ai.reviewHistory(p.id)).kind).toBe('failed') // Fixed answers questions only
     const row = fer[2]
     const r = store.getResult(row.id)!
-    store.rereadNumbers(row.id, { value: 0.7, comparator: null, valueDecimals: 1, refLow: 15, refHigh: 150 }, { kind: 'missing_decimal' } as never)
+    store.rereadNumbers(row.id, { value: 0.7, comparator: null, valueDecimals: 1, refLow: 15, refHigh: 150 }, [{ kind: 'missing_decimal' }] as never)
     expect(store.getResult(row.id)!.status).toBe('pending')
     expect(r.status).toBe('confirmed')
     store.deleteResult(row.id)

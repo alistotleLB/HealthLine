@@ -83,7 +83,9 @@ test('Stage 7: back up from Settings, restore it over changed data, and automati
   await answerOpenDialog(app, autoDir)
   await page.getByRole('button', { name: 'Change folder…' }).click()
   await expect(page.locator('.backup-folder')).toContainText(autoDir)
-  await page.getByRole('radio', { name: 'Every day' }).check()
+  // The choice shows once it is saved, so it is waited for (check() looks at once).
+  await page.getByRole('radio', { name: 'Every day' }).click()
+  await expect(page.getByRole('radio', { name: 'Every day' })).toBeChecked()
   await expect(page.locator('.backup-auto-status')).toContainText(/Last automatic backup: \d+ \w+ \d{4}, \d\d:\d\d\./, { timeout: 60_000 })
   expect(readdirSync(autoDir).filter((n) => /^HealthLine automatic backup .*\.hlbackup$/.test(n))).toHaveLength(1)
 
