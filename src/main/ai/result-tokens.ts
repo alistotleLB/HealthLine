@@ -2,10 +2,11 @@
 // that points to the result, e.g. "Your LDL cholesterol was [value:<resultId>], [status:<resultId>].", and HealthLine
 // fills it in from the records. Whatever the model does type is checked by the job it does in the sentence: a number
 // must be a date, a count HealthLine worked out, the person's age, or a dose or measurement of a cited timeline
-// entry; a status in words must be true of the results the sentence cites. Anything else drops the sentence, so a
-// range limit, or another result's value, unit or status, can never stand in for this result's own. That the parts of
-// one sentence belong to the same result, in the right role, is checked in claim-binding.ts.
-import { bindingHolds, changeSign, DATE_MARK, type DayParts, fitsDay, markOf } from './claim-binding'
+// entry. This file reads the sentence: it finds the placeholders, test names, entries, flags, doses and dates in it.
+// claim-binding.ts then proves every claim the sentence makes with them, and drops it when any word is left that is
+// neither proven nor plain.
+import { CATALOGUE } from '../db/catalogue'
+import { bindingHolds, changeSign, DATE_MARK, type DayParts, fitsDay, isPlainWord, markOf } from './claim-binding'
 
 export type Side = 'high' | 'low' | 'out' | 'normal'
 type Sides = Record<Side, Set<number>>
@@ -17,6 +18,8 @@ export interface FactChange {
   unit: string | null
   /** The id of the result it was compared with, when known. */
   from?: string
+  /** HealthLine's verdict: bigger than usual day-to-day variation. Null or absent when there is none. */
+  beyond?: boolean | null
 }
 
 /** One result (or calculated value) a placeholder may point to, exactly as HealthLine would write it. */
@@ -30,6 +33,10 @@ export interface Fact {
   status: string | null
   /** yyyy-mm-dd */
   day: string | null
+  /** The full time of collection, when it is known: two results of one day are not both the latest. */
+  at?: string | null
+  /** Its comparison group, as History has them (segmentsOf): results of different groups are never compared. */
+  group?: string | null
   flag?: string | null
   change?: FactChange
   changeFirst?: FactChange
@@ -39,10 +46,38 @@ export interface Fact {
   basedOn?: string[]
 }
 
-/** What one test's sentences may count: all counts, and how many results were on each side of the range. */
+/** What one test's sentences may count: how many results or reports it has, how many were on each side of the range,
+ *  and HealthLine's own periods. */
 interface TestCounts {
-  numbers: Set<number>
+  totals: Set<number>
   sides: Sides
+  months: Set<number>
+}
+
+/** A stretch of results HealthLine described: "over 5 results and 29 months", from one result to another. */
+export interface Stretch {
+  results: number
+  months: number
+  from?: string
+  to?: string
+}
+
+/** A cited entry of the timeline. */
+export interface EntryFacts {
+  titles: string[]
+  texts: string[]
+  /** The words of its texts, in lower case. */
+  words: string[]
+  days: Set<string>
+  /** The day of the entry itself. */
+  day: string | null
+  change: 'start' | 'dose' | 'stop' | null
+  medicine: boolean
+  takingNow: boolean
+  /** When it was so: the medicine was taken, the symptom lasted. A null end means still. */
+  spans: { from: string; to: string | null }[]
+  /** The measurement ("82.4 kg"). */
+  amount: number | null
 }
 
 const noSides = (): Sides => ({ high: new Set(), low: new Set(), out: new Set(), normal: new Set() })
@@ -55,15 +90,30 @@ export class Records {
   readonly units = new Set<string>()
   /** Days any sentence may name: today and the report dates. */
   readonly days = new Set<string>()
-  /** The newest day of a test when the records given here do not show it (null: a newer result exists elsewhere). */
+  /** The newest time of a test when the records given here do not show it (null: a newer result exists elsewhere). */
   readonly newest = new Map<string, string | null>()
-  /** Tests whose older results were left out: their first or highest result is not known. */
+  /** Tests not all of whose results are here: their first or highest result, "always" and "never" are not known. */
   readonly partial = new Set<string>()
+  /** ...except the first comparable one, when HealthLine named it. */
+  readonly oldest = new Map<string, string>()
   /** The way a test moved, from HealthLine's own findings: 1 up, -1 down. */
   readonly directions = new Map<string, Set<number>>()
+  /** Tests that moved the same way at every result, and which way. */
+  readonly sustained = new Map<string, number>()
+  /** Tests whose newest results HealthLine found to be the only unusual ones. */
+  readonly unusual = new Set<string>()
+  /** Tests whose evidence here is one whole unbroken run, though older or other results may exist. */
+  readonly runs = new Set<string>()
+  /** Pairs of results that differ by more than usual day-to-day variation, as "from>to". */
+  readonly beyond = new Set<string>()
+  readonly stretches = new Map<string, Stretch[]>()
+  /** How many reports in a row were on one side of the range. */
+  readonly streaks = new Map<string, Sides>()
+  /** The results of the report a summary is about. */
+  readonly anchors = new Set<Fact>()
   /** Texts with digits that are not values: a formula's name ("CKD-EPI 2021"). */
   readonly fixedTexts = new Set<string>()
-  readonly entries = new Map<string, { titles: string[]; texts: string[]; days: Set<string> }>()
+  readonly entries = new Map<string, EntryFacts>()
   ageYears: number | null = null
 
   addFact(id: unknown, f: Fact): void {
@@ -80,72 +130,138 @@ export class Records {
     if (typeof day === 'string' && /^\d{4}-\d{2}-\d{2}/.test(day)) this.days.add(day.slice(0, 10))
   }
 
-  /** A test's name, plus the short forms people use: without the part in brackets, and its capitals ("LDL"). */
-  addName(name: unknown, test: string): void {
-    if (typeof name !== 'string' || !name.trim()) return
-    const forms = [name.trim(), name.replace(/\s*\([^)]*\)/g, '').trim(), ...(name.match(/\p{L}*\p{Lu}[\p{L}\d]*\p{Lu}[\p{L}\d]*/gu) ?? [])]
-    for (const f of forms) {
-      if (f.length < 2) continue
-      const key = f.toLowerCase()
-      this.names.set(key, (this.names.get(key) ?? new Set()).add(test))
+  /** A test's name, plus the forms people use: without the part in brackets or after a comma, the other way round
+   *  ("Glucose, fasting": "fasting glucose"), one or many, its capitals ("LDL") and the English names the catalogue
+   *  knows it by. */
+  addName(name: unknown, test: string, testId?: unknown): void {
+    if (typeof name === 'string' && name.trim()) {
+      const whole = name.trim()
+      const bare = whole.replace(/\s*\([^)]*\)/g, '').trim()
+      const head = bare.split(',')[0].trim()
+      const forms = [whole, bare, head]
+      const added = /\(([^)]+)\)/.exec(whole)?.[1] ?? (bare.includes(',') ? bare.slice(bare.indexOf(',') + 1).trim() : null)
+      if (added && added !== 'calculated') forms.push(`${added} ${head}`)
+      // "HDL" is not the short form of "Non-HDL cholesterol" or of a ratio.
+      if (!/\/|\bratio\b/i.test(whole)) forms.push(...(whole.match(/(?<!\bnon-)(?<![\p{L}\d])(?:\p{L}*\p{Lu}[\p{L}\d]*\p{Lu}[\p{L}\d]*|[A-Z]\d{1,2})(?![\p{L}\d])/giu)?.filter((x) => /\p{Lu}.*\p{Lu}|\p{Lu}\d/u.test(x)) ?? []))
+      for (const f of [...forms]) if (/^\p{L}{4,}$/u.test(f)) forms.push(/s$/i.test(f) ? f.slice(0, -1) : `${f}s`)
+      for (const f of forms) this.addForm(f, test)
     }
+    if (typeof testId !== 'string') return
+    const known = CATALOGUE.find((t) => t.id === testId.replace(/^calc:/, ''))
+    for (const a of known?.aliases ?? []) if (a.lang === 'en' && a.text.length >= 3) this.addForm(a.text, test)
   }
 
-  /** The day of a test's newest result, which "latest", "now" and "is" need; null when it is not known. */
-  latestDay(test: string): string | null {
+  private addForm(form: string, test: string): void {
+    const key = form.trim().toLowerCase()
+    if (key.length < 2 || isPlainWord(key)) return
+    this.names.set(key, (this.names.get(key) ?? new Set()).add(test))
+  }
+
+  /** When a test's newest result was collected, which "latest", "now" and "is" need; null when it is not known. */
+  latestTime(test: string): string | null {
     const given = this.newest.get(test)
-    return given !== undefined ? given : (this.daysOf(test).at(-1) ?? null)
+    return given !== undefined ? given : (this.timesOf(test).at(-1) ?? null)
   }
 
-  earliestDay(test: string): string | null {
-    return this.partial.has(test) ? null : (this.daysOf(test)[0] ?? null)
+  earliestTime(test: string): string | null {
+    return this.oldest.get(test) ?? (this.partial.has(test) ? null : (this.timesOf(test)[0] ?? null))
   }
 
-  private daysOf(test: string): string[] {
-    return [...this.facts.values()].flatMap((f) => (f.test === test && f.day ? [f.day] : [])).sort()
+  private timesOf(test: string): string[] {
+    return [...this.facts.values()].flatMap((f) => (f.test === test && f.day ? [f.at ?? f.day] : [])).sort()
+  }
+
+  isAnchor(f: Fact): boolean {
+    return this.anchors.has(f)
   }
 
   countsOf(test: string): TestCounts {
     let c = this.counts.get(test)
-    if (!c) this.counts.set(test, (c = { numbers: new Set(), sides: noSides() }))
+    if (!c) this.counts.set(test, (c = { totals: new Set(), sides: noSides(), months: new Set() }))
     return c
   }
 
+  /** How many results or reports a test has, or how many of them were on one side of the range. */
   addCount(test: string, n: unknown, side?: Side): void {
     if (typeof n !== 'number' || !Number.isFinite(n)) return
     const c = this.countsOf(test)
-    c.numbers.add(n)
     if (side) c.sides[side].add(n)
+    else c.totals.add(n)
   }
 
-  /** The counts in HealthLine's own wording of a finding: "above the lab range on 3 of 5 reports", "the 4 results
-   *  before it were inside the range". Also the way it says the test moved. */
-  addWordingCounts(test: string, wording: unknown): void {
+  addMonths(test: string, n: unknown): void {
+    if (typeof n === 'number' && Number.isFinite(n)) this.countsOf(test).months.add(n)
+  }
+
+  addStretch(test: string, s: Stretch): void {
+    this.stretches.set(test, [...(this.stretches.get(test) ?? []), s])
+  }
+
+  addStreak(test: string, n: number, side: Side): void {
+    let c = this.streaks.get(test)
+    if (!c) this.streaks.set(test, (c = noSides()))
+    c[side].add(n)
+  }
+
+  /** The runs of reports in a row on one side of the range, from the results themselves: only when all are here. */
+  addStreaks(test: string): void {
+    const reports = new Map<string, (string | null)[]>()
+    for (const f of this.facts.values()) if (f.test === test && f.day) reports.set(f.at ?? f.day, [...(reports.get(f.at ?? f.day) ?? []), f.status])
+    const list = [...reports].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([, st]) => st)
+    for (const side of ['high', 'low', 'out', 'normal'] as const) {
+      let run = 0
+      for (const st of [...list, []]) {
+        if (st.length && st.every((x) => (side === 'out' ? x === 'high' || x === 'low' : x === side))) run++
+        else {
+          if (run) this.addStreak(test, run, side)
+          run = 0
+        }
+      }
+    }
+  }
+
+  /** What HealthLine's own wording of a finding says of a test: "above the lab range on 3 of 5 reports", "the 4 results
+   *  before it were inside the range", the way it moved and whether at every result. `ids` are its results. */
+  addWording(test: string, wording: unknown, f: { ids: string[]; results: unknown; months: unknown }): void {
+    this.addMonths(test, f.months)
     if (typeof wording !== 'string') return
+    const [from, to] = [f.ids[0], f.ids.at(-1)]
     for (const m of wording.matchAll(/\b(?:(went up|rose|higher than)|went down|fell|lower than)\b/g)) this.directions.set(test, (this.directions.get(test) ?? new Set()).add(m[1] ? 1 : -1))
-    for (const m of wording.matchAll(/\b(above|below) the lab range on (\d+)(?: of (\d+))? reports/g)) {
-      this.addCount(test, Number(m[2]), m[1] === 'above' ? 'high' : 'low')
-      this.addCount(test, Number(m[2]), 'out')
+    const steady = /\bwith no (fall|rise) in between/.exec(wording)
+    if (steady) {
+      this.sustained.set(test, steady[1] === 'fall' ? 1 : -1)
+      if (typeof f.results === 'number' && /\bAll of them were inside the lab range/.test(wording)) this.addCount(test, f.results, 'normal')
+    }
+    if (typeof f.results === 'number' && typeof f.months === 'number' && !/ the lab range on \d+ (?:of|reports)\b/.test(wording)) this.addStretch(test, { results: f.results, months: f.months, from, to })
+    if (from && to && /\bby more than usual day-to-day variation\b/.test(wording)) this.beyond.add(`${from}>${to}`)
+    if (/\balone is not a pattern\b/.test(wording)) this.unusual.add(test)
+    for (const m of wording.matchAll(/\b(above|below) the lab range on (\d+)(?: of (\d+))? reports( in a row)?/g)) {
+      const side = m[1] === 'above' ? 'high' : 'low'
+      if (m[4]) this.addStreak(test, Number(m[2]), side)
+      this.addCount(test, Number(m[2]), side)
       if (m[3]) this.addCount(test, Number(m[3]))
     }
-    for (const m of wording.matchAll(/\bthe (\d+) results before it were inside/g)) this.addCount(test, Number(m[1]), 'normal')
+    for (const m of wording.matchAll(/\bthe (\d+) results before (?:it|them) were inside/g)) this.addCount(test, Number(m[1]), 'normal')
   }
 
-  /** A timeline entry: its title, its texts (doses, measurements) and its days. */
-  addEntry(id: unknown, titles: unknown[], source: unknown): void {
+  /** A timeline entry: its title, its texts (doses, measurements) and its days. Given twice, what it holds is added. */
+  addEntry(id: unknown, titles: unknown[], source: unknown, about: Partial<Pick<EntryFacts, 'day' | 'change' | 'medicine' | 'takingNow' | 'spans' | 'amount'>> = {}): void {
     if (typeof id !== 'string') return
-    const e = this.entries.get(id) ?? { titles: [], texts: [], days: new Set<string>() }
+    const e: EntryFacts = this.entries.get(id) ?? { titles: [], texts: [], words: [], days: new Set<string>(), day: null, change: null, medicine: false, takingNow: false, spans: [], amount: null }
     for (const t of titles) if (typeof t === 'string' && t.trim()) e.titles.push(t.trim())
     const walk = (v: unknown, key: string): void => {
       if (typeof v === 'string') {
         if (/^(?:id|key)$|Ids?$/.test(key)) return // HealthLine's own codes are never a source of numbers (A57)
         if (/^\d{4}-\d{2}-\d{2}$/.test(v)) e.days.add(v)
-        else e.texts.push(v)
+        else {
+          e.texts.push(v)
+          e.words.push(...(v.toLowerCase().match(/[\p{L}']+/gu) ?? []))
+        }
       } else if (Array.isArray(v)) for (const x of v) walk(x, key)
       else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k)
     }
     walk(source, '')
-    this.entries.set(id, e)
+    this.entries.set(id, Object.assign(e, about))
   }
 }
 
@@ -225,10 +341,11 @@ export const PLACEHOLDER_RULES = `Placeholders for results:
 - Name the test just before its placeholders, and keep to one test per sentence where you can.
 - Example: "Your LDL cholesterol was [value:ID] on [date:ID], [status:ID]." Example: "Since the previous report your LDL cholesterol [change:ID]."
 - Everything one part of a sentence says must be about one result: never put one result's status, range or date beside another's value. Give an older result its date.
-- Write about results in the past tense ("was"). Use "latest", "current", "now" or "is" only for the newest result of that test, and never when "newerResultExists" is true or "latestResultOn" is a later day.
+- Write about results in the past tense ("was"). Use "latest", "current", "now" or "is" only for the newest result of that test, and never when "newerResultExists" is true or "latestResultAt" is later.
 - [range:ID] comes after the words "lab range" or right after [status:ID]; it is never the result itself.
 - The only numbers you may type are dates, counts of results, reports or months that the input gives, the person's age, and doses or measurements of a timeline entry you cite (with their unit).
-- HealthLine throws away a sentence that types a result's value, a range limit, a change, or a status that is not true of the results it cites.`
+- HealthLine throws away a sentence that types a result's value, a range limit, a change, or a status that is not true of the results it cites.
+- HealthLine checks every word, and throws away a sentence with a claim it can't check. Use plain words it knows: "was", "rose", "fell", "increased", "decreased", "higher than", "lower than", "changed", "did not change"; "above", "below", "within" or "outside the lab range", "high", "low", "normal"; "latest", "previous", "first", "highest", "lowest"; "3 of 5 reports", "over 5 results and 29 months". Never "slightly", "well above", "doubled", "stable", "improved", "good", "all your other results", "recently" or "last year": name the test, or give the date.`
 
 // ---------------------------------------------------------------------------------------------------------------
 // Checks
@@ -255,27 +372,25 @@ const DATE_FORMS: { re: string; read: (g: string[]) => DayParts }[] = [
   { re: `\\b${MON},?\\s+(\\d{4})\\b`, read: (g) => ({ m: monthNo(g[0]), y: +g[1] }) },
   { re: `\\b${DAY}\\s+(?:of\\s+)?${MON}(?![\\p{L}])`, read: (g) => ({ d: +g[0], m: monthNo(g[1]) }) },
   { re: `\\b(?:in|since|during|before|after|until|from|to|and|of|early|late|mid)[\\s-]+((?:19|20)\\d{2})\\b(?![.,]?\\d)`, read: (g) => ({ y: +g[0] }) },
-  { re: '\\b((?:19|20)\\d{2})(?=\\s+(?:report|result|test|one)s?\\b)', read: (g) => ({ y: +g[0] }) }
+  { re: '\\b((?:19|20)\\d{2})(?=\\s+(?:report|result|test|one)s?\\b)', read: (g) => ({ y: +g[0] }) },
+  // A month alone ("your June LDL"), with a capital; "May" only where a month is meant.
+  { re: `(?<![\\p{L}\\d])${MON}(?![\\p{L}\\d])`, read: (g) => ({ m: monthNo(g[0]) }) }
 ]
-
-/** Names with digits that are never values. */
-const DIGIT_WORDS = /(?<![\p{L}\d])(?:hba1c|a1c|b\d{1,2}|d2|d3|k1|k2|t3|t4|co2|omega-[369]|covid-19|ckd-epi 2021)(?![\p{L}\d])/giu
-
-const COUNT_NOUN = '(?:times?|results?|tests?|reports?|readings?|visits?|months?|years?|weeks?|days?|in a row|consecutive|occasions?)'
-const COUNT_AFTER = new RegExp(`^[\\s-]*(?:${BLANK}+\\s+)?(?:(?:lab|blood|confirmed|comparable|earlier|previous|other|separate|consecutive|more|of|your|the|high|low|flagged|out-of-range|in-range)\\s+){0,3}${COUNT_NOUN}(?![\\p{L}])(?!\\s+(?:lower|higher|more|less|greater|smaller|bigger|as|the)\\b)`, 'iu')
-const OF_AFTER = /^\s+(?:of|out of)\s+(?:the\s+|your\s+|its\s+|all\s+)?\d/i
-const OF_BEFORE = /\d\s+(?:of|out of)\s+(?:the\s+|your\s+|its\s+|all\s+)?$/i
-
-/** A value written out in words ("your ferritin is thirty"); in words before a count noun it is only a count. */
-const SPELLED =
-  /\b(?:is|was|were|be|been|of|at|to|by|reached)\s+(?:about\s+|around\s+|nearly\s+|only\s+)?((?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\p{L}+teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|(?:a|one)\s+(?:hundred|thousand))(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine|hundred|thousand|point|and))*)(?![\p{L}])/giu
 
 /**
  * Fills in a sentence's placeholders and checks everything else it says against the results and entries it cites.
  * Null when anything does not hold: the sentence is then dropped. `ids` are the ids it cites, all known to the
- * caller; a result a placeholder points to is added to them when `allowed` lets it be cited.
+ * caller; a result a placeholder points to is added to them when `allowed` lets it be cited. `question`: a draft
+ * question for the doctor, which may use the words of asking. `prior`: the day of the timeline entry that the sentence
+ * shown before this one was about ("after that start"); `entryDay` gives it for the next.
  */
-export function fillAndCheck(text: string, ids: string[], rec: Records, allowed: (id: string) => boolean): { text: string; ids: string[] } | null {
+export function fillAndCheck(
+  text: string,
+  ids: string[],
+  rec: Records,
+  allowed: (id: string) => boolean,
+  { question = false, prior = null }: { question?: boolean; prior?: string | null } = {}
+): { text: string; ids: string[]; entryDay: string | null } | null {
   const cited = new Set(ids)
   const tokens: { kind: Kind; id: string; fact: Fact; out: string }[] = []
   let bad = /[\ue000-\uf8ff\u00a4]/.test(text)
@@ -310,7 +425,6 @@ export function fillAndCheck(text: string, ids: string[], rec: Records, allowed:
   const facts = [...cited].map((id) => rec.facts.get(id)).filter((f): f is Fact => !!f)
   for (const t of tokens) if (!facts.includes(t.fact)) facts.push(t.fact)
   const entries = [...cited].map((id) => rec.entries.get(id)).filter((e): e is NonNullable<typeof e> => !!e)
-  const citedTests = new Set(facts.map((f) => f.test))
 
   // From here `work` is the same text, same length, with what has been dealt with blanked out.
   let work = base.replace(/[\u2018\u2019]/g, "'")
@@ -319,15 +433,19 @@ export function fillAndCheck(text: string, ids: string[], rec: Records, allowed:
   }
   const phrase = (s: string): RegExp => new RegExp(`(?<![\\p{L}\\d])${esc(s)}(?![\\p{L}\\d])`, 'giu')
   // The lab's own flag, quoted ('the flag "H"'), is not a status in words.
-  for (const f of facts) if (f.flag) cover(new RegExp(`["\\u201c]${esc(f.flag)}["\\u201d]`, 'gu'))
+  const flags: { at: number; flag: string }[] = []
+  for (const flag of new Set(facts.flatMap((f) => (f.flag ? [f.flag] : []))))
+    work = work.replace(new RegExp(`["\\u201c]${esc(flag)}["\\u201d]`, 'gu'), (m, at: number) => {
+      flags.push({ at, flag })
+      return blank(m)
+    })
   for (const s of rec.fixedTexts) cover(phrase(s))
-  const titlesAt: number[] = []
-  for (const e of entries)
-    for (const t of e.titles)
-      work = work.replace(phrase(t), (m, at: number) => {
-        titlesAt.push(at)
-        return blank(m)
-      })
+  const titles: { at: number; entries: EntryFacts[] }[] = []
+  for (const t of [...new Set(entries.flatMap((e) => e.titles))].sort((x, y) => y.length - x.length))
+    work = work.replace(phrase(t), (m, at: number) => {
+      titles.push({ at, entries: entries.filter((e) => e.titles.includes(t)) })
+      return blank(m)
+    })
 
   // Which tests the sentence names, and where.
   const named: { at: number; end: number; tests: Set<string> }[] = []
@@ -354,8 +472,6 @@ export function fillAndCheck(text: string, ids: string[], rec: Records, allowed:
     if (order.length !== named.length || !order.every((x, i) => named[i].tests.has(x))) return null
   }
 
-  cover(DIGIT_WORDS)
-
   // Dates: only days HealthLine gave (today, the reports, the cited results and entries).
   const days = [...rec.days, ...facts.flatMap((f) => (f.day ? [f.day] : [])), ...entries.flatMap((e) => [...e.days])]
   let datesOk = true
@@ -363,6 +479,10 @@ export function fillAndCheck(text: string, ids: string[], rec: Records, allowed:
   for (const f of DATE_FORMS)
     work = work.replace(new RegExp(f.re, 'giu'), (m, ...g) => {
       const parts = f.read(g as string[])
+      if (parts.y === undefined && parts.d === undefined) {
+        const from = (g as unknown[]).find((x): x is number => typeof x === 'number')!
+        if (!/^\p{Lu}/u.test(m) || (/^may$/i.test(m) && !/\b(?:in|since|by|your|last|the|of|from|to|until|before|after|between|and|my)\s$/i.test(work.slice(0, from)))) return m
+      }
       if (!days.some((d) => fitsDay(parts, d))) datesOk = false
       // "since 2025": the leading word stays readable for the clause checks.
       const at = (g as unknown[]).find((x): x is number => typeof x === 'number')!
@@ -373,30 +493,29 @@ export function fillAndCheck(text: string, ids: string[], rec: Records, allowed:
     })
   if (!datesOk) return null
 
-  // Every other typed number needs a job it is allowed to do.
-  const counts = new Set([...citedTests].flatMap((t) => [...(rec.counts.get(t)?.numbers ?? [])]))
-  for (const m of work.matchAll(/\d+(?:[.,]\d+)*/g)) {
-    const pre = work.slice(0, m.index)
-    const post = work.slice(m.index + m[0].length)
-    if (/\p{L}$/u.test(pre)) return null // "LDL140": digits stuck to a word HealthLine does not know
-    const n = Number(m[0].replace(',', '.'))
-    if (/\b(?:aged?|you are|you're|you were)\s+$/i.test(pre) || /^[\s-]*years?[\s-]old\b/i.test(post)) {
-      if (n !== rec.ageYears) return null
-      continue
-    }
-    // A dose stated of the entry, not of a lab test named closer to it ("your ferritin was 65 mg").
+  // The person's age, and a dose or measurement of a cited entry. Any other number is a count, or drops the sentence
+  // (claim-binding.ts).
+  const doses: { at: number; entries: EntryFacts[] }[] = []
+  for (const m of [...work.matchAll(/\d+(?:[.,]\d+)*/g)]) {
     const at = m.index
-    const lastTest = Math.max(-1, ...named.filter((x) => x.at < at).map((x) => x.at))
-    const ofEntry = lastTest < 0 || titlesAt.some((x) => (x > lastTest && x < at) || (x > at && x - at < 20))
-    if (ofEntry && entryNumber(m[0], pre, post, entries, units, named.length > 0)) continue
-    const isCount = Number.isInteger(n) && (COUNT_AFTER.test(post) || OF_AFTER.test(post) || OF_BEFORE.test(pre) || /^(?:st|nd|rd|th)\b/i.test(post))
-    if (!isCount || (n > 2 && !counts.has(n))) return null
+    const pre = work.slice(0, at)
+    const post = work.slice(at + m[0].length)
+    if (/\p{L}$/u.test(pre)) return null // "LDL140": digits stuck to a word HealthLine does not know
+    let end = at + m[0].length
+    if (/\b(?:aged?|you are|you're|you were)\s+$/i.test(pre) || /^[\s-]*years?[\s-]old\b/i.test(post)) {
+      if (Number(m[0].replace(',', '.')) !== rec.ageYears) return null
+      end += /^[\s-]*years?(?:[\s-]old)?\b/i.exec(post)?.[0].length ?? 0
+    } else {
+      // A dose stated of the entry, not of a lab test named closer to it ("your ferritin was 65 mg").
+      const lastTest = Math.max(-1, ...named.filter((x) => x.at < at).map((x) => x.at))
+      const ofEntry = lastTest < 0 || titles.some((x) => (x.at > lastTest && x.at < at) || (x.at > at && x.at - at < 20))
+      const own = ofEntry ? entryNumber(m[0], pre, post, entries, units, named.length > 0) : null
+      if (!own) continue
+      end += own.length
+      doses.push({ at, entries: own.entries })
+    }
+    work = work.slice(0, at) + blank(work.slice(at, end)) + work.slice(end)
   }
-
-  for (const m of work.matchAll(SPELLED)) if (!COUNT_AFTER.test(work.slice(m.index + m[0].length)) && !/^\s+(?:of|or)\b/i.test(work.slice(m.index + m[0].length))) return null
-
-  // A unit written on its own must be one of the cited results' units.
-  for (const u of units) if (u.includes('/') && phrase(u).test(work) && !facts.some((f) => sameUnit(u, f.unit)) && !entries.some((e) => e.texts.some((x) => x.includes(u)))) return null
 
   // Value, status, range, date and change of one claim belong to one result, each in its own role.
   const shape = work.split('')
@@ -405,25 +524,25 @@ export function fillAndCheck(text: string, ids: string[], rec: Records, allowed:
   const results = new Map([...cited].flatMap((id) => (rec.facts.has(id) ? [[id, rec.facts.get(id)!] as const] : [])))
   for (const t of tokens) results.set(t.id, t.fact)
   const tokensAt = placed.map(({ at, t }) => ({ at, kind: t.kind, id: t.id, fact: t.fact }))
-  if (!bindingHolds({ shape: shape.join(''), tokens: tokensAt, dates: typedDates, titles: titlesAt, names: named, cited: results, rec })) return null
+  if (!bindingHolds({ shape: shape.join(''), tokens: tokensAt, dates: typedDates, titles, names: named, flags, doses, cited: results, entries, rec, question, prior })) return null
 
   const filled = base.replace(/[\ue000-\uf8ff]/g, (c) => tokens[c.charCodeAt(0) - MARK].out)
-  return { text: filled, ids: [...cited] }
+  const entryDays = new Set(titles.flatMap((t) => t.entries.flatMap((e) => (e.day ? [e.day] : []))))
+  return { text: filled, ids: [...cited], entryDay: entryDays.size === 1 ? [...entryDays][0] : null }
 }
 
-/** True when a typed number is a dose or measurement of a cited timeline entry, with the entry's own unit. */
-function entryNumber(raw: string, pre: string, post: string, entries: { texts: string[] }[], units: string[], testNamed: boolean): boolean {
-  if (entries.length === 0) return false
+/** The cited timeline entries a typed number is a dose or measurement of, with the entry's own unit; `length` is that of
+ *  the unit written after it. Null when there are none. */
+function entryNumber(raw: string, pre: string, post: string, entries: EntryFacts[], units: string[], testNamed: boolean): { entries: EntryFacts[]; length: number } | null {
   const labUnit = units.map((u) => new RegExp(`^\\s*${esc(u)}(?![\\p{L}\\d/])`, 'iu')).some((re) => re.test(post))
-  const wordAfter = (s: string): string => (/^\s?([\p{L}%\u00b0\u00b5\u03bc][\p{L}\u00b0]*(?:\/[\p{L}]+)?)/u.exec(s)?.[1] ?? '').toLowerCase()
+  const wordAfter = (s: string): string => /^\s?([\p{L}%\u00b0\u00b5\u03bc][\p{L}\u00b0]*(?:\/[\p{L}]+)?)/u.exec(s)?.[1] ?? ''
   const said = wordAfter(post)
   const n = Number(raw.replace(',', '.'))
-  const own = new Set<string>()
-  for (const e of entries)
-    for (const t of e.texts)
-      for (const m of t.matchAll(/\d+(?:[.,]\d+)*/g)) if (Number(m[0].replace(',', '.')) === n) own.add(wordAfter(t.slice(m.index + m[0].length)))
-  if (own.size === 0) return false
-  if (said && own.has(said)) return true
+  // For each entry, the units it writes after this number.
+  const own = entries.map((e) => ({ e, after: new Set(e.texts.flatMap((t) => [...t.matchAll(/\d+(?:[.,]\d+)*/g)].filter((m) => Number(m[0].replace(',', '.')) === n).map((m) => wordAfter(t.slice(m.index + m[0].length)).toLowerCase()))) }))
+  const same = said ? own.filter((x) => x.after.has(said.toLowerCase())) : []
+  if (same.length) return { entries: same.map((x) => x.e), length: post.indexOf(said) + said.length }
   // Without its unit ("120/80", "120 over 80") only when no lab test is named that the number could be taken for.
-  return own.has('') && !labUnit && !testNamed && !/%\s*$/.test(pre)
+  const bare = own.filter((x) => x.after.has(''))
+  return bare.length && !labUnit && !testNamed && !/%\s*$/.test(pre) ? { entries: bare.map((x) => x.e), length: 0 } : null
 }

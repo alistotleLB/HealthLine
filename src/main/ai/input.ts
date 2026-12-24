@@ -16,8 +16,9 @@ export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
 /** 2: values, ranges and history in the profile's display units (as on screen), printed values kept beside.
  *  3: changeFromPrevious carries the EFLM usual-variation verdict, as History shows it.
  *  4: each history names its own result (currentResultId), newerResultExists, corrected values under notCompared.
+ *  5: full collection times (collectedAt); every word of a sentence is known and proven (claim-binding.ts).
  *  A saved summary with another version is treated as outdated (saved.ts): raise it too when the checks change. */
-export const SUMMARY_INPUT_VERSION = 4
+export const SUMMARY_INPUT_VERSION = 5
 
 type Converted = { printedValue: number; printedUnit: string; ruleId: string; ruleVersion: number; source: string } | null
 
@@ -53,6 +54,8 @@ export interface InputPoint {
   resultId: string
   reportId: string
   collectedOn: string // yyyy-mm-dd
+  /** With the time of day: two results of one day have an order. */
+  collectedAt: string
   labName: string
   value: number
   comparator: Comparator | null
@@ -76,7 +79,7 @@ export interface InputTestHistory {
   /** Comparable confirmed results in this unit up to this report's date, oldest first; includes this report's result. */
   points: InputPoint[]
   /** Confirmed results of the same test the app could not compare (other unit without a verified rule). */
-  notCompared: { resultId: string; reportId: string; collectedOn: string; text: string; unit: string | null; reason: string }[]
+  notCompared: { resultId: string; reportId: string; collectedOn: string; collectedAt: string; text: string; unit: string | null; reason: string }[]
   calculated: {
     changeFromPrevious: {
       previousResultId: string
@@ -109,7 +112,7 @@ export interface SummaryInput {
   schema: typeof SUMMARY_INPUT_SCHEMA
   version: typeof SUMMARY_INPUT_VERSION
   person: { ageYears: number; sex: Sex }
-  report: { reportId: string; collectedOn: string; labName: string; fasting: boolean | null }
+  report: { reportId: string; collectedOn: string; collectedAt: string; labName: string; fasting: boolean | null }
   /** Confirmed reports cited by the history, oldest first. */
   reports: { reportId: string; collectedOn: string; labName: string }[]
   results: InputResult[]
@@ -177,7 +180,7 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
     if (r.value === null || !Number.isFinite(r.value)) continue
     const d = toDisplay(r, unit)
     if ('error' in d) {
-      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: workingText(r), unit: r.unit, reason: 'Different unit and no verified conversion rule.' })
+      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), collectedAt: r.collectedAt, text: workingText(r), unit: r.unit, reason: 'Different unit and no verified conversion rule.' })
       continue
     }
     convertible.push({ r, d })
@@ -188,13 +191,14 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
   for (const [i, { r, d }] of convertible.entries()) {
     if (segments[i] !== mine) {
       const reason = specimensDiffer(r.specimen, current.specimen) ? 'Different sample type.' : methodsDiffer(r.method, current.method) ? 'Different assay method.' : 'Before a change of method or sample type.'
-      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: workingText(r), unit: r.unit, reason })
+      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), collectedAt: r.collectedAt, text: workingText(r), unit: r.unit, reason })
       continue
     }
     points.push({
       resultId: r.id,
       reportId: r.reportId,
       collectedOn: day(r.collectedAt),
+      collectedAt: r.collectedAt,
       labName: r.labName,
       value: d.measure.value,
       comparator: d.measure.comparator,
@@ -339,7 +343,7 @@ export function buildSummaryInput(store: Store, profileId: string, reportId: str
     schema: SUMMARY_INPUT_SCHEMA,
     version: SUMMARY_INPUT_VERSION,
     person: { ageYears, sex: profile.sex },
-    report: { reportId, collectedOn: day(report.collectedAt), labName: report.labName, fasting: report.fasting },
+    report: { reportId, collectedOn: day(report.collectedAt), collectedAt: report.collectedAt, labName: report.labName, fasting: report.fasting },
     reports,
     results,
     history,

@@ -513,14 +513,24 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   the exact input. The answer schemas are unchanged: placeholders sit inside the sentence text. The rules for the
   model are `PLACEHOLDER_RULES`, part of every prompt. A sentence is dropped when:
   - a placeholder is unknown, has nothing to fill in, stands beside another test's name, or is followed by another unit;
-  - a typed number is not a date HealthLine gave, a count of the cited test (`Records.addCount`), the person's age, or
-    a dose or measurement of a cited timeline entry with its own unit (0-2 pass only as counts);
+  - a typed number is not a date HealthLine gave, a count of the test it is said of, the person's age, or a dose or
+    measurement of a cited timeline entry with its own unit;
   - its parts do not belong together (`claim-binding.ts`, second round of A18). The sentence is cut into clauses, each
     about one result: value, status, range and date must be that result's, in placeholders and in words. A range is
-    never the result; "latest", "now" and a present-tense "is" need the test's newest result (`Records.latestDay`;
-    `newerResultExists` and `latestResultOn` say when the input does not hold it), "first", "previous" and "highest"
-    theirs; "always" and "none" need every result. "Rose", "higher than" and `[change:ID]` must fit the two results
-    compared (`FactChange.from`). Anything it can't tie with certainty drops the sentence;
+    never the result; "latest", "now" and a present-tense "is" need the test's newest result by full collection time
+    (`Records.latestTime`; `newerResultExists` and `latestResultAt` say when the input does not hold it), "first",
+    "previous" and "highest" theirs. "Rose", "a fall", "higher than" and `[change:ID]` must fit the two results
+    compared (`FactChange.from`), and those must be in one comparison group (`Fact.group`, from History's segments);
+  - any word in it is not known (third round, 24 Dec 2026). The rule is turned round: it is not a list of forbidden
+    wording. `Binding` recognises each claim (status, direction, size, how often, count, date, comparison, "always",
+    "still", "both"), proves it from the records and ticks off its words (`used`). Every word left over must be in
+    `PLAIN`, words that claim nothing (`PLAIN_ENTRY` in a sentence about a timeline entry, `ASKING` inside "worth
+    asking your doctor about...", `QUESTION` in a doctor question ending in "?"). So "doubled", "slightly", "stable",
+    a test that is not in the input, a second unit or a diagnosis drops the sentence, and HealthLine's own wording is
+    used. To let a new wording through, add its check there; never add a claim word to `PLAIN`. Counts belong to the
+    test they are said of (`Records.counts`, `streaks`, `stretches`: "over 5 results and 29 months"), "always" and
+    "never" need every result (`Records.partial`: not all are here). `tests/unit/ai-claims.test.ts` puts the same
+    sentences through Ask, a summary, a review and a question: add a "dropped" and a "kept" case with each change;
   - it gives medical advice (`advice.ts` `givesAdvice`, audit A58), sentence by sentence, also softened ("you may want
     to stop", "it might help to") and also when it cites a result. "Ask your doctor about..." is let through. In a
     doctor question only a statement counts (`statesAdvice`): the question itself may be about stopping something.
@@ -528,21 +538,26 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   doctor (`stage5.ts findingRecords`: only that finding's evidence and counts; HealthLine's own wording repeated word
   for word passes) and Ask my records (`askRecords`). A result a placeholder points to is added to the evidence.
   A calculated value in a summary (`[value:egfr]`) cites the results it rests on.
-- `src/main/ai/guard.ts`: the older number guard, still used for "can't answer" sentences (against the question) and
-  the visit report's AI wording. Digits inside ids and keys never count (audit A57).
+- `src/main/ai/guard.ts`: the older number guard, still used for the visit report's AI wording. Digits inside ids and keys never count (audit A57).
 - A change smaller than the shown values can tell (5.6 and 5.6 mmol/L, exactly 1% apart) has amount 0 and its exact
   percentage: `[change:ID]` then says "rose by 1%", never "did not change" (audit A16).
 - In a report summary each history names its own result (`currentResultId`), and only that one gets its change and rate:
   a report can hold a test more than once (audit A16, A51).
 - Saved wording and versions (`saved.ts`): the saved input holds a schema and version. An output with another version
   than this HealthLine's was checked by older rules, so it counts as outdated everywhere, and the doctor's report uses
-  HealthLine's own sentence. Raise `SUMMARY_INPUT_VERSION`, `STAGE5_PROMPT_VERSION` and `ASK_PROMPT_VERSION` whenever
+  HealthLine's own sentence, and Latest says so too. Raise `SUMMARY_INPUT_VERSION`, `STAGE5_PROMPT_VERSION` and `ASK_PROMPT_VERSION` whenever
   the checks get stricter.
 - The lab's critical flags always open a report summary in HealthLine's own words (audit A56).
 - Stale data: doctor questions are not added when results changed while the model was writing (A59). Deleting a report
   deletes every saved AI output whose input, evidence or text holds one of its ids, and an answer being written
   meanwhile is not saved (`store.reportDeletions`, A60). Doctor questions the AI drafted from the deleted report or
-  result go too (`deleteAiDraftsUsing`); questions the person wrote or edited stay.
+  result go too (`deleteAiDraftsUsing`), each matched to its own finding (the key names its results), whatever the
+  row's status is now; questions the person wrote or edited stay. When a shared output is deleted, the part of the
+  draft questions that stay is kept (`partOf`), without anything of the deleted report.
+- Untouched AI draft questions (`services/questions.ts listQuestions`, read by the list and the doctor's report): the
+  draft is shown only while its output has this HealthLine's version and its finding still says what it said then
+  (`findingsNow`). Otherwise HealthLine's own question without values stands in its place, not marked as AI. The
+  stored draft is not changed, so it comes back if the results do.
 - After a failed call `ai.status()` keeps reporting it, but no screen blocks on it: `canTryAi`, `failureToShow` (A23).
 - The API key (`credentials.ts`): stored in Windows Credential Manager through a PowerShell call. The AI service
   wraps that store in `CachedCredentialStore` (audit A16): the first status check or call reads it once, and the
@@ -573,14 +588,11 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   one decimal below 1%; `changeInput`), which `[change:ID]` and `[change_from_first:ID]` write out. No change across a known change of method or sample type, and none for a bounded
   value ("<0.01"): the prompt then says HealthLine gives no change. Why: real-API run 2026-12-14, "how much has my LDL
   gone up?" got no number because the model rightly refuses to subtract.
-- "Can't answer" sentences (1.2.0, `checkAnswer`): may name the person's report dates and today written as dates
-  ("before 18 Jun 2024", "June 2024", "2024"; `withoutRecordDates` takes them out before the question-numbers check),
-  never another number. A sentence with action words (`ADVICE`: stop, take...) is replaced by `CANT_ADVISE`
-  ("HealthLine can describe your results, but this is a question for your doctor."), anything else that fails by
-  `CANT_ANSWER`. Besides a negation, the prompt's own shape for advice questions counts as a refusal (`REFERRAL`:
-  "HealthLine can describe the results, but this / whether ... is a question for the doctor"); a claim followed by
-  a referral does not. Whole report dates are taken out before bare years, so two reports in one year both work.
-  Known looseness kept: a refusal with any negation word passes (pre-1.2.0 rule).
+- "Can't answer" (`checkAnswer`): always one fixed sentence of HealthLine, never the model's, which has no result to be
+  checked against: `CANT_ADVISE` when the question or the model's sentence is about advice, a medicine or a diagnosis,
+  else `CANT_ANSWER`. Cited sentences that pass the checks may follow it.
+- Comparison groups and times in the Ask input (`ASK_PROMPT_VERSION` 7): `comparisonGroup` on each result when a test has
+  more than one (a known change of sample type or method), `collectedAt` when two results of a test share a day.
 - `src/main/services/questions.ts` + migration 11 `doctor_questions`: the ordered questions list; an AI draft
   becomes the person's text once edited.
 - Screens: `AskScreen.tsx` (`#/ask`, chat, conversation kept per profile while the app is open) and

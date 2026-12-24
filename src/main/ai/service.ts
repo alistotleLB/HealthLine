@@ -9,7 +9,7 @@ import { SUMMARY_OUTPUT_SCHEMA, SUMMARY_SYSTEM_PROMPT } from './prompt'
 import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, OLD_DEFAULT_MODELS, StandInProvider } from './providers'
 import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
 import { givesAdvice } from './advice'
-import { fillAndCheck, Records } from './result-tokens'
+import { fillAndCheck, Records, type Side } from './result-tokens'
 import { isCurrent } from './saved'
 import { createStage5, REPORT_DELETED } from './stage5-service'
 
@@ -57,6 +57,7 @@ function summaryRecords(input: unknown): Records {
   const o = (input ?? {}) as Json
   const rec = new Records()
   const report = (o.report ?? {}) as Json
+  const at = str(report.collectedAt)
   rec.addDay(report.collectedOn)
   for (const r of list(o.reports)) rec.addDay(r.collectedOn)
   rec.ageYears = num((o.person as Json | undefined)?.ageYears)
@@ -64,7 +65,7 @@ function summaryRecords(input: unknown): Records {
   for (const r of list(o.results)) {
     const test = str(r.testId) ?? str(r.testName) ?? ''
     if (r.newerResultExists === true) rec.newest.set(test, null)
-    rec.addName(r.testName, test)
+    rec.addName(r.testName, test, r.testId)
     rec.addName(r.reportedName, test)
     const range = str(r.refText)
     const unit = str(r.unit)
@@ -75,19 +76,40 @@ function summaryRecords(input: unknown): Records {
       range: range && unit && !/[\p{L}%]/u.test(range) ? `${range} ${unit}` : range,
       status: r.partlyOutside === 'above the lab range' ? 'partly high' : r.partlyOutside === 'below the lab range' ? 'partly low' : str(r.status),
       day: str(report.collectedOn),
+      at,
+      // Not comparable with anything until a history below says so.
+      group: `alone:${String(r.resultId)}`,
       flag: str(r.labFlag)
     })
+    const fact = rec.facts.get(String(r.resultId))
+    if (fact) rec.anchors.add(fact)
   }
   for (const h of list(o.history)) {
     const test = str(h.testId) ?? str(h.testName) ?? ''
     rec.addName(h.testName, test)
-    for (const p of [...list(h.points), ...list(h.notCompared)])
-      if (typeof p.resultId === 'string' && !rec.facts.has(p.resultId))
-        rec.addFact(p.resultId, { test, value: valueOf(p), unit: str(p.unit), range: null, status: str(p.status), day: str(p.collectedOn) })
+    const points = list(h.points)
+    // The results of one history can be compared with each other, and with no other (History's groups, segmentsOf).
+    const group = `with:${String(points[0]?.resultId)}`
+    for (const p of [...points, ...list(h.notCompared)]) {
+      const id = str(p.resultId)
+      if (id && !rec.facts.has(id)) rec.addFact(id, { test, value: valueOf(p), unit: str(p.unit), range: null, status: str(p.status), day: str(p.collectedOn), at: str(p.collectedAt), group: `alone:${id}` })
+    }
+    for (const p of points) {
+      const fact = rec.facts.get(String(p.resultId))
+      if (fact) fact.group = group
+    }
+    // Results that were not compared have no status here, so what holds for every result is not known.
+    if (list(h.notCompared).length) rec.partial.add(test)
     const calc = (h.calculated ?? {}) as Json
     const pattern = (calc.pattern ?? {}) as Json
-    for (const n of [list(h.points).length, pattern.n, pattern.months, pattern.monthsApart]) rec.addCount(test, n)
-    rec.addCount(test, calc.outOfRangeCount, 'out')
+    rec.addCount(test, points.length)
+    const status = (x: Side): number => points.filter((p) => (x === 'out' ? p.status === 'high' || p.status === 'low' : p.status === x)).length
+    for (const x of ['high', 'low', 'out', 'normal'] as const) rec.addCount(test, status(x), x)
+    rec.addStreaks(test)
+    rec.addMonths(test, pattern.months)
+    rec.addMonths(test, pattern.monthsApart)
+    if (pattern.sustained === true) rec.sustained.set(test, pattern.direction === 'rising' ? 1 : -1)
+    if (calc.onlyThisResultOutOfRange === true) rec.unusual.add(test)
     // The change and rate are those of the one result this history was worked out for, never of another row of the
     // same test on the report. Without its id (older input) only a test with a single row can have them.
     const rows = list(o.results).filter((r) => (str(r.testId) ?? str(r.testName) ?? '') === test)
@@ -97,23 +119,27 @@ function summaryRecords(input: unknown): Records {
     const change = calc.changeFromPrevious as Json | null | undefined
     const rate = (calc.rate ?? {}) as Json
     const by = num(change?.abs)
-    if (by !== null) fact.change = { by, percent: num(change?.pct), unit: str(change?.unit), from: str(change?.previousResultId) ?? undefined }
+    if (by !== null) fact.change = { by, percent: num(change?.pct), unit: str(change?.unit), from: str(change?.previousResultId) ?? undefined, beyond: ((change?.usualVariation as Json | null | undefined)?.beyondUsual as boolean | undefined) ?? null }
     const perYear = rate.status === 'ok' ? num(rate.perYear) : null
     if (perYear !== null) fact.rate = { perYear, unit: str(rate.unit) }
   }
+  // Without a history nothing is known of the test's other results ("always", "first").
+  const known = new Set(list(o.history).map((h) => str(h.testId) ?? str(h.testName) ?? ''))
+  for (const f of rec.facts.values()) if (!known.has(f.test)) rec.partial.add(f.test)
   for (const c of list(o.calculated)) {
     const basedOn = Array.isArray(c.basedOnResultIds) ? c.basedOnResultIds.filter((x): x is string => typeof x === 'string') : []
     // Its own "test", so a printed eGFR and the calculated one are never taken for each other.
     const test = `calculated:${String(c.id)}`
-    rec.addName(c.name, test)
+    rec.addName(c.name, test, c.id)
+    rec.partial.add(test)
     if (c.newerResultExists === true) rec.newest.set(test, null)
     if (str(c.formula)) rec.fixedTexts.add(c.formula as string)
-    if (typeof c.id === 'string' && !rec.facts.has(c.id)) rec.addFact(c.id, { test, value: valueOf(c), unit: str(c.unit), range: null, status: null, day: str(report.collectedOn), basedOn })
+    if (typeof c.id === 'string' && !rec.facts.has(c.id)) rec.addFact(c.id, { test, value: valueOf(c), unit: str(c.unit), range: null, status: null, day: str(report.collectedOn), at, basedOn })
   }
   return rec
 }
 
-/** Keeps only sentences whose every cited id is in the input, whose placeholders, numbers and statuses hold for what
+/** Keeps only sentences whose every cited id is in the input, whose every claim holds for what
  *  they cite, and that give no advice (audit A58). Sentences without evidence are dropped. */
 export function checkClaims(json: unknown, validIds: Set<string>, input: unknown): Claim[] {
   const rec = summaryRecords(input)

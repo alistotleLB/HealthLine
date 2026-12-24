@@ -16,6 +16,7 @@ import type {
   ResultRow,
   TestDef
 } from '../../shared/types'
+import { isCurrent } from '../ai/saved'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
 import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, reportedStatus, resultInterval, segmentsOf, shownChange, toDisplay, type Displayed } from './history'
 import { withLab } from './labs'
@@ -183,7 +184,7 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
   const labRows = rows.filter((r) => !r.calculated)
   const ai = store.latestAiOutput(profileId, 'report_summary', latest.id)
   const aiSummary: AiSummary | null = ai
-    ? { id: ai.id, text: ai.text, model: ai.model, createdAt: ai.createdAt, outdated: ai.outdated, evidence: ai.evidence }
+    ? { id: ai.id, text: ai.text, model: ai.model, createdAt: ai.createdAt, outdated: ai.outdated || !isCurrent(ai), evidence: ai.evidence }
     : null
 
   // Hand-entered results collected on or after the shown report's day, newest first.
