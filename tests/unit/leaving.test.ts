@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { notHereText } from '../../src/renderer/src/lib/format'
-import { leaveOrAsk, manualHasTyped } from '../../src/renderer/src/lib/leaving'
+import { ANSWER_MS, CloseGuard, mayCloseNow } from '../../src/main/close-guard'
+import { answerClosing, leaveOrAsk, manualHasTyped } from '../../src/renderer/src/lib/leaving'
 import { registerUnsavedWork } from '../../src/renderer/src/lib/updates'
 
 let off: (() => void) | null = null
@@ -53,6 +54,71 @@ describe('leaving with unsaved work', () => {
     const header = readFileSync(join(process.cwd(), 'src/renderer/src/components/Header.tsx'), 'utf8')
     const links = header.match(/<a\s[^>]*>/g) ?? []
     expect(links).toHaveLength(2)
+  })
+})
+
+describe('closing the window (audit A22)', () => {
+  const setup = () => {
+    vi.useFakeTimers()
+    const win = { crashed: vi.fn(() => false), ask: vi.fn(), close: vi.fn(), force: vi.fn() }
+    const guard = new CloseGuard(win)
+    guard.listen(true)
+    return { win, guard }
+  }
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('closes at once only when there is no page to ask, or the answer is known', () => {
+    const asks = { listening: true, crashed: false, settled: false }
+    expect(mayCloseNow(asks)).toBe(false)
+    expect(mayCloseNow({ ...asks, listening: false })).toBe(true)
+    expect(mayCloseNow({ ...asks, crashed: true })).toBe(true)
+    expect(mayCloseNow({ ...asks, settled: true })).toBe(true)
+  })
+
+  it('typed results keep the window open until the person chooses to leave', () => {
+    const { win, guard } = setup()
+    off = registerUnsavedWork(() => true)
+    let discard: () => void = () => {}
+    win.ask.mockImplementation(() => answerClosing((go) => leaveOrAsk(go, (p) => (discard = p)), (a) => guard.answer(a)))
+    expect(guard.closing()).toBe(false)
+    vi.advanceTimersByTime(ANSWER_MS * 10) // the person may take their time
+    expect(win.close).not.toHaveBeenCalled()
+    expect(win.force).not.toHaveBeenCalled()
+    expect(guard.closing()).toBe(false) // X again: still asked
+    discard()
+    expect(win.close).toHaveBeenCalledOnce()
+    expect(guard.closing()).toBe(true)
+  })
+
+  it('with nothing typed it closes straight away', () => {
+    const { win, guard } = setup()
+    win.ask.mockImplementation(() => answerClosing((go) => leaveOrAsk(go, () => {}), (a) => guard.answer(a)))
+    guard.closing()
+    expect(win.close).toHaveBeenCalledOnce()
+  })
+
+  it('a page that does not answer, or goes away while asked, never keeps it open', () => {
+    const { win, guard } = setup()
+    guard.closing()
+    guard.listen(false)
+    vi.advanceTimersByTime(ANSWER_MS)
+    expect(win.force).toHaveBeenCalledOnce()
+  })
+
+  it('quitting for an update or a shutdown is not held up', () => {
+    const { win, guard } = setup()
+    guard.settle()
+    expect(guard.closing()).toBe(true)
+    expect(win.ask).not.toHaveBeenCalled()
+  })
+
+  it('the window and the screen are wired to it', () => {
+    const main = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+    expect(main).toContain('guardClosing(win)')
+    const app = readFileSync(join(process.cwd(), 'src/renderer/src/App.tsx'), 'utf8')
+    expect(app).toMatch(/onCloseAsked\(\(\) => answerClosing\(leave,/)
   })
 })
 

@@ -13,7 +13,7 @@ import { errorText } from './lib/errors'
 import { loadActive } from './lib/loadActive'
 import { useTurns } from './lib/turns'
 import { fmtDate, plural } from './lib/format'
-import { leaveOrAsk } from './lib/leaving'
+import { answerClosing, leaveOrAsk } from './lib/leaving'
 import { hasUnsavedWork } from './lib/updates'
 import { HistoryScreen } from './screens/HistoryScreen'
 import { AllResultsScreen } from './screens/AllResultsScreen'
@@ -134,6 +134,20 @@ export function App() {
   const [leaving, setLeaving] = useState<{ proceed: () => void } | null>(null)
   /** Every way off a screen goes through here, so results typed in Add by hand are never dropped without asking. */
   const leave = useCallback((proceed: () => void): boolean => leaveOrAsk(proceed, (p) => setLeaving({ proceed: p })), [])
+  // Closing the window (X, Alt+F4) asks the same question.
+  useEffect(() => {
+    let alive = true
+    let off: (() => void) | null = null
+    void getApi()
+      .then((api) => {
+        if (alive) off = api.app.onCloseAsked(() => answerClosing(leave, (a) => void api.app.answerClose(a)))
+      })
+      .catch(() => undefined) // no link to the data: nothing can be typed, and the window closes without asking
+    return () => {
+      alive = false
+      off?.()
+    }
+  }, [leave])
   const introAsked = useRef(false)
   // "Delete profile…": the profile asked about, and whether the delete is running.
   const [deleting, setDeleting] = useState<{ profile: Profile; busy: boolean; error: string | null } | null>(null)

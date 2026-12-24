@@ -68,6 +68,10 @@ export interface HealthlineApi {
     tourDone(): Promise<void>
     /** Opens the app's GitHub page in the browser. */
     openHomepage(): Promise<void>
+    /** The window is being closed: answer with answerClose at once, or it closes after a few seconds. Returns an unsubscribe function. */
+    onCloseAsked(listener: () => void): () => void
+    /** 'close' lets the window go; 'asking' keeps it open while the screen asks the person first. */
+    answerClose(answer: 'close' | 'asking'): Promise<void>
   }
   /** Updates through GitHub Releases. Checked on start; downloads in the background; installs only on "Restart to update". */
   updates: {
@@ -288,6 +292,11 @@ export const IPC = {
   appIntro: 'app:intro',
   appTourDone: 'app:tourDone',
   appOpenHomepage: 'app:openHomepage',
+  /** main -> renderer: the window is being closed. */
+  appCloseAsked: 'app:closeAsked',
+  /** These two are registered per window (main/index.ts), not in ipc.ts. */
+  appCloseListening: 'app:closeListening',
+  appAnswerClose: 'app:answerClose',
   updatesState: 'updates:state',
   updatesCheck: 'updates:check',
   updatesRestart: 'updates:restart',

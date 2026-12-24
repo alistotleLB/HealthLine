@@ -651,7 +651,9 @@ export function createDevFixtureApi(): HealthlineApi {
       changelog: async () => [{ version: '0.1.0', items: ['Preview: invented sample data.'] }],
       intro: async () => ({ show: 'none', whatsNew: [] }),
       tourDone: async () => undefined,
-      openHomepage: async () => undefined
+      openHomepage: async () => undefined,
+      onCloseAsked: () => () => undefined,
+      answerClose: async () => undefined
     },
     updates: {
       state: async () => ({ state: 'unsupported', reason: 'dev' }),
