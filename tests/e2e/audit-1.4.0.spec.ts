@@ -87,6 +87,10 @@ test('audit 1.4.0: method and sample, same report or not, and leaving Add by han
     await page.getByRole('textbox', { name: 'Method' }).fill('CLIA')
     await page.getByRole('textbox', { name: 'Method' }).press('Enter')
     await expect(page.getByRole('button', { name: 'Method: CLIA · Sample: Serum' })).toBeVisible()
+    // A row without either offers to add them once it is selected.
+    await page.locator('table.review-table tbody tr').filter({ hasText: 'Hemoglobin' }).locator('[data-field="value"]').click()
+    await expect(page.getByRole('button', { name: 'Add method or sample' })).toHaveCount(1)
+    await shot('review-add-method')
     await page.evaluate(async (id) => {
       const v = await window.healthline.review.get(id)
       await window.healthline.review.accept(id, v.rows.map((r) => r.resultId))
@@ -127,11 +131,26 @@ test('audit 1.4.0: method and sample, same report or not, and leaving Add by han
     await expect(leave).toBeVisible()
     await leave.getByRole('button', { name: 'Keep typing' }).click()
     await expect(value).toHaveValue('Cedar Test Laboratory')
+    // Closing the window with typed values asks the same question; "Keep typing" keeps the window and the text.
+    const closeWindow = (): Promise<void> => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close())
+    await closeWindow()
+    await expect(leave).toBeVisible()
+    await shot('manual-close')
+    await leave.getByRole('button', { name: 'Keep typing' }).click()
+    await expect(value).toHaveValue('Cedar Test Laboratory')
     await page.getByRole('banner').getByRole('button', { name: 'Timeline' }).or(page.getByRole('banner').getByRole('link', { name: 'Timeline' })).click()
     await expect(leave).toBeVisible()
     await shot('manual-leave')
     await leave.getByRole('button', { name: 'Leave and discard' }).click()
     await expect(page.locator('main h1')).toContainText('Timeline')
+    await page.evaluate(() => (window.location.hash = '#/visit'))
+    await expect(page.locator('main h1')).toBeVisible()
+    await page.waitForTimeout(600)
+    await shot('visit')
+    // Nothing typed: the window closes at once.
+    const closed = page.waitForEvent('close', { timeout: 2500 })
+    await closeWindow().catch(() => undefined)
+    await closed
     expect(errors).toEqual([])
   } finally {
     await app.close()
