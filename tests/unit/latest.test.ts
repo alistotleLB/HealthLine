@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
+import { buildTestHistory } from '../../src/main/services/history'
 import { buildLatest } from '../../src/main/services/latest'
 import { addManualReport } from '../../src/main/services/manual'
 import type { LatestView, ResultRow } from '../../src/shared/types'
@@ -214,11 +215,11 @@ describe('only confirmed data feeds calculations', () => {
     const res = buildLatest(store, profile.id)
     if (res.kind !== 'report') throw new Error('expected report')
     const d = row(res.view, 'vitamin-d')
-    // The LC-MS/MS result is left out; the unrecorded-method result stays.
-    expect(d.history.map((h) => h.measure.value)).toEqual([20, 25])
-    expect(d.previous?.measure.value).toBe(20)
-    expect(d.change?.abs).toBe(5)
-    expect(d.sameLabAndMethod).toBe(false)
+    // As on History: the known change of method starts a new group, so nothing before it is compared (audit A51).
+    expect(d.history.map((h) => h.measure.value)).toEqual([25])
+    expect(d.previous).toBeNull()
+    expect(d.change).toBeNull()
+    expect(buildTestHistory(store, profile.id, 'vitamin-d').points.map((p) => p.change?.abs ?? null)).toEqual([null, 10, null])
   })
 
   it('the same method (case and spaces aside) stays comparable and is reported as the same method', () => {

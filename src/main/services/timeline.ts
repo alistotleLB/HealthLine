@@ -13,12 +13,12 @@ import type {
   TimelineReport,
   TimelineView
 } from '../../shared/types'
-import { rangeStatus } from '../../core/calc'
+import { outsideWords } from '../../core/format'
 import { sampleLabel } from '../../core/sample'
 import { addDays, dayOf, fmtDay, fmtDayRange, isDay, localToday, monthEnd, monthStart } from '../../core/days'
 import { checkMeasurement, isMeasurementKind, MEASUREMENTS, measurementText } from '../../core/measurements'
 import type { Store } from '../db/store'
-import { measureOf, refOf } from './history'
+import { reportedStatus, resultInterval } from './history'
 
 /** Overridable for tests: HEALTHLINE_TODAY=yyyy-mm-dd. */
 export function today(): string {
@@ -29,29 +29,28 @@ export function today(): string {
 // ---------- reading ----------
 
 function reportsOf(store: Store, profileId: string): TimelineReport[] {
-  const byReport = new Map<string, { results: number; high: number; low: number }>()
+  const none = { results: 0, high: 0, low: 0, partlyHigh: 0, partlyLow: 0 }
+  const byReport = new Map<string, typeof none>()
   for (const r of store.confirmedResults(profileId)) {
-    const c = byReport.get(r.reportId) ?? { results: 0, high: 0, low: 0 }
+    const c = byReport.get(r.reportId) ?? { ...none }
     c.results++
-    const m = measureOf(r)
-    if (m) {
-      const s = rangeStatus(m.value, m.comparator, refOf(r))
-      if (s === 'high') c.high++
-      else if (s === 'low') c.low++
-    }
+    // The same status as every screen, results printed as a range ("4 - 6") included (audit A49).
+    const s = reportedStatus(r)
+    const partly = resultInterval(r)?.partly
+    if (s === 'high') c.high++
+    else if (s === 'low') c.low++
+    else if (partly === 'above') c.partlyHigh++
+    else if (partly === 'below') c.partlyLow++
     byReport.set(r.reportId, c)
   }
   return store
     .listReports(profileId, 'confirmed')
-    .map((rep) => ({ reportId: rep.id, date: dayOf(rep.collectedAt), labName: rep.labName, samples: store.reportSamples(rep.id), ...(byReport.get(rep.id) ?? { results: 0, high: 0, low: 0 }) }))
+    .map((rep) => ({ reportId: rep.id, date: dayOf(rep.collectedAt), labName: rep.labName, samples: store.reportSamples(rep.id), ...(byReport.get(rep.id) ?? none) }))
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
 }
 
 function alarmWords(r: TimelineReport): string | null {
-  const parts: string[] = []
-  if (r.high) parts.push(`${r.high} high`)
-  if (r.low) parts.push(`${r.low} low`)
-  return parts.length ? parts.join(', ') : null
+  return outsideWords(r).join(', ') || null
 }
 
 function doseText(dose: string, frequency: string | null): string {

@@ -3,7 +3,7 @@ import { findAll, findingsFor, type Series, type SeriesPoint } from '../../src/c
 import type { RangeStatus } from '../../src/shared/types'
 
 function pts(rows: [string, number, RangeStatus, number?][]): SeriesPoint[] {
-  return rows.map(([date, value, status, segment], i) => ({ id: `r${i + 1}`, date, value, comparator: null, status, segment: segment ?? 0 }))
+  return rows.map(([date, value, status, segment], i) => ({ id: `r${i + 1}`, reportId: `rep${i + 1}`, date, value, comparator: null, status, segment: segment ?? 0 }))
 }
 
 const series = (testId: string, unit: string, points: SeriesPoint[], variationId = testId): Series => ({ testId, variationId, unit, points })
@@ -21,7 +21,7 @@ describe('findings: repeated out of range', () => {
     const r = f.find((x) => x.kind === 'repeated_out_of_range')!
     expect(r.direction).toBe('high')
     expect(r.resultIds).toEqual(['r2', 'r3', 'r4'])
-    expect(r.outOfRange).toEqual({ count: 3, inARowToLatest: 3, total: 4 })
+    expect(r.outOfRange).toEqual({ count: 3, inARowToLatest: 3, total: 4, latest: 'high', newerNotCounted: false })
     expect(r.n).toBe(3)
     expect(r.months).toBe(20)
   })
@@ -33,7 +33,7 @@ describe('findings: repeated out of range', () => {
       ['2026-11-28', 34, 'normal']
     ])))
     const r = f.find((x) => x.kind === 'repeated_out_of_range')!
-    expect(r.outOfRange?.inARowToLatest).toBe(0)
+    expect(r.outOfRange).toMatchObject({ inARowToLatest: 0, latest: 'normal' })
     expect(r.resultIds).toEqual(['r1', 'r2', 'r3'])
   })
 
@@ -117,7 +117,7 @@ describe('findings: sustained change', () => {
       ['2025-01-01', 84, 'normal'],
       ['2025-07-01', 61, 'normal']
     ])
-    p.push({ id: 'b', date: '2026-01-01', value: 400, comparator: '>', status: 'normal', segment: 0 })
+    p.push({ id: 'b', reportId: 'repb', date: '2026-01-01', value: 400, comparator: '>', status: 'normal', segment: 0 })
     const s = findingsFor(series('ferritin', 'ng/mL', p)).find((x) => x.kind === 'sustained_change')!
     expect(s.resultIds).not.toContain('b')
   })

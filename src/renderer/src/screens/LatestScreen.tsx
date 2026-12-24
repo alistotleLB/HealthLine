@@ -9,6 +9,7 @@ import { SideColumn } from '../components/SideColumn'
 import { StatusPill } from '../components/StatusPill'
 import { TestIcon } from '../components/TestIcon'
 import { fmtDate, unitLabel } from '../lib/format'
+import { latestIsStale } from '../lib/latestStale'
 
 /** Hand-entered results newer than the shown lab report (Ali, N-013): listed, never made the latest report. */
 function AddedByHand({ items, onOpen }: { items: HandResult[]; onOpen: (testId: string) => void }) {
@@ -77,6 +78,10 @@ export function LatestScreen({
   const loadedOn = useRef(localToday())
   const reload = useRef(onUnitChanged)
   reload.current = onUnitChanged
+  // A unit changed on a test's history while Latest was closed (audit A52).
+  useEffect(() => {
+    if (latestIsStale()) void reload.current()
+  }, [])
   useEffect(() => {
     loadedOn.current = localToday()
   }, [view])

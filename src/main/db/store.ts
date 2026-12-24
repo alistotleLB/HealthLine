@@ -761,11 +761,13 @@ export class Store {
     })
   }
 
-  /** Removes own tests no result uses any more (their report was discarded or the row removed). */
+  /** Removes own tests no result uses any more (their report was discarded or the row removed), with the personal
+   *  target set for them: a later own test can get the same id and would take the target over (audit A54). */
   pruneOwnTests(): void {
     this.db.exec(`DELETE FROM tests WHERE origin = 'own'
       AND id NOT IN (SELECT test_id FROM results WHERE test_id IS NOT NULL)
       AND id NOT IN (SELECT test_id FROM retest_reminders)`)
+    this.db.exec("DELETE FROM personal_targets WHERE test_id LIKE 'own-%' AND test_id NOT IN (SELECT id FROM tests)")
   }
 
   // ---------- lab names (N-020) ----------

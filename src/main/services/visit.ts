@@ -7,6 +7,7 @@ import type { HistoryFinding, VisitData, VisitFinding, VisitMedicineChange, Visi
 import type { Store } from '../db/store'
 import { historyReview } from '../ai/stage5-service'
 import { allowedNumbers, numbersAllowed } from '../ai/guard'
+import { isCriticalFlag } from '../ai/input'
 import { unitLabel } from '../../core/format'
 import { reportedStatus, resultInterval } from './history'
 import { listQuestions } from './questions'
@@ -50,6 +51,7 @@ export function buildVisitData(store: Store, profileId: string, day: string = to
           status: reportedStatus(r), // as reported, never from the rounded conversion
           ownUnit: d ? d.ownUnit : false,
           labFlag: r.labFlag?.trim() || null,
+          critical: isCriticalFlag(r.labFlag),
           printedRange: !ref && r.refText?.trim() ? [r.refText.trim(), unitLabel(r.unit ?? '')].join(' ').trim() : null
         }
       })

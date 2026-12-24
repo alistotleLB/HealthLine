@@ -1,5 +1,6 @@
 import type { Comparator, RangeStatus, RefRange } from '../shared/types'
 import { concernEdges, concernZones, zoneStops, type ZoneStop } from './concern'
+import { limitWords } from './format'
 
 /**
  * Geometry for the "position in range" ruler. All positions are fractions 0..1 of the track.
@@ -37,9 +38,8 @@ function fmt(n: number): string {
 function rangeWords(ref: RefRange | null): string | null {
   if (!ref) return null
   if (ref.low !== null && ref.high !== null) return `the lab range ${fmt(ref.low)} to ${fmt(ref.high)}`
-  if (ref.high !== null) return `the lab range of below ${fmt(ref.high)}`
-  if (ref.low !== null) return `the lab range of above ${fmt(ref.low)}`
-  return null
+  const limit = limitWords(ref)
+  return limit && `the lab range of ${limit}`
 }
 
 function buildLabel(value: number, comparator: Comparator | null, unit: string, ref: RefRange | null, status: RangeStatus): string {

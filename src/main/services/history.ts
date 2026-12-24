@@ -5,9 +5,10 @@ import { changeBetween, rangeStatus, robustTrend } from '../../core/calc'
 import { intervalOf, intervalStatus } from '../../core/interval'
 import { DERIVED } from '../../core/derived'
 import { convertMeasure, convertRange, normaliseUnit, unitChoices } from '../../core/units'
-import type { ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RangeStatus, RefRange, ResultInterval, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
-import { CALC_PREFIX, deriveAll, isDerivedId, type DerivedResult } from './derived'
+import type { ChangeVerdictInfo, ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RangeStatus, RefRange, ResultInterval, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
+import { calcUnit, CALC_PREFIX, derivedOf, isDerivedId, type DerivedResult } from './derived'
 import { unusualOf, verdictInfo } from './insight'
+import { changeVerdict, judgeUnit, type ChangeVerdict } from '../../core/variation'
 import type { StoredResult, Store } from '../db/store'
 
 /** Decimal places in the value as printed ("2.10" -> 2, "5,6" -> 1). Null when the text does not clearly match the value. */
@@ -84,6 +85,53 @@ export function exactValue(r: StoredResult, unit: string): number | null {
   return 'error' in c ? null : c.measure.value
 }
 
+/**
+ * The percentage and usual-variation verdict of a change, from the results as reported: unrounded, and judged in the
+ * test's one fixed unit, so the unit shown never changes them. Latest, History, Compare and the AI input all use this
+ * (audit A15, A16). pct is null when an exact comparison is not possible; verdict when no published variation applies.
+ */
+export function exactChange(previous: StoredResult, current: StoredResult, unit: string): { pct: number | null; verdict: ChangeVerdict | null; judgedIn: string | null } {
+  const a = exactValue(previous, unit)
+  const b = exactValue(current, unit)
+  if (a === null || b === null || !current.testId) return { pct: a === null || b === null ? null : changeBetween(b, a).pct, verdict: null, judgedIn: null }
+  const ju = judgeUnit(current.testId, unit)
+  const ja = exactValue(previous, ju)
+  const jb = exactValue(current, ju)
+  return { pct: changeBetween(b, a).pct, verdict: ja === null || jb === null ? null : changeVerdict(current.testId, ju, ja, jb), judgedIn: canon(ju) === canon(unit) ? null : ju }
+}
+
+/**
+ * A change as the screens show it: the amount between the two values shown, the exact percentage, and the verdict in
+ * words (testName null: a calculated value, which gets none). Null for results printed with < or >.
+ */
+export function shownChange(previous: { r: StoredResult; measure: Measure }, current: { r: StoredResult; measure: Measure }, testName: string | null): { change: { abs: number; pct: number | null } | null; verdict: ChangeVerdictInfo | null } {
+  if (previous.measure.comparator !== null || current.measure.comparator !== null) return { change: null, verdict: null }
+  const c = changeBetween(current.measure.value, previous.measure.value)
+  const x = exactChange(previous.r, current.r, current.measure.unit)
+  return {
+    change: { abs: Number(c.abs.toFixed(Math.max(places(current.measure.value), places(previous.measure.value)))), pct: x.pct ?? c.pct },
+    verdict: testName !== null && x.verdict ? verdictInfo(testName, x.verdict, x.judgedIn) : null
+  }
+}
+
+/**
+ * Which results of one test (oldest first) can be compared: a known change of method or sample type starts a new
+ * group; one that is not recorded never does. Every screen and the AI input group with this (audit A51).
+ */
+export function segmentsOf(results: { method?: string | null; specimen?: string | null }[]): number[] {
+  let segment = 0
+  let method: string | null = null
+  let specimen: string | null = null
+  return results.map((r) => {
+    const m = methodKey(r.method)
+    const sp = methodKey(r.specimen)
+    if ((m && method && m !== method) || (sp && specimen && sp !== specimen)) segment += 1
+    if (m) method = m
+    if (sp) specimen = sp
+    return segment
+  })
+}
+
 /** The unit a test is shown in for a profile: the saved choice, else the test's default unit. */
 export function displayUnitOf(store: Store, profileId: string, test: Pick<TestDef, 'id' | 'defaultUnit'>, saved?: Map<string, string>): string | null {
   const chosen = saved ? (saved.get(test.id) ?? null) : store.getDisplayUnit(profileId, test.id)
@@ -99,12 +147,12 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
   const test = store.getTest(calcOf ?? testId)
   if (!test) throw new Error('That test is not in the catalogue.')
 
-  const derived = calcOf ? deriveAll(store.confirmedResults(profileId), profile).filter((d) => d.testId === calcOf) : null
+  const derived = calcOf ? derivedOf(store, profile).filter((d) => d.testId === calcOf) : null
   const results = derived ?? store.confirmedResults(profileId, testId)
   const corrected = store.correctedResultIds(profileId)
   const units = [...new Set(results.filter((r) => r.value !== null && r.unit).map((r) => r.unit as string))]
   const displayUnit = calcOf
-    ? (store.getDisplayUnit(profileId, testId) ?? units[units.length - 1] ?? null)
+    ? calcUnit(store.getDisplayUnit(profileId, testId), derived ?? [])
     : (displayUnitOf(store, profileId, test) ?? units[units.length - 1] ?? null)
   const choices = unitChoices(test.id, [...(test.defaultUnit ? [test.defaultUnit] : []), ...units])
 
@@ -141,15 +189,14 @@ export function buildTestHistory(store: Store, profileId: string, testId: string
     points.push({
       ...base,
       measure: shown.measure,
+      exact: exactValue(r, shown.measure.unit),
       ref: shown.ref,
       status: reportedStatus(r),
       conversion: shown.conversion
     })
   }
 
-  const exactById = new Map<string, number | null>()
-  for (const r of results) if (displayUnit) exactById.set(r.id, exactValue(r, displayUnit))
-  const comparability = annotate(points, calcOf ? null : test.id, test.name, exactById)
+  const comparability = annotate(points, calcOf ? null : test.name, new Map(results.map((r) => [r.id, r])))
   const numeric = points.filter((p) => p.measure !== null)
   return {
     profile,
@@ -182,43 +229,22 @@ const methodKey = (m: string | null | undefined): string | null => ((m ?? '').tr
  * measurements stay disconnected), then adds each point's change from the previous point of its segment, the
  * variation verdict and an unusual-value check against its segment. Returns plain comparability notes.
  */
-function annotate(points: HistoryPointDetail[], verdictTestId: string | null, testName: string, exactById: Map<string, number | null>): string[] {
-  let segment = 0
-  let method: string | null = null
-  let specimen: string | null = null
+function annotate(points: HistoryPointDetail[], verdictName: string | null, results: Map<string, StoredResult>): string[] {
   const numeric = points.filter((p) => p.measure !== null)
-  for (const p of numeric) {
-    const m = methodKey(p.method)
-    const sp = methodKey(p.specimen)
-    if ((m && method && m !== method) || (sp && specimen && sp !== specimen)) segment += 1
-    if (m) method = m
-    if (sp) specimen = sp
-    p.segment = segment
-  }
+  const segments = segmentsOf(numeric)
+  numeric.forEach((p, i) => (p.segment = segments[i]))
   for (const p of points) if (p.measure === null) p.segment = -1
   for (let i = 0; i < numeric.length; i++) {
     const p = numeric[i]
     const prev = i > 0 && numeric[i - 1].segment === p.segment ? numeric[i - 1] : null
     const same = numeric.filter((q) => q.segment === p.segment)
     p.unusual = unusualOf({ id: p.resultId, measure: p.measure }, same.map((q) => ({ id: q.resultId, measure: q.measure })))
-    if (prev && prev.measure!.comparator === null && p.measure!.comparator === null) {
-      const c = changeBetween(p.measure!.value, prev.measure!.value)
-      // The percentage and verdict use exact values, so the display unit never changes a verdict.
-      const xp = exactById.get(p.resultId)
-      const xq = exactById.get(prev.resultId)
-      const exact = xp != null && xq != null ? changeBetween(xp, xq) : null
-      p.change = { abs: Number(c.abs.toFixed(Math.max(places(p.measure!.value), places(prev.measure!.value)))), pct: exact ? exact.pct : c.pct }
-      p.verdict =
-        verdictTestId && xp != null && xq != null
-          ? verdictInfo(verdictTestId, testName, p.measure!.unit, { ...prev.measure!, value: xq }, { ...p.measure!, value: xp })
-          : null
-    } else {
-      p.change = null
-      p.verdict = null
-    }
+    const c = prev ? shownChange({ r: results.get(prev.resultId)!, measure: prev.measure! }, { r: results.get(p.resultId)!, measure: p.measure! }, verdictName) : null
+    p.change = c?.change ?? null
+    p.verdict = c?.verdict ?? null
   }
   const notes: string[] = []
-  if (segment > 0) notes.push('Some results use a different method or sample type, so they are not joined to the line and the rate uses only the latest group.')
+  if ((segments.at(-1) ?? 0) > 0) notes.push('Some results use a different method or sample type, so they are not joined to the line and the rate uses only the latest group.')
   return notes
 }
 
@@ -261,7 +287,12 @@ export function setTarget(store: Store, profileId: unknown, testId: unknown, tar
   if (low !== null && high !== null && low > high) throw new Error('The lower limit must not be above the upper limit.')
   if (typeof t.unit !== 'string' || !t.unit.trim()) throw new Error('The target needs a unit.')
   const note = typeof t.note === 'string' && t.note.trim() ? t.note.trim().slice(0, 200) : null
-  store.setTarget(profileId, testId, { low, high, unit: t.unit.trim(), note })
+  // The limits come back as shown, rounded in the display unit. When they were not changed, the stored ones stay:
+  // editing only the note must not turn 100 mg/dL into 5.6 mmol/L and then 101 (audit A47).
+  const stored = store.getTarget(profileId, testId)
+  const shown = buildTestHistory(store, profileId, testId).target
+  const same = stored && shown && shown.low === low && shown.high === high && canon(shown.unit) === canon(t.unit)
+  store.setTarget(profileId, testId, same ? { low: stored.low, high: stored.high, unit: stored.unit, note } : { low, high, unit: t.unit.trim(), note })
   return buildTestHistory(store, profileId, testId)
 }
 
@@ -294,14 +325,15 @@ export function setDisplayUnit(store: Store, profileId: unknown, testId: unknown
   const test = store.getTest(calcOf ?? testId)
   if (!test) throw new Error('That test is not in the catalogue.')
   if (unit === null) return store.setDisplayUnit(profileId, testId, null)
-  const results = calcOf ? deriveAll(store.confirmedResults(profileId), profile).filter((d) => d.testId === calcOf) : store.confirmedResults(profileId, testId)
+  const derived = calcOf ? derivedOf(store, profile).filter((d) => d.testId === calcOf) : null
+  const results = derived ?? store.confirmedResults(profileId, testId)
   const units = [...new Set(results.filter((r) => r.value !== null && r.unit).map((r) => r.unit as string))]
   const choices = unitChoices(test.id, [...(test.defaultUnit ? [test.defaultUnit] : []), ...units])
   const wanted = normaliseUnit(unit) ?? unit
   const match = choices.find((c) => canon(c) === canon(wanted))
   if (!match) throw new Error(`${test.name} cannot be shown in ${unit} by a verified rule.`)
   // A calculated series shown in its formula's own unit needs no stored choice (and keeps that unit's spelling).
-  const own = calcOf ? units[units.length - 1] : null
+  const own = derived ? calcUnit(null, derived) : null
   if (own && canon(own) === canon(match)) return store.setDisplayUnit(profileId, testId, null)
   store.setDisplayUnit(profileId, testId, match)
 }

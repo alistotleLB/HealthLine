@@ -1,6 +1,7 @@
 // Unit spelling and conversion. Pure functions; the rule table lives in conversion-rules.ts.
 // Canonical spellings are UCUM-compatible (e.g. "umol/L", "10*3/uL", "m[IU]/L"), matching the catalogue's defaultUnit.
 import type { ConversionInfo, Measure, RefRange } from '../shared/types'
+import { refStrictness } from './calc'
 import {
   CREATININE_RATIO_RULES,
   ENZYME_IU_RULE,
@@ -505,19 +506,9 @@ function printedDecimals(text: string, bound: number, index: number): number {
   return pick(tokens[index]) ?? tokens.map((t) => pick(t)).find((d) => d !== null) ?? decimalsOfNumber(bound)
 }
 
-function opBelow(text: string): string {
-  const s = text.trim().toLowerCase()
-  return /^(<=|=<|≤|⩽|up\s*to)/.test(s) || /ou\s+égal/.test(s) ? '≤' : '<'
-}
-
-function opAbove(text: string): string {
-  const s = text.trim().toLowerCase()
-  return /^(>=|=>|≥|⩾)/.test(s) || /ou\s+égal/.test(s) ? '≥' : '>'
-}
-
 /**
  * Convert a reference range. Open ends stay open; the text is rebuilt in the new unit
- * ("70 - 100" -> "3.9 - 5.6", "< 200" -> "< 5.17", "≤ 5.7" keeps "≤"), so strictness reads the same afterwards.
+ * ("70 - 100" -> "3.9 - 5.6", "< 200" -> "< 5.17", "≤ 5.7" and "up to 5.7" give "≤"), so strictness reads the same afterwards.
  */
 export function convertRange(testId: string, ref: RefRange, fromUnit: string, toUnit: string, opts?: ConvertOptions): ConvertRangeResult {
   const r = findRoute(testId, fromUnit, toUnit, opts)
@@ -538,8 +529,8 @@ export function convertRange(testId: string, ref: RefRange, fromUnit: string, to
   const fmt = (x: { value: number; decimals: number }): string => x.value.toFixed(x.decimals)
   let newText: string
   if (lo && hi) newText = `${fmt(lo)} - ${fmt(hi)}`
-  else if (hi) newText = `${opBelow(text)} ${fmt(hi)}`
-  else if (lo) newText = `${opAbove(text)} ${fmt(lo)}`
+  else if (hi) newText = `${refStrictness(ref).highStrict ? '<' : '≤'} ${fmt(hi)}`
+  else if (lo) newText = `${refStrictness(ref).lowStrict ? '>' : '≥'} ${fmt(lo)}`
   else newText = text
   return { ref: { text: newText, low: lo ? lo.value : null, high: hi ? hi.value : null }, conversion }
 }

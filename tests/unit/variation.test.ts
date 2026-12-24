@@ -1,25 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { BIO_VARIATION, changeLimits, changeVerdict } from '../../src/core/variation'
+import { BIO_VARIATION, changeLimits, changeVerdict, judgeUnit } from '../../src/core/variation'
 import { baselineOf, unusualAgainst } from '../../src/core/unusual'
 
 describe('change limits (log-normal RCV, Fokkema 2006, typical imprecision 0.5 x CVI)', () => {
   it('ferritin: CVI 12.9 gives about +48.8% / -32.8%', () => {
-    const l = changeLimits('ferritin', 'ug/L')!
+    const l = changeLimits('ferritin')!
     expect(l.cva).toBeCloseTo(6.45, 5)
     expect(l.upPct).toBeCloseTo(48.84, 1)
     expect(l.downPct).toBeCloseTo(-32.81, 1)
   })
   it('limits are asymmetric and multiply back to 1', () => {
-    const l = changeLimits('crp', 'mg/L')!
+    const l = changeLimits('crp')!
     expect((1 + l.upPct / 100) * (1 + l.downPct / 100)).toBeCloseTo(1, 10)
     expect(l.upPct).toBeGreaterThan(-l.downPct)
   })
-  it('HbA1c uses the IFCC CVI in mmol/mol and NGSP in %', () => {
-    expect(changeLimits('hba1c', '%')!.cvi).toBe(1.2)
-    expect(changeLimits('hba1c', 'mmol/mol')!.cvi).toBe(1.6)
+  it('HbA1c is always judged in %, with the NGSP CVI (audit A15)', () => {
+    expect(changeLimits('hba1c')!.cvi).toBe(1.2)
+    expect(judgeUnit('hba1c', 'mmol/mol')).toBe('%')
+    expect(judgeUnit('ferritin', 'ug/L')).toBe('ug/L')
+    expect(changeVerdict('hba1c', '%', 5, 5.18)).toMatchObject({ beyond: false })
+    expect(changeVerdict('hba1c', 'mmol/mol', 31.15, 33.12)).toMatchObject({ beyond: false }) // +6.3%, the same change
+    expect(changeVerdict('hba1c', 'mmol/mol', 31, 35)).toMatchObject({ beyond: true })
   })
   it('no verdict for a test without published variation', () => {
-    expect(changeLimits('nt-probnp', 'pg/mL')).toBeNull()
+    expect(changeLimits('nt-probnp')).toBeNull()
     expect(changeVerdict('nt-probnp', 'pg/mL', 100, 300)).toBeNull()
   })
   it('verdicts', () => {

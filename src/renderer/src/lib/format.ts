@@ -1,7 +1,7 @@
 // Display formatting only. No arithmetic on medical values beyond rounding for display;
 // every figure shown comes from the main process (or src/core) already calculated.
 import type { RangeStatus, RateResult, RefRange, ReportSummary } from '../../../shared/types'
-import { decimalsOf, fmtNum } from '../../../core/format'
+import { decimalsOf, fmtNum, limitWords } from '../../../core/format'
 
 export { decimalsOf, fmtNum, fmtValue, measureDecimals, rangeText, unitLabel } from '../../../core/format'
 
@@ -86,9 +86,8 @@ export function statusWords(status: RangeStatus): string {
 export function rangePhrase(ref: RefRange | null): string | null {
   if (!ref) return null
   if (ref.low !== null && ref.high !== null) return `the lab range of ${fmtNum(ref.low)} to ${fmtNum(ref.high)}`
-  if (ref.high !== null) return `the lab range of below ${fmtNum(ref.high)}`
-  if (ref.low !== null) return `the lab range of above ${fmtNum(ref.low)}`
-  return null
+  const limit = limitWords(ref)
+  return limit && `the lab range of ${limit}`
 }
 
 const SOURCE_WORDS: Record<ReportSummary['sourceKind'], string> = {
@@ -107,3 +106,9 @@ export function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
+/** How many reports in a row, up to the newest result, had this status. Rows of one report count once (audit A46). */
+export function reportsInARow(points: { collectedAt: string; labName: string; status: RangeStatus }[], status: RangeStatus): number {
+  const seen = new Set<string>()
+  for (let i = points.length - 1; i >= 0 && points[i].status === status; i--) seen.add(`${points[i].collectedAt} ${points[i].labName}`)
+  return seen.size
+}

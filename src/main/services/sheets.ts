@@ -1,7 +1,6 @@
 // Stage 4 view models: All results (a cumulative sheet, Ali N-022 direction A) and Compare two reports
 // (side by side, N-022 direction C). Only confirmed results on confirmed reports; calculated values (N-021) are
 // their own rows ("calc:<testId>"). Units come from the profile's display choices and verified rules only.
-import { changeBetween } from '../../core/calc'
 import { fmtValue } from '../../core/format'
 import type {
   AllResultsCell,
@@ -15,9 +14,9 @@ import type {
   TestDef
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, Store } from '../db/store'
-import { deriveAll, type DerivedResult } from './derived'
-import { displayUnitOf, exactValue, measureOf, refOf, reportedStatus, resultInterval, toDisplay } from './history'
-import { unusualOf, verdictInfo } from './insight'
+import { calcUnit, derivedOf, type DerivedResult } from './derived'
+import { displayUnitOf, measureOf, refOf, reportedStatus, resultInterval, segmentsOf, shownChange, toDisplay } from './history'
+import { unusualOf } from './insight'
 import { requireReportOf } from '../profile-check'
 
 type TestInfo = Pick<TestDef, 'id' | 'name' | 'description' | 'icon' | 'kind'>
@@ -55,7 +54,7 @@ export function seriesOf(store: Store, profile: Profile): Series[] {
   const byId = new Map(tests.map((t, i) => [t.id, { t, i }]))
   const saved = store.listDisplayUnits(profile.id)
   const all = store.confirmedResults(profile.id)
-  const derived = deriveAll(all, profile)
+  const derived = derivedOf(store, profile, all)
   const map = new Map<string, Series>()
   const add = (key: string, r: ConfirmedResult, calc: DerivedResult | null) => {
     let s = map.get(key)
@@ -65,7 +64,7 @@ export function seriesOf(store: Store, profile: Profile): Series[] {
       const test: TestInfo = t
         ? { id: t.id, name: t.name, description: t.description, icon: t.icon, kind: t.kind }
         : { id: key, name: r.reportedName, description: null, icon: 'flask', kind: r.value === null ? 'qualitative' : 'quantitative' }
-      const unit = calc ? (saved.get(key) ?? calc.unit) : t ? displayUnitOf(store, profile.id, t, saved) : r.unit
+      const unit = calc ? calcUnit(saved.get(key), derived.filter((d) => d.testId === calc.testId)) : t ? displayUnitOf(store, profile.id, t, saved) : r.unit
       s = {
         key,
         test,
@@ -104,7 +103,10 @@ export function buildAllResults(store: Store, profileId: string): AllResultsView
   for (const s of seriesOf(store, profile)) {
     const cells: (AllResultsCell | null)[] = columns.map(() => null)
     const inUnit = s.results.map((r) => ({ r, d: r.value === null ? null : shown(r, s.unit) }))
-    const exact = inUnit.filter((x) => x.d && !x.d.ownUnit).map((x) => ({ id: x.r.id, measure: x.d!.measure }))
+    // Only results without a known change of method or sample type between them are held against each other (A51).
+    const comparable = inUnit.filter((x) => x.d && !x.d.ownUnit)
+    const segments = segmentsOf(comparable.map((x) => x.r))
+    const exact = comparable.map((x, i) => ({ id: x.r.id, measure: x.d!.measure, segment: segments[i] }))
     for (const { r, d } of inUnit) {
       const i = col.get(r.reportId)
       if (i === undefined) continue
@@ -120,7 +122,7 @@ export function buildAllResults(store: Store, profileId: string): AllResultsView
         interval: measure ? null : resultInterval(r),
         status: reportedStatus(r),
         ownUnit: d ? d.ownUnit : false,
-        unusual: d && !d.ownUnit ? unusualOf({ id: r.id, measure }, exact) : null,
+        unusual: d && !d.ownUnit ? unusualOf({ id: r.id, measure }, exact.filter((x) => x.segment === exact.find((y) => y.id === r.id)?.segment)) : null,
         more: 0
       }
     }
@@ -188,17 +190,7 @@ export function buildCompare(store: Store, profileId: string, reportA?: string |
       else if (pa && pb && pa !== pb) notComparable = 'Measured in different sample types, so the change is not shown.'
       else if (!sa.measure.unit || !sb.measure.unit) notComparable = 'No unit is printed for one of these results, so the change is not shown.'
       else if (sa.measure.unit !== sb.measure.unit) notComparable = `No verified rule converts ${sa.measure.unit} to ${sb.measure.unit}.`
-      else if (sa.measure.comparator === null && sb.measure.comparator === null) {
-        const c = changeBetween(sb.measure.value, sa.measure.value)
-        const places = Math.max(dec(sa.measure.value), dec(sb.measure.value))
-        // The percentage and verdict use exact values, so the display unit never changes them.
-        const xa = exactValue(ra!, sb.measure.unit)
-        const xb = exactValue(rb!, sb.measure.unit)
-        const exact = xa !== null && xb !== null ? changeBetween(xb, xa) : null
-        change = { abs: Number(c.abs.toFixed(places)), pct: exact ? exact.pct : c.pct }
-        if (!s.calculated && xa !== null && xb !== null)
-          verdict = verdictInfo(s.test.id, s.test.name, sb.measure.unit, { ...sa.measure, value: xa }, { ...sb.measure, value: xb })
-      }
+      else ({ change, verdict } = shownChange({ r: ra!, measure: sa.measure }, { r: rb!, measure: sb.measure }, s.calculated ? null : s.test.name))
     }
     rows.push({ key: s.key, test: s.test, category: s.category, calculated: s.calculated, unit: s.unit, a: sa, b: sb, change, verdict, notComparable })
   }
@@ -213,13 +205,8 @@ export function buildCompare(store: Store, profileId: string, reportA?: string |
       both: rows.filter((r) => r.a && r.b).length,
       onlyA: rows.filter((r) => r.a && !r.b).length,
       onlyB: rows.filter((r) => !r.a && r.b).length,
-      nowOutside: rows.filter((r) => !r.calculated && out(r.b) && !out(r.a)).length
+      // "Now" needs an earlier result that was inside: one not measured, or without a range, says nothing (audit A50).
+      nowOutside: rows.filter((r) => !r.calculated && out(r.b) && r.a?.status === 'normal').length
     }
   }
-}
-
-function dec(n: number): number {
-  const s = String(n)
-  const dot = s.indexOf('.')
-  return s.includes('e') ? 6 : dot < 0 ? 0 : s.length - dot - 1
 }

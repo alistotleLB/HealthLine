@@ -12,6 +12,7 @@ import { getApi } from '../api'
 import { AddEntryDialog, EntryDialog } from '../components/TimelineDialogs'
 import { errorText } from '../lib/errors'
 import { MeasurementScreen } from './MeasurementScreen'
+import { outsideWords } from '../../../core/format'
 import { plural } from '../lib/format'
 import { KIND_ICON, KIND_LABEL } from '../lib/timelineKinds'
 import '../styles/timeline.css'
@@ -352,15 +353,16 @@ function Lanes({
               const l = laneOf('reports')
               const cx = x(r.date) + (xEnd(r.date) - x(r.date)) / 2
               const key = `report:${r.reportId}`
-              const out = r.high + r.low > 0
+              const outside = outsideWords(r)
+              const out = outside.length > 0
               return (
                 <g key={r.reportId} className={`tl-report${out ? ' is-out' : ''}${isSel(key) ? ' is-selected' : ''}`} onClick={() => onSelect(key)}>
-                  <title>{`Lab report, ${fmtDay(r.date)}, ${r.labName}: ${plural(r.results, 'result', 'results')}${out ? `, ${[r.high ? `${r.high} high` : '', r.low ? `${r.low} low` : ''].filter(Boolean).join(', ')}` : ''}`}</title>
+                  <title>{`Lab report, ${fmtDay(r.date)}, ${r.labName}: ${plural(r.results, 'result', 'results')}${out ? `, ${outside.join(', ')}` : ''}`}</title>
                   <rect x={cx - 8} y={l.top + 8} width={16} height={34} className="tl-target" />
                   <rect x={cx - 2} y={l.top + 14} width={4} height={18} rx={1} className="tl-tickmark" />
                   {out && (
                     <text x={cx + 5} y={l.top + 22} className="tl-out-mark">
-                      {`${r.high ? '▲' : ''}${r.low ? '▼' : ''}`}
+                      {`${r.high || r.partlyHigh ? '▲' : ''}${r.low || r.partlyLow ? '▼' : ''}`}
                     </text>
                   )}
                   {reportLabels[i] && (

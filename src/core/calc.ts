@@ -1,4 +1,5 @@
 import type { Comparator, RangeStatus, RateResult, RefRange, Sex } from '../shared/types'
+import { stripRangeBrackets } from './parse'
 
 const MS_PER_DAY = 86_400_000
 const DAYS_PER_YEAR = 365.25
@@ -91,16 +92,18 @@ export function egfrCkdEpi2021(creatinineMgDl: number, ageYears: number, sex: Se
 
 /**
  * Which bounds of a printed range are strict. "< 5.7" and "below 5.7" exclude 5.7 itself; "≤ 5.7", "up to 5.7" and "3.5 - 5.0" include it.
- * Read from the printed text so the RefRange contract stays {text, low, high}.
+ * Read from the printed text so the RefRange contract stays {text, low, high}. The one place this is decided: statuses,
+ * converted ranges and the words on screen all ask here. The brackets and colons parseRange accepts ("(<5)",
+ * "Below: 5") are accepted here too (audit A48).
  */
 export function refStrictness(ref: RefRange): { lowStrict: boolean; highStrict: boolean } {
-  const s = (ref.text ?? '').trim().toLowerCase()
+  const s = stripRangeBrackets(ref.text ?? '').toLowerCase()
   // Words mean the same as the signs: "below / less than / under 5.7" exclude 5.7 like "< 5.7" (audit A20);
   // "up to", "max", "at least", "min" and "ou égal à" include it.
   const strictBelow =
-    /^<(?!=)/.test(s) || /^inf(?:\.|érieure?|erieure?)?\s*(?:à|a)\s/.test(s) || /^(?:below|under|less than|lower than|أقل من|اقل من)\s/.test(s)
+    /^<(?!=)/.test(s) || /^inf(?:\.|érieure?|erieure?)?\s*(?:à|a)[\s:]/.test(s) || /^(?:below|under|less than|lower than|أقل من|اقل من)[\s:]/.test(s)
   const strictAbove =
-    /^>(?!=)/.test(s) || /^sup(?:\.|érieure?|erieure?)?\s*(?:à|a)\s/.test(s) || /^(?:above|over|more than|greater than|أكثر من|اكثر من|أعلى من|اعلى من)\s/.test(s)
+    /^>(?!=)/.test(s) || /^sup(?:\.|érieure?|erieure?)?\s*(?:à|a)[\s:]/.test(s) || /^(?:above|over|more than|greater than|أكثر من|اكثر من|أعلى من|اعلى من)[\s:]/.test(s)
   return {
     lowStrict: ref.low !== null && ref.high === null && strictAbove,
     highStrict: ref.high !== null && ref.low === null && strictBelow

@@ -36,5 +36,10 @@ export function forgetSourcePdf(sourceFileId: string): void {
 
 /** A PDF made on the fly (the visit report preview); not cached. The caller destroys it when replaced. */
 export function loadPdfBytes(bytes: ArrayBuffer): Promise<PDFDocumentProxy> {
-  return getDocument({ data: new Uint8Array(bytes.slice(0)) }).promise
+  const task = getDocument({ data: new Uint8Array(bytes.slice(0)) })
+  // One that can't be opened frees its worker at once: nobody gets a document to close.
+  return task.promise.catch(async (e) => {
+    await task.destroy().catch(() => undefined)
+    throw e
+  })
 }

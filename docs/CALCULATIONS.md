@@ -7,7 +7,7 @@ Only confirmed results on confirmed reports are used. Tests: `tests/unit/derived
 
 Worked out from results of the **same report** (one collection). Inputs are converted to the formula's units by the
 verified rules in `src/core/units.ts` only; a bounded input (`<`, `>`), a missing input, or a test printed twice on
-that report means no value. Ali, N-021: when the lab prints the same value (eGFR 88) HealthLine still shows its own
+that report (also while the second row still waits to be checked) means no value. Ali, N-021: when the lab prints the same value (eGFR 88) HealthLine still shows its own
 (91) as a separate "calculated" row and series (`calc:<testId>`). Calculated rows show no lab range and get no
 variation verdict.
 
@@ -37,7 +37,9 @@ rise limit = e^(1.96·√2·σ) − 1, fall limit = e^(−1.96·√2·σ) − 1.
 
 CVI values: EFLM Biological Variation Database meta-analysis "within subject" median, read on
 https://biologicalvariation.eu/meta_calculations on 2026-12-12 (each value and the EFLM measurand name are in
-`BIO_VARIATION`). HbA1c uses NGSP (1.2%) for % and IFCC (1.6%) for mmol/mol. Total ALP and NT-proBNP have no
+`BIO_VARIATION`). HbA1c is always judged in % (NGSP, 1.2%), whatever unit is shown: the same change is another
+percentage in mmol/mol, so the unit shown would otherwise change the verdict. The basis line says so. Verdicts and
+percentages use unrounded values on every screen. Total ALP and NT-proBNP have no
 meta-analysis there, so they get no verdict. The EFLM site restricts redistribution of its data; HealthLine keeps
 only these values for the owner's own use.
 
@@ -51,4 +53,5 @@ only these values for the owner's own use.
 ## History comparability
 
 A known change of method or sample type between consecutive results starts a new line segment: the points are not
-joined and the rate per year uses only the latest segment. An unrecorded method never splits a series.
+joined and the rate per year uses only the latest segment. An unrecorded method never splits a series. Latest, All
+results' "unusual" check and the AI summary use the same segments.

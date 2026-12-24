@@ -39,7 +39,7 @@ export interface VisitTestChoice {
   series: VisitSeries
   /** Its values inside the range, oldest first. */
   values: VisitValue[]
-  /** In a key change, or outside the lab range at least once in the range: ticked by default and listed first. */
+  /** In a key change, or outside the lab range or marked critical by the lab at least once in the range: ticked by default and listed first. */
   flagged: boolean
 }
 
@@ -60,7 +60,7 @@ export function visitCandidates(data: VisitData, from: string, to: string): Visi
   const tests = data.series
     .map((series, i) => {
       const values = series.values.filter((v) => inRange(v.day, from, to))
-      const outside = values.some((v) => v.status === 'high' || v.status === 'low' || !!v.interval?.partly)
+      const outside = values.some((v) => v.status === 'high' || v.status === 'low' || !!v.interval?.partly || !!v.critical)
       const rank = findingOrder.has(series.key) ? findingOrder.get(series.key)! : outside ? 1e6 : 2e6
       return { series, values, flagged: findingOrder.has(series.key) || outside, rank, i }
     })

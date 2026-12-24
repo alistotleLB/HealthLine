@@ -41,7 +41,7 @@ function fonts(): string {
 }
 
 /** The printable HTML for what is ticked, rebuilt from the store. */
-export function visitHtml(store: Store, profileId: string, selection: VisitSelection): { html: string; empty: boolean; today: string } {
+function visitHtml(store: Store, profileId: string, selection: VisitSelection): { html: string; empty: boolean; today: string } {
   const data = buildVisitData(store, profileId)
   const report = pickVisitReport(data, selection)
   return { html: renderVisitHtml(report, fonts()), empty: report.empty, today: data.today }
@@ -50,9 +50,11 @@ export function visitHtml(store: Store, profileId: string, selection: VisitSelec
 // One print at a time: previews come quickly while ticking, and each needs its own hidden window.
 let queue: Promise<unknown> = Promise.resolve()
 
-/** Prints HTML to an A4 PDF in a hidden window with no preload, no Node and no navigation. */
-export function htmlToPdf(html: string): Promise<Buffer> {
+/** Prints HTML to an A4 PDF in a hidden window with no preload, no Node and no navigation. makeHtml runs when its turn
+ *  comes, and may throw to give the turn up. */
+function htmlToPdf(makeHtml: () => string): Promise<Buffer> {
   const job = queue.then(async () => {
+    const html = makeHtml()
     const win = new BrowserWindow({
       show: false,
       width: 794,
@@ -81,12 +83,34 @@ export function htmlToPdf(html: string): Promise<Buffer> {
   return job
 }
 
+/** The newest preview made. Save writes this file itself, so what is saved is what was shown (audit A65). */
+let shown: { key: string; pdf: Buffer; empty: boolean; today: string } | null = null
+const previewKey = (profileId: string, selection: VisitSelection): string => JSON.stringify([profileId, selection])
+
+let previews = 0
+
+/** The preview as a PDF. One that a newer request replaced before its turn is not made (audit A66). */
+export async function previewVisitPdf(store: Store, profileId: string, selection: VisitSelection): Promise<Buffer> {
+  const n = ++previews
+  let made = { empty: false, today: '' }
+  const pdf = await htmlToPdf(() => {
+    if (n !== previews) throw new Error('A newer preview replaced this one.')
+    const { html, empty, today } = visitHtml(store, profileId, selection)
+    made = { empty, today }
+    return html
+  })
+  if (n === previews) shown = { key: previewKey(profileId, selection), pdf, ...made }
+  return pdf
+}
+
 let lastSaved: string | null = null
 
-export async function saveVisitPdf(store: Store, profileId: string, selection: VisitSelection, parent: BrowserWindow | null): Promise<VisitSaveResult> {
-  const { html, empty, today } = visitHtml(store, profileId, selection)
+/** Saves the PDF the preview shows for these ticks, byte for byte. */
+export async function saveVisitPdf(profileId: string, selection: VisitSelection, parent: BrowserWindow | null): Promise<VisitSaveResult> {
+  // The screen keeps Save off until its preview is ready; this holds even if it didn't.
+  if (!shown || shown.key !== previewKey(profileId, selection)) throw new Error('The preview is still being updated. Try again when it is ready.')
+  const { pdf, empty, today } = shown
   if (empty) throw new Error('Tick at least one item to include before saving.')
-  const pdf = await htmlToPdf(html) // made first, so a failure shows before any dialog
   const options: Electron.SaveDialogOptions = {
     title: 'Save visit report',
     defaultPath: join(app.getPath('documents'), `HealthLine visit report ${today}.pdf`),

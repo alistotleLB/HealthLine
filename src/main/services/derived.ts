@@ -4,7 +4,7 @@
 import { DERIVED, calculateDerived, type DerivedContext } from '../../core/derived'
 import { normaliseUnit } from '../../core/units'
 import type { Profile } from '../../shared/types'
-import type { ConfirmedResult } from '../db/store'
+import type { ConfirmedResult, Store } from '../db/store'
 import { exactValue } from './history'
 
 export const CALC_PREFIX = 'calc:'
@@ -26,9 +26,10 @@ export function isDerivedId(id: string): boolean {
 
 /**
  * Calculated records for all confirmed results of one profile. Inputs come from one report (one collection);
- * a test printed twice on the same report is ambiguous and blocks the calculations that need it.
+ * a test printed twice on the same report is ambiguous and blocks the calculations that need it, also while the
+ * second one still waits to be checked (`waiting`, audit A55). Services call derivedOf, which looks that up.
  */
-export function deriveAll(all: ConfirmedResult[], profile: Profile): DerivedResult[] {
+export function deriveAll(all: ConfirmedResult[], profile: Profile, waiting: Map<string, Set<string>> = new Map()): DerivedResult[] {
   const byReport = new Map<string, ConfirmedResult[]>()
   for (const r of all) {
     // Qualitative results count too: a test printed twice (even once as text) is ambiguous and blocks its use.
@@ -52,7 +53,7 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile): DerivedResu
       const used: string[] = []
       const lookup = (testId: string, unit: string): number | null => {
         const rs = byTest.get(testId)
-        if (!rs || rs.length !== 1) return null
+        if (!rs || rs.length !== 1 || waiting.get(reportId)?.has(testId)) return null
         // Unrounded conversion: rounding an input first would change the result (HOMA-IR 3.73 instead of 3.70).
         const v = exactValue(rs[0], unit)
         if (v === null) return null
@@ -105,4 +106,26 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile): DerivedResu
     }
   }
   return out
+}
+
+/** Tests with a row still to be checked, per confirmed report. Rows answered "leave out the new one" do not count. */
+function waitingTests(store: Store, profileId: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const rep of store.listReportsWithWaitingRows(profileId)) {
+    const answers = store.duplicateAnswers(rep.id)
+    const rows = store.listReportResults(rep.id).filter((r) => r.status === 'pending' && r.testId && answers.get(r.id)?.answer !== 'skip_new')
+    out.set(rep.id, new Set(rows.map((r) => r.testId!)))
+  }
+  return out
+}
+
+/** The calculated records every screen, the visit report and the AI input use. */
+export function derivedOf(store: Store, profile: Profile, all: ConfirmedResult[] = store.confirmedResults(profile.id)): DerivedResult[] {
+  return deriveAll(all, profile, waitingTests(store, profile.id))
+}
+
+/** The unit a calculated series is shown in everywhere: the saved choice, else the unit of its newest record (a formula
+ *  answers in the units its report printed, so records can differ; audit A53). `series` is oldest first. */
+export function calcUnit(saved: string | null | undefined, series: Pick<DerivedResult, 'unit'>[]): string | null {
+  return saved ?? series[series.length - 1]?.unit ?? null
 }

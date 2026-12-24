@@ -12,20 +12,24 @@
 //   values for brain natriuretic peptides revisited. Clin Chem 2006;52:1602-3. doi:10.1373/clinchem.2006.069369
 //   sigma = sqrt(ln(1 + CVT^2)), CVT = sqrt(CVA^2 + CVI^2); RCV up = exp(z*sqrt2*sigma) - 1, down = exp(-z*sqrt2*sigma) - 1;
 //   z = 1.96 (two-sided, 95%).
+// - HbA1c is judged in % (NGSP, 1.2%), never in mmol/mol (IFCC, 1.6%).
 // The EFLM site restricts redistribution of its data; HealthLine keeps only these few values for the owner's own use.
+
+import { convertMeasure } from './units'
 
 export interface BioVariation {
   cvi: number // % within-subject
   measurand: string // EFLM name, as read
-  /** HbA1c: the IFCC (mmol/mol) and NGSP (%) scales have different CVI. */
-  byUnit?: Record<string, { cvi: number; measurand: string }>
+  /** The unit a change is always judged in, whatever unit is shown. Needed where converting is more than a factor:
+   *  HbA1c's mmol/mol scale has another zero, so the same change is another percentage there (audit A15). */
+  judgeIn?: string
 }
 
 export const BV_SOURCE = 'EFLM Biological Variation Database (biologicalvariation.eu), within-person CV; desirable imprecision 0.5 × CVI (Fraser 1997); log-normal change limit (Fokkema 2006)'
 
 export const BIO_VARIATION: Record<string, BioVariation> = {
   'glucose-fasting': { cvi: 4.9, measurand: 'Glucose' },
-  hba1c: { cvi: 1.2, measurand: 'Haemoglobin A1c (NGSP)', byUnit: { 'mmol/mol': { cvi: 1.6, measurand: 'Haemoglobin A1c (IFCC)' } } },
+  hba1c: { cvi: 1.2, measurand: 'Haemoglobin A1c (NGSP)', judgeIn: '%' },
   'insulin-fasting': { cvi: 25.4, measurand: 'Insulin' },
   creatinine: { cvi: 4.4, measurand: 'Creatinine' },
   urea: { cvi: 12.9, measurand: 'Urea' },
@@ -94,29 +98,43 @@ export interface ChangeLimits {
   measurand: string
 }
 
-/** The log-normal change limits for a test in a unit, or null when no published variation applies. */
-export function changeLimits(testId: string, unit: string): ChangeLimits | null {
+/** The unit a test's changes are judged in: one fixed unit where the verdict would depend on it, else `unit`. */
+export function judgeUnit(testId: string, unit: string): string {
+  return BIO_VARIATION[testId]?.judgeIn ?? unit
+}
+
+/** The log-normal change limits for a test (in its judgeUnit), or null when no published variation applies. */
+export function changeLimits(testId: string): ChangeLimits | null {
   const bv = BIO_VARIATION[testId]
   if (!bv) return null
-  const pick = bv.byUnit?.[unit] ?? bv
-  const cvi = pick.cvi
+  const cvi = bv.cvi
   const cva = 0.5 * cvi
   const cvt = Math.sqrt((cva / 100) ** 2 + (cvi / 100) ** 2)
   const sigma = Math.sqrt(Math.log(1 + cvt * cvt))
   const k = Z_TWO_SIDED_95 * Math.SQRT2 * sigma
-  return { cvi, cva, upPct: (Math.exp(k) - 1) * 100, downPct: (Math.exp(-k) - 1) * 100, measurand: pick.measurand }
+  return { cvi, cva, upPct: (Math.exp(k) - 1) * 100, downPct: (Math.exp(-k) - 1) * 100, measurand: bv.measurand }
 }
 
 export type ChangeVerdict = { beyond: boolean; direction: 'up' | 'down' | 'none'; limits: ChangeLimits }
 
 /**
  * Verdict on a change between two exact, positive, comparable results (same test, same unit, method not known to
- * differ). Null when no published variation applies, so the caller shows the measured change with no verdict.
+ * differ). Null when no published variation applies, so the caller shows the measured change with no verdict. Values in
+ * another unit than the test's judgeUnit are converted to it, unrounded, first.
  */
 export function changeVerdict(testId: string, unit: string, previous: number, current: number): ChangeVerdict | null {
-  if (!(previous > 0) || !(current > 0)) return null
-  const limits = changeLimits(testId, unit)
+  const limits = changeLimits(testId)
   if (!limits) return null
+  const to = judgeUnit(testId, unit)
+  if (to !== unit) {
+    const conv = (value: number): number => {
+      const c = convertMeasure(testId, { value, comparator: null, unit }, to, { exact: true })
+      return 'error' in c ? NaN : c.measure.value
+    }
+    previous = conv(previous)
+    current = conv(current)
+  }
+  if (!(previous > 0) || !(current > 0)) return null
   const pct = ((current - previous) / previous) * 100
   const up = pct > 0 && pct >= limits.upPct
   const down = pct < 0 && pct <= limits.downPct
