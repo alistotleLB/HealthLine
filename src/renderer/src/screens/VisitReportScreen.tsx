@@ -12,11 +12,13 @@ import { getApi } from '../api'
 import { errorText } from '../lib/errors'
 import { plural } from '../lib/format'
 import { loadPdfBytes } from '../lib/pdf'
+import { PdfSlot, visitCanSave } from '../lib/visitPreview'
 import { drawPdfPage } from '../lib/docs'
 import '../styles/visit-report.css'
 
 type Load = { state: 'loading' } | { state: 'error'; message: string } | { state: 'ready'; data: VisitData }
-type Preview = { state: 'making' | 'ready'; doc: PDFDocumentProxy | null } | { state: 'error'; doc: PDFDocumentProxy | null; message: string }
+/** of: the ticks the shown PDF was made from. */
+type Preview = { doc: PDFDocumentProxy | null; of: VisitSelection | null } & ({ state: 'making' | 'ready' } | { state: 'error'; message: string })
 type SaveState = { state: 'idle' } | { state: 'saving' } | { state: 'saved'; fileName: string } | { state: 'error'; message: string }
 type SectionKey = 'findings' | 'tests' | 'medicines' | 'questions'
 
@@ -39,7 +41,7 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
   const [rangeOpen, setRangeOpen] = useState(false)
   const [closed, setClosed] = useState<Set<SectionKey>>(new Set())
   const [allTests, setAllTests] = useState(false)
-  const [preview, setPreview] = useState<Preview>({ state: 'making', doc: null })
+  const [preview, setPreview] = useState<Preview>({ state: 'making', doc: null, of: null })
   const [page, setPage] = useState(1)
   const [attempt, setAttempt] = useState(0)
   const [save, setSave] = useState<SaveState>({ state: 'idle' })
@@ -64,42 +66,31 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
   }, [refresh])
 
   // The preview: a new PDF a moment after the last change; answers to older requests are dropped.
-  const seq = useRef(0)
+  const slot = useRef(new PdfSlot()).current
   useEffect(() => {
     if (!profileId || !sel) return
-    const n = ++seq.current
-    setPreview((p) => ({ state: 'making', doc: p.doc }))
+    const n = slot.start()
+    setPreview((p) => ({ state: 'making', doc: p.doc, of: p.of }))
     const timer = window.setTimeout(async () => {
       try {
         const bytes = await (await getApi()).visit.preview(profileId, sel)
         const doc = await loadPdfBytes(bytes)
-        if (n !== seq.current) {
-          void doc.loadingTask.destroy()
-          return
-        }
-        setPreview((p) => {
-          if (p.doc && p.doc !== doc) void p.doc.loadingTask.destroy()
-          return { state: 'ready', doc }
-        })
+        if (!slot.show(n, doc)) return
+        setPreview({ state: 'ready', doc, of: sel })
         setPage((pg) => Math.min(pg, doc.numPages))
       } catch (e) {
-        if (n === seq.current) setPreview((p) => ({ state: 'error', doc: p.doc, message: errorText(e) }))
+        if (slot.isCurrent(n)) setPreview((p) => ({ state: 'error', doc: p.doc, of: p.of, message: errorText(e) }))
       }
     }, PREVIEW_DELAY_MS)
     return () => window.clearTimeout(timer)
-  }, [profileId, sel, attempt])
+  }, [profileId, sel, attempt, slot])
 
   // A "Saved" or error line belongs to the ticks it was made from.
   useEffect(() => {
     setSave((s) => (s.state === 'saved' || s.state === 'error' ? { state: 'idle' } : s))
   }, [sel])
-  // Leaving the screen: a preview still being made is dropped (and freed) when it arrives.
-  useEffect(
-    () => () => {
-      seq.current++
-    },
-    []
-  )
+  // Leaving the screen closes the PDF shown; one still being made is closed when it arrives.
+  useEffect(() => () => slot.close(), [slot])
 
   // Every page of the PDF in one scrolling column, like a word processor, at the width of the preview column.
   const paper = useRef<HTMLDivElement>(null)
@@ -170,13 +161,6 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
     pageEls.current[n - 1]?.scrollIntoView({ block: 'start' })
     setPage(n)
   }
-
-  // Free the last PDF when leaving the screen.
-  const docRef = useRef<PDFDocumentProxy | null>(null)
-  useEffect(() => {
-    docRef.current = doc
-  }, [doc])
-  useEffect(() => () => void docRef.current?.loadingTask.destroy(), [])
 
   const data = load.state === 'ready' ? load.data : null
   const cand = useMemo(() => (data && sel ? visitCandidates(data, sel.from, sel.to) : null), [data, sel])
@@ -447,7 +431,7 @@ export function VisitReportScreen({ profile, onBack }: { profile: Profile | null
               <ChevronRight aria-hidden="true" size={20} />
             </button>
           </div>
-          <button type="button" className="btn btn-primary btn-large vr-save" disabled={report.empty || save.state === 'saving'} onClick={() => void doSave()}>
+          <button type="button" className="btn btn-primary btn-large vr-save" disabled={!visitCanSave(preview, sel, report.empty, save.state === 'saving')} onClick={() => void doSave()}>
             <Download aria-hidden="true" size={18} />
             {save.state === 'saving' ? 'Saving…' : 'Save as PDF'}
           </button>

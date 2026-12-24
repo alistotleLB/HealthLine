@@ -1,6 +1,7 @@
 // Display formatting shared by the screens (renderer) and the printed visit report (main). Pure; no arithmetic on
 // medical values beyond rounding for display.
-import type { Comparator, Measure, RefRange } from '../shared/types'
+import type { Comparator, Measure, RefRange, TimelineReport } from '../shared/types'
+import { refStrictness } from './calc'
 
 const MINUS = '−'
 
@@ -60,4 +61,18 @@ export function rangeText(ref: RefRange): string {
   const limits = [ref.low, ref.high].filter((n): n is number => n !== null)
   const same = nums.length === limits.length && nums.every((n, i) => Math.abs(n - limits[i]) < 1e-9)
   return same ? swapped : ref.text
+}
+
+/** The limit of a one-sided range in words: "below 5" or "up to 5", "above 5" or "at least 5" (audit A48). */
+export function limitWords(ref: RefRange): string | null {
+  const { lowStrict, highStrict } = refStrictness(ref)
+  if (ref.high !== null) return `${highStrict ? 'below' : 'up to'} ${fmtNum(ref.high)}`
+  if (ref.low !== null) return `${lowStrict ? 'above' : 'at least'} ${fmtNum(ref.low)}`
+  return null
+}
+
+/** What stands out on a report, for the Timeline and search: ["2 high", "1 low", "1 partly high"]. */
+export function outsideWords(r: Pick<TimelineReport, 'high' | 'low' | 'partlyHigh' | 'partlyLow'>): string[] {
+  const words: [number | undefined, string][] = [[r.high, 'high'], [r.low, 'low'], [r.partlyHigh, 'partly high'], [r.partlyLow, 'partly low']]
+  return words.filter(([n]) => n).map(([n, w]) => `${n} ${w}`)
 }

@@ -11,6 +11,7 @@ import { SourcePage } from '../components/SourcePage'
 import { StatusPill } from '../components/StatusPill'
 import { TestIcon } from '../components/TestIcon'
 import { errorText } from '../lib/errors'
+import { markLatestStale } from '../lib/latestStale'
 import { readTypedLimit } from '../../../core/parse'
 import { fmtDate, fmtNum, fmtPct, fmtRate, fmtSigned, fmtValue, isoTime, measureDecimals, plural, rateBasis, unitLabel, rangeText } from '../lib/format'
 import '../styles/measurement.css'
@@ -440,7 +441,9 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
     setUnitError(null)
     try {
       const api = await getApi()
-      await api.history.setDisplayUnit(profile.id, testId, unit === view.test.defaultUnit ? null : unit)
+      // A calculated series has no default unit of its own (null = the unit its formula answered in), so its choice is sent.
+      await api.history.setDisplayUnit(profile.id, testId, unit === view.test.defaultUnit && !view.calculated ? null : unit)
+      markLatestStale()
       setView(await api.history.test(profile.id, testId))
     } catch (e) {
       setUnitError(`Couldn't switch the unit. ${errorText(e)}`)
@@ -456,6 +459,7 @@ export function HistoryScreen({ profile, testId: openedId, onBack }: { profile: 
     try {
       const api = await getApi()
       const v = await api.history.mergeOwnTest(profile.id, view.test.id, mergeTo)
+      markLatestStale()
       setTestId(v.test.id)
       setView(v)
       setMergeTo('')

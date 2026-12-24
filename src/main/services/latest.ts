@@ -1,6 +1,7 @@
 // Builds the Latest (home) view model. All arithmetic comes from src/core.
 // Only confirmed results on confirmed (non-superseded) reports feed the numbers here.
-import { changeBetween, robustTrend } from '../../core/calc'
+import { robustTrend } from '../../core/calc'
+import { fmtValue } from '../../core/format'
 import type {
   AiSummary,
   HandResult,
@@ -15,10 +16,10 @@ import type {
   TestDef
 } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
-import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, reportedStatus, resultInterval, toDisplay } from './history'
+import { displayUnitOf, exactValue, measureOf, printedDecimals, refOf, reportedStatus, resultInterval, segmentsOf, shownChange, toDisplay, type Displayed } from './history'
 import { withLab } from './labs'
-import { deriveAll, type DerivedResult } from './derived'
-import { baselineChange, unusualOf, verdictInfo } from './insight'
+import { calcUnit, derivedOf, type DerivedResult } from './derived'
+import { baselineChange, unusualOf } from './insight'
 import { listReminders } from './reminders'
 
 export { printedDecimals }
@@ -49,33 +50,10 @@ function waitingReports(store: Store, profileId: string): ReportSummary[] {
   return [...store.listReports(profileId, 'pending_review'), ...store.listReportsWithWaitingRows(profileId)].map(summary)
 }
 
-
-function decimals(n: number): number {
-  const s = String(n)
-  if (s.includes('e')) return 6
-  const dot = s.indexOf('.')
-  return dot < 0 ? 0 : s.length - dot - 1
-}
-
-/** Change with float noise removed (absolute rounded to the precision of the two values). */
-function change(current: Measure, previous: Measure): ResultRow['change'] {
-  if (current.comparator !== null || previous.comparator !== null) return null
-  const c = changeBetween(current.value, previous.value)
-  const places = Math.max(decimals(current.value), decimals(previous.value))
-  return { abs: Number(c.abs.toFixed(places)), pct: c.pct }
-}
-
 /** Method as compared: trimmed and case-folded; blank counts as not recorded. */
 function methodKey(method: string | null | undefined): string | null {
   const m = (method ?? '').trim().toLowerCase()
   return m ? m : null
-}
-
-/** Two results from different known assay methods are not comparable; an unrecorded method does not block. */
-function methodsCompatible(a: string | null | undefined, b: string | null | undefined): boolean {
-  const ka = methodKey(a)
-  const kb = methodKey(b)
-  return ka === null || kb === null || ka === kb
 }
 
 function sameLabAndMethod(points: { labName: string; method: string | null }[]): boolean {
@@ -112,7 +90,7 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
   const status: RangeStatus = measure || resultInterval(current) ? reportedStatus(current) : 'unknown'
 
   // Comparable history: confirmed results of the same test that can be shown in this unit by a verified rule,
-  // and the same assay method when both results record one.
+  // in the same group as this result (no known change of method or sample type between them, as on History).
   const history: HistoryPoint[] = []
   const comparable: ConfirmedResult[] = []
   // A result with no unit is never compared (nothing says the numbers mean the same thing).
@@ -122,14 +100,14 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
           (r) =>
             r.testId === current.testId &&
             r.value !== null &&
-            !!r.unit &&
-            methodsCompatible(r.method, current.method) &&
-            methodsCompatible(r.specimen, current.specimen)
+            !!r.unit
         )
       : all.filter((r) => r.id === current.id)
-  for (const r of candidates) {
-    const d = toDisplay(r, unit)
-    if ('error' in d) continue
+  const convertible = candidates.map((r) => ({ r, d: toDisplay(r, unit) })).filter((x): x is { r: ConfirmedResult; d: Exclude<Displayed, { error: string }> } => !('error' in x.d))
+  const segments = segmentsOf(convertible.map((x) => x.r))
+  const mine = segments[convertible.findIndex((x) => x.r.id === current.id)]
+  for (const [i, { r, d }] of convertible.entries()) {
+    if (segments[i] !== mine) continue
     comparable.push(r)
     history.push({
       resultId: r.id,
@@ -143,6 +121,7 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
 
   const idx = history.findIndex((h) => h.resultId === current.id)
   const prevPoint = idx > 0 ? history[idx - 1] : null
+  const changed = measure && prevPoint ? shownChange({ r: comparable[idx - 1], measure: prevPoint.measure }, { r: current, measure }, current.testId ? testInfo(tests, current).name : null) : null
   const previous = prevPoint ? { measure: prevPoint.measure, collectedAt: prevPoint.collectedAt } : null
 
   return {
@@ -157,23 +136,14 @@ function rowFor(current: StoredResult, all: ConfirmedResult[], tests: Map<string
     labFlag: current.labFlag,
     calculated: null,
     previous,
-    change: measure && previous ? change(measure, previous.measure) : null,
+    change: changed?.change ?? null,
     rate: robustTrend(history.map((h) => ({ date: h.collectedAt, value: h.measure.value, comparator: h.measure.comparator }))),
     history,
     sameLabAndMethod: sameLabAndMethod(comparable),
-    verdict: measure && prevPoint && current.testId ? exactVerdict(current, comparable.find((r) => r.id === prevPoint.resultId), measure, prevPoint.measure, testInfo(tests, current).name) : null,
-    fromBaseline: measure ? baselineChange(history, current.id) : null,
+    verdict: changed?.verdict ?? null,
+    fromBaseline: measure ? baselineChange(history.map((h, i) => ({ ...h, exact: exactValue(comparable[i], measure.unit) })), current.id) : null,
     unusual: measure ? unusualOf({ id: current.id, measure }, history.map((h) => ({ id: h.resultId, measure: h.measure }))) : null
   }
-}
-
-/** The verdict from exact values in the shown unit, so switching units never changes it. */
-function exactVerdict(current: StoredResult, prev: StoredResult | undefined, shown: Measure, prevShown: Measure, name: string): ResultRow['verdict'] {
-  if (!prev || !current.testId) return null
-  const a = exactValue(prev, shown.unit)
-  const b = exactValue(current, shown.unit)
-  if (a === null || b === null) return null
-  return verdictInfo(current.testId, name, shown.unit, { ...prevShown, value: a }, { ...shown, value: b })
 }
 
 export function buildLatest(store: Store, profileId: string): LatestResponse {
@@ -198,14 +168,14 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
   const current = store.listReportResults(latest.id).filter((r) => r.status === 'confirmed')
 
   // Calculated values (N-021): their own series, placed after the last lab row they were worked out from.
-  const derived = deriveAll(all, profile)
+  const derived = derivedOf(store, profile, all)
   const ordered: ConfirmedResult[] | StoredResult[] = [...current, ...derived.filter((d) => d.reportId === latest.id)].sort((a, b) => a.position - b.position)
   const rows: ResultRow[] = []
   for (const r of ordered) {
     const d = 'calculated' in r ? (r as DerivedResult) : null
     // A calculated row is shown in its formula's unit unless a verified rule converts it to the chosen unit.
     // A calculated series has its own unit choice ("calc:<testId>"), else its formula's unit.
-    const row = d ? rowFor(d, derived, tests, saved.get(`calc:${d.testId}`) ?? d.unit) : rowFor(r, all, tests, unitFor(r.testId))
+    const row = d ? rowFor(d, derived, tests, calcUnit(saved.get(`calc:${d.testId}`), derived.filter((x) => x.testId === d.testId))) : rowFor(r, all, tests, unitFor(r.testId))
     if (d) {
       row.calculated = { formula: d.calculated.formula, source: d.calculated.source }
       // Published variation is for measured tests; a calculated value carries its inputs' variation, so no verdict.
@@ -229,6 +199,9 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
     for (const r of store.listReportResults(rep.id)) {
       if (r.status !== 'confirmed') continue
       const t = testInfo(tests, r)
+      // The working value in the test's unit, as every other screen shows it: a correction included (audit A17).
+      const inUnit = toDisplay(r, unitFor(r.testId))
+      const measure = 'error' in inUnit ? measureOf(r) : inUnit.measure
       addedByHand.push({
         resultId: r.id,
         reportId: rep.id,
@@ -236,8 +209,8 @@ export function buildLatest(store: Store, profileId: string): LatestResponse {
         testName: t.name,
         icon: t.icon,
         collectedAt: rep.collectedAt,
-        text: r.reportedText,
-        unit: r.unit,
+        text: measure ? fmtValue(measure) : (r.qualitative ?? r.reportedText),
+        unit: measure ? measure.unit || null : r.unit,
         status: reportedStatus(r)
       })
     }

@@ -5,11 +5,10 @@
 // Values are in the profile's display units, converted exactly as Latest and History convert them
 // (services/history toDisplay), so the summary, the eGFR and the screen always show the same numbers.
 import { ageOn, changeBetween, monthsBetween, robustTrend } from '../../core/calc'
-import { changeVerdict } from '../../core/variation'
 import type { Comparator, ConversionInfo, RangeStatus, RateResult, Sex } from '../../shared/types'
 import type { ConfirmedResult, Store, StoredResult } from '../db/store'
-import { displayUnitOf, refOf, reportedStatus, resultInterval, toDisplay } from '../services/history'
-import { deriveAll } from '../services/derived'
+import { displayUnitOf, exactChange, refOf, reportedStatus, resultInterval, segmentsOf, toDisplay } from '../services/history'
+import { calcUnit, derivedOf } from '../services/derived'
 
 export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
 /** 2: values, ranges and history in the profile's display units (as on screen), printed values kept beside.
@@ -136,11 +135,7 @@ function places(n: number): number {
 const round = (n: number, p: number): number => Number(n.toFixed(Math.min(Math.max(p, 0), 10)))
 
 const methodKey = (m: string | null | undefined): string | null => ((m ?? '').trim().toLowerCase() || null)
-function methodsCompatible(a: string | null, b: string | null): boolean {
-  const ka = methodKey(a)
-  const kb = methodKey(b)
-  return ka === null || kb === null || ka === kb
-}
+const bothKnownDiffer = (a: string | null, b: string | null): boolean => methodKey(a) !== null && methodKey(b) !== null && methodKey(a) !== methodKey(b)
 
 function patternOf(points: InputPoint[]): Pattern {
   const n = points.length
@@ -163,16 +158,24 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
   if (!current.testId || current.value === null || !Number.isFinite(current.value)) return null
   const points: InputPoint[] = []
   const notCompared: InputTestHistory['notCompared'] = []
+  const convertible: { r: ConfirmedResult; d: Exclude<ReturnType<typeof toDisplay>, { error: string }> }[] = []
   for (const r of all) {
     if (r.testId !== current.testId || (r.collectedAt > reportDate && r.id !== current.id)) continue
     if (r.value === null || !Number.isFinite(r.value)) continue
-    if (!methodsCompatible(r.method, current.method)) {
-      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason: 'Different assay method.' })
-      continue
-    }
     const d = toDisplay(r, unit)
     if ('error' in d) {
       notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason: 'Different unit and no verified conversion rule.' })
+      continue
+    }
+    convertible.push({ r, d })
+  }
+  // Grouped as on History: no comparison across a known change of sample type or method (audit A51).
+  const segments = segmentsOf(convertible.map((x) => x.r))
+  const mine = segments[convertible.findIndex((x) => x.r.id === current.id)]
+  for (const [i, { r, d }] of convertible.entries()) {
+    if (segments[i] !== mine) {
+      const reason = bothKnownDiffer(r.specimen, current.specimen) ? 'Different sample type.' : bothKnownDiffer(r.method, current.method) ? 'Different assay method.' : 'Before a change of method or sample type.'
+      notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason })
       continue
     }
     points.push({
@@ -195,11 +198,14 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
   if (cur && prev && cur.comparator === null && prev.comparator === null) {
     const c = changeBetween(cur.value, prev.value)
     const p = Math.max(places(cur.value), places(prev.value))
-    const v = changeVerdict(current.testId, unit, prev.value, cur.value)
+    // The percentage and verdict come from the unrounded values, as on History (audit A16).
+    const x = exactChange(convertible.find((q) => q.r.id === prev.resultId)!.r, current, unit)
+    const v = x.verdict
+    const pct = x.pct ?? c.pct
     const usualVariation = v
-      ? { beyondUsual: v.beyond, risePct: round(v.limits.upPct, 1), fallPct: round(Math.abs(v.limits.downPct), 1), basis: 'EFLM published biological variation' }
+      ? { beyondUsual: v.beyond, risePct: round(v.limits.upPct, 1), fallPct: round(Math.abs(v.limits.downPct), 1), basis: `EFLM published biological variation${x.judgedIn ? `, compared in ${x.judgedIn}` : ''}` }
       : null
-    changeFromPrevious = { previousResultId: prev.resultId, abs: round(c.abs, p), pct: c.pct === null ? null : round(c.pct, 1), unit, usualVariation }
+    changeFromPrevious = { previousResultId: prev.resultId, abs: round(c.abs, p), pct: pct === null ? null : round(pct, 1), unit, usualVariation }
   }
   const rate = robustTrend(points.map((p) => ({ date: p.collectedOn, value: p.value, comparator: p.comparator })))
   const p = places(current.value) + 1
@@ -285,13 +291,16 @@ export function buildSummaryInput(store: Store, profileId: string, reportId: str
   const calculated: InputCalculated[] = []
   // Every value HealthLine calculates from this report (N-021), exactly as Latest shows them.
   const testNames = new Map(store.listTests().map((t) => [t.id, t.name]))
-  for (const d of deriveAll(all, profile)) {
+  const derived = derivedOf(store, profile, all)
+  for (const d of derived) {
     if (d.reportId !== reportId) continue
+    const inUnit = toDisplay(d, calcUnit(saved.get(`calc:${d.testId}`), derived.filter((x) => x.testId === d.testId)))
+    const m = 'error' in inUnit ? null : inUnit.measure
     calculated.push({
       id: d.testId!,
       name: `${testNames.get(d.testId!) ?? d.testId} (calculated)`,
-      value: d.value!,
-      unit: d.unit ?? '',
+      value: m ? m.value : d.value!,
+      unit: m ? m.unit : (d.unit ?? ''),
       formula: d.calculated.formula,
       source: d.calculated.source,
       basedOnResultIds: d.calculated.inputIds

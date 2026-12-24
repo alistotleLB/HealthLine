@@ -246,7 +246,7 @@ export interface HealthlineApi {
     /** Every item matching every word typed (case and accents ignored; numbers as whole numbers). Empty query: no hits. */
     everything(profileId: string, query: string): Promise<SearchView>
   }
-  /** Stage 6 part 5: the doctor-visit report. Values are always rebuilt in main; the renderer only sends what is ticked. */
+  /** Stage 6 part 5: the doctor-visit report. Values are always built in main; the renderer only sends what is ticked. */
   visit: {
     /** Everything that can go in the report, with HealthLine's values (display units) and the date presets. */
     data(profileId: string): Promise<VisitData>

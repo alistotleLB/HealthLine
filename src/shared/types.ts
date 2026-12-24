@@ -541,8 +541,8 @@ export interface HandResult {
   testName: string
   icon: string
   collectedAt: string
-  text: string // exactly as typed
-  unit: string | null
+  text: string // the working value (a correction included) in `unit`, or its words
+  unit: string | null // the test's display unit, as on every screen
   status: RangeStatus
 }
 
@@ -573,6 +573,8 @@ export interface HistoryPointDetail {
   labName: string
   /** In the display unit. null when no verified conversion exists (see excluded). */
   measure: Measure | null
+  /** The value in the display unit before rounding, for arithmetic only. Null when bounded or without a unit. */
+  exact?: number | null
   /** A range of counts ("0 - 2" /HPF): shown as printed, never drawn as a point. */
   interval?: ResultInterval | null
   /** The words of a result that is not one number, corrections included ("Negative", "0 - 2"). */
@@ -905,6 +907,9 @@ export interface TimelineReport {
   results: number
   high: number
   low: number
+  /** Results printed as a range of counts ("2 - 4") that cross an edge of the lab range. */
+  partlyHigh?: number
+  partlyLow?: number
 }
 
 export interface TimelineView {
@@ -1123,6 +1128,8 @@ export interface VisitValue {
   ownUnit: boolean
   /** The lab's own flag exactly as printed ("H", "*"), when it printed one. */
   labFlag: string | null
+  /** The lab's flag marks the result critical: always printed. */
+  critical?: boolean
   /** The range exactly as printed, with the reported unit, when no range can be shown in the value's unit. */
   printedRange: string | null
 }

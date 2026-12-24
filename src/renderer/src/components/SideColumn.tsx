@@ -3,7 +3,8 @@ import { ChevronRight, FileText, Info, TriangleAlert } from 'lucide-react'
 import type { HistoryPoint, LatestView, RefRange, RemindersView, ReportSummary, ResultRow } from '../../../shared/types'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
-import { fmtDate, fmtNum, fmtPct, fmtSigned, fmtValue, plural, rateBasis, sourceWords, unitLabel, rangeText } from '../lib/format'
+import { limitWords } from '../../../core/format'
+import { fmtDate, fmtNum, fmtPct, fmtSigned, fmtValue, plural, rateBasis, reportsInARow, sourceWords, unitLabel, rangeText } from '../lib/format'
 import { AiPanel, type CitedResult } from './AiPanel'
 import { NextRetest, ReminderRow } from './Reminders'
 import { StatusPill } from './StatusPill'
@@ -35,8 +36,7 @@ export function PendingList({ pending, onReview }: { pending: ReportSummary[]; o
 
 function rangeShort(ref: RefRange): string {
   if (ref.low !== null && ref.high !== null) return `the lab range of ${fmtNum(ref.low)} to ${fmtNum(ref.high)}`
-  if (ref.high !== null) return `the lab range (below ${fmtNum(ref.high)})`
-  return `the lab range (above ${fmtNum(ref.low!)})`
+  return `the lab range (${limitWords(ref)})`
 }
 
 /** One plain sentence about the change. Counts and comparisons only; every number shown was reported or calculated upstream. */
@@ -62,8 +62,7 @@ export function trendSentence(row: ResultRow, points: HistoryPoint[]): string {
   if (ref && (ref.low !== null || ref.high !== null)) {
     const out = row.status === 'high' || row.status === 'low'
     if (out) {
-      let streak = 0
-      for (let i = points.length - 1; i >= 0 && points[i].status === row.status; i--) streak++
+      const streak = reportsInARow(points, row.status)
       const where = row.status === 'high' ? 'Above' : 'Below'
       parts.push(streak >= 2 ? `${where} ${rangeShort(ref)} on ${streak} reports in a row.` : `${where} ${rangeShort(ref)}.`)
     } else if (row.status === 'normal') {

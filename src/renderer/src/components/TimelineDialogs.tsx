@@ -20,6 +20,7 @@ import type { HealthlineApi } from '../../../shared/api'
 import { MEASUREMENTS, MEASUREMENT_KINDS, checkMeasurement, measurementText } from '../../../core/measurements'
 import { getApi } from '../api'
 import { errorText } from '../lib/errors'
+import { outsideWords } from '../../../core/format'
 import { fmtDate, plural } from '../lib/format'
 import { Dialog } from './Dialog'
 import '../styles/timeline-dialogs.css'
@@ -779,7 +780,7 @@ function GoneDialog({ onClose }: { onClose: () => void }) {
 }
 
 function ReportDialog({ report, onClose, onOpenReport }: { report: TimelineReport; onClose: () => void; onOpenReport: (reportId: string) => void }) {
-  const out = report.high > 0 || report.low > 0
+  const outside = outsideWords(report)
   return (
     <Dialog
       title={report.labName || 'Lab report'}
@@ -805,24 +806,14 @@ function ReportDialog({ report, onClose, onOpenReport }: { report: TimelineRepor
         <dd className="tnum">{plural(report.results, 'result', 'results')}</dd>
         <dt>Outside the lab range</dt>
         <dd>
-          {out ? (
-            <>
-              {report.high > 0 && (
-                <span className="tld-alarm">
-                  <span aria-hidden="true">↑ </span>
-                  {report.high} high
+          {outside.length
+            ? outside.map((words) => (
+                <span key={words} className="tld-alarm">
+                  <span aria-hidden="true">{words.endsWith('low') ? '↓ ' : '↑ '}</span>
+                  {words}
                 </span>
-              )}
-              {report.low > 0 && (
-                <span className="tld-alarm">
-                  <span aria-hidden="true">↓ </span>
-                  {report.low} low
-                </span>
-              )}
-            </>
-          ) : (
-            'None'
-          )}
+              ))
+            : 'None'}
         </dd>
       </dl>
     </Dialog>

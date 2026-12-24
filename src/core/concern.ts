@@ -1,6 +1,7 @@
 // How close a value is to the concerning edges of its lab range, and whether a change or a yearly rate
 // moves it toward them (Ali's notes N-007 to N-010). Pure functions; the renderer only draws what these return.
 import type { Comparator, RateResult, RefRange } from '../shared/types'
+import { refStrictness } from './calc'
 
 /**
  * The range edges that are concerning. A closed range has two; "< 130" only its upper edge; "> 40" only its lower edge.
@@ -92,10 +93,12 @@ export function rateConcern(rate: RateResult, current: Valued | null, ref: RefRa
   const rising = perYear > 0
   if (Math.abs(perYear) < rateFloor(low, high)) return none
 
-  if (high !== null && v > high) {
+  // On a limit the range excludes ("< 5"), a value is already outside (audit A48).
+  const { lowStrict, highStrict } = ref ? refStrictness(ref) : { lowStrict: false, highStrict: false }
+  if (high !== null && (highStrict ? v >= high : v > high)) {
     return rising ? { concerning: true, reason: 'Already above the lab range and still rising each year.' } : none
   }
-  if (low !== null && v < low) {
+  if (low !== null && (lowStrict ? v <= low : v < low)) {
     return rising ? none : { concerning: true, reason: 'Already below the lab range and still falling each year.' }
   }
 

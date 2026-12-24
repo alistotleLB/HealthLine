@@ -45,7 +45,7 @@ import {
 } from './services/timeline'
 import { readPageImage } from './services/pages'
 import { buildVisitData } from './services/visit'
-import { htmlToPdf, saveVisitPdf, showSavedVisitPdf, visitHtml } from './visit-pdf'
+import { previewVisitPdf, saveVisitPdf, showSavedVisitPdf } from './visit-pdf'
 import type { VisitSelection } from '../shared/types'
 import {
   addDocuments,
@@ -364,11 +364,11 @@ export function registerIpc(): void {
   handle(IPC.searchEverything, (_e, profileId: unknown, query: unknown) => searchEverything(s, requireProfile(s, profileId), query))
   handle(IPC.visitData, (_e, profileId: unknown) => buildVisitData(s, requireProfile(s, profileId)))
   handle(IPC.visitPreview, async (_e, profileId: unknown, selection: unknown) => {
-    const pdf = await htmlToPdf(visitHtml(s, requireProfile(s, profileId), visitSelection(selection)).html)
+    const pdf = await previewVisitPdf(s, requireProfile(s, profileId), visitSelection(selection))
     return pdf.buffer.slice(pdf.byteOffset, pdf.byteOffset + pdf.byteLength)
   })
   handle(IPC.visitSave, (e, profileId: unknown, selection: unknown) =>
-    saveVisitPdf(s, requireProfile(s, profileId), visitSelection(selection), BrowserWindow.fromWebContents(e.sender))
+    saveVisitPdf(requireProfile(s, profileId), visitSelection(selection), BrowserWindow.fromWebContents(e.sender))
   )
   handle(IPC.visitShowSaved, () => showSavedVisitPdf())
 

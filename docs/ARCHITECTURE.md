@@ -349,6 +349,8 @@ value is painted over.
   its own field (correcting the flag leaves a check on the value open: audit A18).
 - `core/calc.ts` `refStrictness`: range words mean the same as signs ("below / less than / under 5.7" exclude 5.7
   like "< 5.7"; "above / over / more than" like "> 40"); "up to", "max", "at least", "min" include the bound (A20).
+  Brackets and colons ("(<5)", "Below: 5") read the same. It is the one place this is decided: statuses, converted
+  range texts, `rateConcern` and the words on screen (`format.ts` `limitWords`: "below 5" / "up to 5") all ask it.
 - `core/chart.ts` `tickText` labels every chart's gridlines with as many decimals as the step needs, up to 10 (A10).
 
 ### What keeps wrong data out (audit of 1.4.0, `tests/unit/audit-import.test.ts`)
@@ -456,6 +458,13 @@ Formulas, sources and rules: `docs/CALCULATIONS.md`.
   is `calc:<testId>`.
 - `src/core/variation.ts`: EFLM within-person variation and the log-normal change limit; `src/core/unusual.ts`:
   baseline and decimal-slip/outlier checks. `src/main/services/insight.ts` turns them into sentences.
+- One answer everywhere (audit A15, A16, A51, A53, A55), in `services/history.ts` and `services/derived.ts`:
+  `exactChange`/`shownChange` (percentage and verdict from unrounded values, judged in `variation.ts` `judgeUnit`),
+  `segmentsOf` (which results can be compared), `derivedOf` (calculated records; none from a test with a second row
+  still to be checked on that report) and `calcUnit` (saved choice, else the unit of the newest record). Latest,
+  History, All results, Compare, findings, the visit report and the AI summary input use these; don't work them out again.
+- `renderer/src/lib/latestStale.ts`: History marks Latest stale after a unit change or a joined test; Latest reloads
+  when it opens.
 - `src/main/services/sheets.ts`: All results (cumulative sheet) and Compare two reports view models.
 - `src/main/services/history.ts`: history points carry segment (a known method/specimen change breaks the line),
   change, verdict and unusual; personal target ranges (migration 10, `personal_targets`) via `history.setTarget`.
@@ -467,7 +476,8 @@ Formulas, sources and rules: `docs/CALCULATIONS.md`.
 The app computes; the model only words. Every model output is saved in `ai_outputs` with date, model and exact
 input, and is marked outdated when confirmed data changes (`store.markAiOutdated`).
 - `src/core/findings.ts`: the patterns HealthLine finds itself (repeated out of range, sustained change, shift from
-  the first result beyond the EFLM limit, one unusual result), each with result ids, count and months.
+  the first result beyond the EFLM limit, one unusual result), each with result ids, count and months. "In a row"
+  counts reports, not rows; the latest result's own status is passed on (`outOfRange.latest`), never assumed.
   `src/main/services/findings.ts` builds them per test (display units) with HealthLine's own sentence.
 - `src/main/ai/guard.ts`: number guard. A sentence holding a number not found in the model's input is dropped (0-2
   always allowed). A number used as a change ("rose by 12", "an increase of 12", "12 higher than", "+12", "(-70%)";
@@ -660,7 +670,8 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   get a `*` and a note in the PDF); medicine and supplement starts, dose changes and stops from the Timeline; the
   questions list. "Since last visit" = the newest doctor's note or visit-note document dated before today.
 - Accuracy rules (from the Codex review): a value's High/Low flag is worked out from the result as reported
-  (`reportedStatus`, as on every screen; see Units); with no range in the value's unit the printed range and the lab's own flag ("Lab: H") are shown; the AI
+  (`reportedStatus`, as on every screen; see Units); with no range in the value's unit the printed range and the lab's own flag ("Lab: H") are shown;
+  a critical lab mark is always printed, on older values too, and ticks the test by default; the AI
   wording of a finding is used only if every number in it belongs to that finding (`aiWordingFits`), because the
   Stage 5 review guard pools numbers across findings; untouched AI-drafted questions get a `*` and "Drafted by AI";
   two reports on one day show their collection times in the column heading.
@@ -675,7 +686,9 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   after each), with Inter embedded from `@fontsource/inter` and the footer "Values as reported by the lab. Calculated
   values marked. This report does not diagnose." plus "Page x of y". Save goes through the native save dialog
   (`showOverwriteConfirmation`); the screen then says what was saved and offers "Show in folder" (the last saved file
-  only). Nothing ticked: Save is off. The checklist is inert while a save runs, so the saved file matches the ticks.
+  only). Nothing ticked: Save is off. Save writes the previewed PDF itself, byte for byte (`previewVisitPdf` keeps the
+  newest one), and is off until the preview was made from the ticks on screen (`lib/visitPreview.ts` `visitCanSave`).
+  A preview that a newer one replaced before its turn is not printed; `PdfSlot` closes every PDF no longer shown.
 - Shared formatting (`fmtValue`, `unitLabel`, `rangeText`) moved to `core/format.ts` so the PDF prints values exactly
   like the screens; `renderer/src/lib/format.ts` re-exports them.
 - Tests: `tests/unit/visit.test.ts`; `tests/e2e/stage6-visit-report.spec.ts` saves two PDFs (the save dialog is answered

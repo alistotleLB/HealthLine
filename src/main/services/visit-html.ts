@@ -65,11 +65,17 @@ td.flag, th.flag { text-align: left; width: 17mm; }
 .pill.ok { color: #1e6b3a; background: #e4f2e7; }
 .none { color: #555a5f; }
 .labflag { font-size: 7.5pt; font-weight: 600; white-space: nowrap; }
+.labflag.critical { color: #b42a18; }
 .empty { color: #555a5f; margin-top: 10mm; text-align: center; }
 `
 
 const LOGO =
   '<svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><circle cx="16" cy="16" r="15" fill="#1f8a86"/><path d="M6 17h5l2.5-6 4 11 2.8-7H26" fill="none" stroke="#fff" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+
+/** The lab's own critical mark, printed whatever HealthLine's status is (audit A19). */
+function criticalHtml(v: VisitValue): string {
+  return v.critical && v.labFlag ? `<span class="labflag critical">Lab: ${esc(v.labFlag)}</span>` : ''
+}
 
 function valueHtml(v: VisitValue): string {
   const side = v.status === 'high' || v.interval?.partly === 'above' ? '▲' : v.status === 'low' || v.interval?.partly === 'below' ? '▼' : ''
@@ -90,13 +96,17 @@ function rangeHtml(v: VisitValue): string {
 }
 
 function flagHtml(v: VisitValue): string {
+  const status = statusHtml(v)
+  return v.critical ? `${status ? `${status}<br>` : ''}${criticalHtml(v)}` : status || (v.labFlag ? `<span class="labflag">Lab: ${esc(v.labFlag)}</span>` : '<span class="none">—</span>')
+}
+
+function statusHtml(v: VisitValue): string {
   if (v.interval?.partly) return `<span class="pill bad">${v.interval.partly === 'above' ? '▲ Partly high' : '▼ Partly low'}</span>`
   if (v.status === 'high') return '<span class="pill bad">▲ High</span>'
   if (v.status === 'low') return '<span class="pill bad">▼ Low</span>'
   if (v.status === 'normal') return '<span class="pill ok">In range</span>'
   // No range HealthLine can read: the lab's own flag as printed, without a colour HealthLine can't vouch for.
-  if (v.labFlag) return `<span class="labflag">Lab: ${esc(v.labFlag)}</span>`
-  return '<span class="none">—</span>'
+  return ''
 }
 
 function tableHtml(t: VisitTable): string {
@@ -107,7 +117,7 @@ function tableHtml(t: VisitTable): string {
     .join('')
   const rows = t.rows
     .map((r) => {
-      const cells = r.cells.map((list) => `<td>${list.length ? list.map(valueHtml).join('') : '<span class="none">—</span>'}</td>`).join('')
+      const cells = r.cells.map((list) => `<td>${list.length ? list.map((v) => valueHtml(v) + (v === r.latest ? '' : criticalHtml(v))).join('') : '<span class="none">—</span>'}</td>`).join('')
       const name = `${esc(r.name)}${r.calculated ? '<span class="calc">Calculated</span>' : ''}`
       return `<tr><td class="test">${name}</td>${cells}<td class="range">${rangeHtml(r.latest)}</td><td class="flag">${flagHtml(r.latest)}</td></tr>`
     })

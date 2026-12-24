@@ -3,8 +3,9 @@
 // search (src/core/search.ts): case and accents ignored, every word typed must appear, numbers match whole numbers.
 // Only confirmed results on confirmed reports are searched. Every hit says where it opens.
 import { dayOf } from '../../core/days'
+import { outsideWords } from '../../core/format'
 import { dayWords, findExcerpt, matchesAll, queryWords, wordsIn } from '../../core/search'
-import type { MeasurementKind, SearchGroup, SearchHit, SearchResultLine, SearchView, TimelineEntry } from '../../shared/types'
+import type { MeasurementKind, SearchGroup, SearchHit, SearchResultLine, SearchView, TimelineEntry, TimelineReport } from '../../shared/types'
 import type { ConfirmedResult, Store } from '../db/store'
 import { measureOf, printedDecimals, reportedStatus, resultInterval } from './history'
 import { DOCUMENT_KINDS, searchDocuments } from './documents'
@@ -48,7 +49,7 @@ function valueTexts(r: ConfirmedResult): string[] {
 
 // ---------- results and lab reports ----------
 
-function searchResults(store: Store, profileId: string, words: string[], reportCounts: Map<string, { results: number; high: number; low: number }>): SearchHit[] {
+function searchResults(store: Store, profileId: string, words: string[], reportCounts: Map<string, Pick<TimelineReport, 'results' | 'high' | 'low' | 'partlyHigh' | 'partlyLow'>>): SearchHit[] {
   const tests = store.listTests()
   const testOrder = new Map(tests.map((t, i) => [t.id, i]))
   const testById = new Map(tests.map((t) => [t.id, t]))
@@ -65,7 +66,7 @@ function searchResults(store: Store, profileId: string, words: string[], reportC
   for (const p of reports) {
     if (!matchesAll(reportText.get(p.id)!, words)) continue
     const c = reportCounts.get(p.id) ?? { results: 0, high: 0, low: 0 }
-    const flags = [c.high ? `${c.high} high` : null, c.low ? `${c.low} low` : null].filter(Boolean).join(', ')
+    const flags = outsideWords(c).join(', ')
     reportHits.push({
       key: `report:${p.id}`,
       kind: 'report',
