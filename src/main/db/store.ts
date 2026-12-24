@@ -34,8 +34,9 @@ import type {
 import { labKey } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
 import { normaliseUnit } from '../../core/units'
-import { reportSampleKinds } from '../../core/sample'
-import { waitingNote } from '../../core/review-rules'
+import { rangeMisreadBy140, valueMisreadBy140 } from '../../core/parse'
+import { reportSampleKinds, sampleContradicts, sampleQuestion } from '../../core/sample'
+import { possibleTests, waitingNote } from '../../core/review-rules'
 import { currentSchemaVersion, openDatabase } from './database'
 
 export type SourceKind = ReportSummary['sourceKind']
@@ -80,6 +81,10 @@ export interface ReportExtract {
   printedPatient: { name: string | null; dateOfBirth: string | null; dobIso: string | null; dobCandidates: string[]; sex: Sex | null }
   /** The patient each page prints (a file can hold two people's reports). Missing on reports from before 1.4.0. */
   pagePatients?: { page: number; name: string | null; dateOfBirth: string | null; days: string[] }[]
+  /** The collection date each page prints beside a label: compared with the report's own, also when that is answered later. */
+  pageDates?: { page: number; printed: string; days: string[] }[]
+  /** Pages read by a Retry whose printed lines were not checked yet (with linesUnchecked, on a report already added). */
+  uncheckedPages?: number[]
   /** The check for printed lines no row covers has not finished: nothing is added automatically, and Review says so. */
   linesUnchecked?: boolean
   comments: string[]
@@ -665,7 +670,58 @@ export class Store {
         upsert.run(d.id, d.name, d.description, d.category, d.specimen, d.kind, d.defaultUnit, d.loinc, d.loincVerified ? 1 : 0, d.icon, i)
         for (const a of d.aliases) alias.run(randomUUID(), d.id, a.text, a.lang)
       })
+      this.recheckSavedRows()
     })
+  }
+
+  /**
+   * Rows an earlier version saved wrongly wait on Review with a question (every start; a row asked about once no longer
+   * fits the condition): a result whose printed sample cannot be its test's, in the records as a blood test, and a
+   * decimal 1.4.0 read 1,000 times too high ("0.125" as 125). Numbers and ranges Ali typed himself are left alone.
+   */
+  private recheckSavedRows(): void {
+    const rows = this.db
+      .prepare(
+        `SELECT r.* FROM results r JOIN reports p ON p.id = r.report_id WHERE p.status IN ('confirmed', 'pending_review')
+           AND (r.specimen IS NOT NULL OR r.reported_text LIKE '%0.___%' OR r.ref_text LIKE '%0.___%')`
+      )
+      .all() as Row[]
+    if (rows.length === 0) return
+    const tests = new Map(this.listTests().map((t) => [t.id, t]))
+    const reports = new Set<string>()
+    for (const r of rows.map(toResult)) {
+      const test = r.testId ? tests.get(r.testId) : undefined
+      const asked = r.review?.issues.some((i) => i.field === 'test' && i.kind === 'unknown_test' && i.severity === 'meaning')
+      if ((r.status === 'confirmed' || !asked) && test && sampleContradicts(r.specimen, test.specimen)) {
+        if (r.status === 'confirmed') this.reopenResult(r.id)
+        else this.setAccepted(r.reportId, [r.id], false)
+        const message = sampleQuestion(r.specimen!, test.name)
+        this.setReviewIssues(r.id, [{ field: 'test', kind: 'unknown_test', severity: 'meaning', message }, ...(r.review?.issues ?? []).filter((i) => i.message !== message)])
+        reports.add(r.reportId)
+      }
+      const typed = new Set(this.listCorrections(r.id).map((c) => c.field))
+      const value = typed.has('value') ? null : valueMisreadBy140(r.reportedText, r.value)
+      const ref = typed.has('refText') ? null : rangeMisreadBy140(r.refText, { low: r.refLow, high: r.refHigh })
+      if (!value && !ref) continue
+      const message = value
+        ? `An earlier version of HealthLine read "${r.reportedText}" as ${r.value}. It is now read as ${value.value}. Check it against the page.`
+        : `An earlier version of HealthLine read the range "${r.refText}" without its decimal point. Check it against the page.`
+      this.rereadNumbers(
+        r.id,
+        { value: value ? value.value : r.value, comparator: r.comparator, valueDecimals: value ? value.decimals : r.valueDecimals, refLow: ref ? ref.low : r.refLow, refHigh: ref ? ref.high : r.refHigh },
+        { field: value ? 'value' : 'ref', kind: 'missing_decimal', severity: 'meaning', message }
+      )
+      reports.add(r.reportId)
+    }
+    for (const id of reports) if (this.getReport(id)?.status === 'confirmed') this.noteWaitingRows(id)
+  }
+
+  /** The note of an added report counts its rows that wait. */
+  private noteWaitingRows(reportId: string): void {
+    const n = this.db
+      .prepare("SELECT COUNT(*) AS n FROM results WHERE report_id = ? AND status = 'pending' AND id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new')")
+      .get(reportId) as Row
+    this.setPendingNote(reportId, waitingNote(Number(n.n)))
   }
 
   listTests(): TestDef[] {
@@ -762,6 +818,7 @@ export class Store {
       this.db.prepare('UPDATE OR IGNORE personal_targets SET test_id = ? WHERE test_id = ? AND profile_id = ?').run(testId, ownId, profileId)
       this.db.prepare('DELETE FROM personal_targets WHERE test_id = ? AND profile_id = ?').run(ownId, profileId)
       for (const p of printed) this.addLabAlias(testId, String(p.name), lang, String(p.lab))
+      this.recheckSavedRows() // a urine result joined to a blood test is asked about, never filed as one
       // The own test stays while another profile still uses it: results, a reminder or a target.
       const othersUseIt = this.db
         .prepare(
@@ -1150,10 +1207,7 @@ export class Store {
     }
     for (const id of reports) {
       this.calculationsMayChange(id)
-      const n = this.db
-        .prepare("SELECT COUNT(*) AS n FROM results WHERE report_id = ? AND status = 'pending' AND id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new')")
-        .get(id) as Row
-      this.setPendingNote(id, waitingNote(Number(n.n)))
+      this.noteWaitingRows(id)
     }
   }
 
@@ -1234,7 +1288,7 @@ export class Store {
    * only when it is, or may be, a test some formula uses.
    */
   private calculationsMayChange(reportId: string, row?: Pick<StoredResult, 'testId' | 'review'>): void {
-    if (row && !(row.testId ? [row.testId] : (row.review?.candidates ?? []).map((c) => c.testId)).some((t) => DERIVED_INPUTS.has(t))) return
+    if (row && !possibleTests({ ...row, accepted: false }).some((t) => DERIVED_INPUTS.has(t))) return
     const report = this.getReport(reportId)
     if (report?.status === 'confirmed') this.markAiOutdated(report.profileId)
   }
@@ -1253,6 +1307,17 @@ export class Store {
         .run(now.value, now.comparator, now.valueDecimals, now.refLow, now.refHigh, resultId)
       this.setReviewIssues(resultId, [issue, ...(r.review?.issues ?? []).filter((i) => i.kind !== 'missing_decimal')], r)
       if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
+    })
+  }
+
+  /** A result in the records whose test is in doubt leaves them and waits on Review until it is settled. */
+  reopenResult(resultId: string): void {
+    this.transaction(() => {
+      const r = this.getResult(resultId)
+      if (!r || r.status !== 'confirmed') return
+      this.forgetPendingDuplicateAnswers('result', resultId)
+      this.db.prepare("UPDATE results SET status = 'pending', accepted = 0 WHERE id = ?").run(resultId)
+      this.markAiOutdated(r.profileId)
     })
   }
 

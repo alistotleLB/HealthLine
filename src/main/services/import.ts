@@ -8,7 +8,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { closeLab } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
-import { parseNumber, parseRange, readPrintedTime } from '../../core/parse'
+import { decimalEvidence, parseNumber, parseRange, readPrintedTime, unclearPrintedNumber } from '../../core/parse'
+import { samePerson } from '../../core/patient'
+import { reportSamplesOf, type ReportSamples } from '../../core/sample'
 import { normaliseUnit } from '../../core/units'
 import { localToday } from '../../core/days'
 import type { BatchProgress, DateQuestion, ImportFile, ImportOutcome, Lang, RetryOutcome, ReviewIssue, TestDef } from '../../shared/types'
@@ -24,7 +26,7 @@ import { autoAdd } from './autoadd'
 import { batchProgress, isRunning, markRunning, needsRetry } from './batch'
 import { findDuplicates } from './duplicates'
 import { joinItems, toLines } from '../extract/layout'
-import { otherPeople, refreshNote, rematchSamples } from './review'
+import { otherPeople, otherProfiles, pageQuestions, pagesOfOtherDays, recheckPageDates, refreshNote, rematchSamples, storedPageDates } from './review'
 import { refreshUnread, setLinesUnchecked } from './unread'
 
 const NOT_A_REPORT = 'HealthLine reads lab reports saved as PDF, JPG, PNG or HEIC files, and this file is none of these.'
@@ -374,14 +376,15 @@ export async function retryBatch(store: Store, batchId: string, deps: ImportDeps
 
 async function retryOne(ctx: Ctx, f: BatchFileRow): Promise<ImportOutcome> {
   const report = f.reportId ? ctx.store.getReport(f.reportId) : null
+  // Interrupted before the check for printed lines no row covers had finished: it runs now, on a report already added
+  // and before more pages are read too, so nothing is missed.
+  if (report && report.status !== 'superseded' && report.extract?.linesUnchecked) refreshUnread(ctx.store, report.id, null)
   if (report && (report.status === 'superseded' || (report.status === 'confirmed' && f.failedPages.length === 0))) {
     // Confirmed or replaced meanwhile: nothing left to redo.
     set(ctx, f.idx, { state: 'done', failedPages: [], message: null, retryable: false })
     return importedOutcome(ctx, f.fileName, report.id, [])
   }
   if (report && f.failedPages.length === 0) {
-    // Interrupted before the check for printed lines no row covers had finished: it runs now, so nothing is missed.
-    if (report.extract?.linesUnchecked) refreshUnread(ctx.store, report.id, null)
     // Interrupted after an AI-first report was saved: only the automatic adding may be missing.
     if (report.extract?.aiFirst) {
       autoAdd(ctx.store, report.id, [])
@@ -487,7 +490,7 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
       }
       const ai = await readWithAi(ctx, idx, doc, opts, (m) => (ai1.miss = m))
       try {
-        ext = ai ?? { ...(await buildReport(ctx.deps, doc.pages, opts, doc.second)), kind: doc.kind, pageCount: doc.pageCount }
+        ext = ai ?? { ...(await buildOwn(ctx.deps, doc.pages, opts, (x) => lookAt(store, null, x, new Set()), doc.second)).ext, kind: doc.kind, pageCount: doc.pageCount }
       } catch (err) {
         // No results table on a scan or photo: import it with its number-holding lines to add or dismiss.
         if (!(err instanceof ExtractError) || err.kind !== 'failed') throw err
@@ -509,7 +512,7 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
     if (failedPages.length > 0) return failed(ctx, idx, fileName, `${pagesText(failedPages)} The other pages had no results. Retry reads the missing pages again.`, true)
     return failed(ctx, idx, fileName, 'No results were found in this file.', false)
   }
-  ext = await withTestSuggestions(ctx, idx, ext, opts)
+  ext = await withTestSuggestions(ctx, idx, ext, opts, doc ? reportSamplesOf(textOf(doc.pages)) : null)
   // A different file of a report already here (e.g. a scan or photo of an imported PDF): same accession, date and rows.
   const collected = resolveDate(ext.collected, 'collectedAt', ext.layoutKey ? store.getLabLayout(ext.layoutKey) : null)
   const same = identicalReport(store, profileId, ext, collected.iso ? { iso: collected.iso, candidates: [] } : ext.collected)
@@ -547,9 +550,10 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
 
 /**
  * The AI rows reading of a document's scanned or photographed pages (N-018), or null to keep the OCR reading
- * (AI off or unavailable, no such pages, or an answer that could not be used).
+ * (AI off or unavailable, no such pages, or an answer that could not be used). `retry`: every page of the report these
+ * pages belong to, and what it already says.
  */
-async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: ReadOpts, onMiss?: (m: AiFirstMiss) => void, whole: PageReading[] = doc.pages, decimalComma: boolean | null = null): Promise<ExtractedReport | null> {
+async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: ReadOpts, onMiss?: (m: AiFirstMiss) => void, retry?: { whole: PageReading[]; report: StoredReport }): Promise<ExtractedReport | null> {
   const aiRows = ctx.deps.aiRows
   if (!aiRows || !doc.pages.some((p) => p.source === 'ocr')) return null
   let provider: AiModelProvider
@@ -558,10 +562,16 @@ async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: 
   } catch {
     return null
   }
-  const details = detailsOf(whole, opts)
+  const all = retry?.whole ?? doc.pages
+  const { ext: everything, foreign } = lookAt(ctx.store, retry?.report ?? null, detailsOf(all, opts), new Set(doc.pages.map((p) => p.page)))
+  const own = all.filter((p) => !foreign.has(p.page))
+  const details = foreign.size && own.length ? ownFacts(everything, detailsOf(own, opts), foreign) : everything
   set(ctx, idx, { state: 'checking' })
   try {
-    const ext = await aiFirstReport(doc, details, opts, { provider, standIn: aiRows.standIn, identity: identityOf(ctx.store.getProfile(ctx.profileId), details), decimalComma, onMiss }, whole)
+    const identity = identityOf(ctx.store.getProfile(ctx.profileId), everything)
+    const before = retry ? ctx.store.listReportResults(retry.report.id).filter((r) => r.page === null || !foreign.has(r.page)) : []
+    const settled = { decimalComma: retry?.report.extract?.decimalComma ?? null, printedBefore: before.flatMap((r) => [r.reportedText, r.refText]) }
+    const ext = await aiFirstReport(doc, details, opts, { provider, standIn: aiRows.standIn, identity, ...settled, foreign, onMiss }, own.length ? own : all)
     return ext ? { ...ext, aiFirst: true } : null
   } catch {
     return null // never fails the file: the OCR reading stands
@@ -574,7 +584,7 @@ async function readWithAi(ctx: Ctx, idx: number, doc: ReadDocumentResult, opts: 
  * N-020: rows HealthLine could not match for certain get the AI's suggestion (pre-selected on Review, Ali confirms),
  * or are kept as the lab's own test when the AI says no known test fits. AI off or failing: rows are unchanged.
  */
-async function withTestSuggestions(ctx: Ctx, idx: number, ext: ExtractedReport, opts: ReadOpts): Promise<ExtractedReport> {
+async function withTestSuggestions(ctx: Ctx, idx: number, ext: ExtractedReport, opts: ReadOpts, samples: ReportSamples | null): Promise<ExtractedReport> {
   const aiRows = ctx.deps.aiRows
   if (!aiRows) return ext
   const asked = ext.rows.map((r, i) => ({ r, i })).filter(({ r }) => r.current && r.testId === null && r.reportedName.trim() && askable(questionOf(r)))
@@ -587,7 +597,7 @@ async function withTestSuggestions(ctx: Ctx, idx: number, ext: ExtractedReport, 
   }
   set(ctx, idx, { state: 'checking' })
   try {
-    const answers = await suggestTests(asked.map(({ r }) => questionOf(r)), opts.catalogue, provider, aiRows.standIn)
+    const answers = await suggestTests(asked.map(({ r }) => ({ ...questionOf(r), specimen: r.specimen, report: samples })), opts.catalogue, provider, aiRows.standIn)
     if (!answers) return ext
     const rows = [...ext.rows]
     asked.forEach(({ r, i }, n) => {
@@ -606,6 +616,86 @@ async function withTestSuggestions(ctx: Ctx, idx: number, ext: ExtractedReport, 
 
 function questionOf(r: ExtractedRow): MatchQuestion {
   return { label: r.reportedName, unit: r.unit, section: r.section, candidates: r.candidates.map((c) => c.testId) }
+}
+
+// ---------------------------------------------------------------------------
+// Pages of another person or another day in the same file (audit A9): their rows are kept and asked about, but nothing
+// printed on them (fasting, decimals, samples, patient, number, dates) says anything about this report.
+// ---------------------------------------------------------------------------
+
+/**
+ * A reading with the pages in it that are not this report's. On a report already in the records, a date read now that is
+ * not the report's belongs to the pages read now that print none of their own beside a label.
+ */
+function lookAt(store: Store, report: StoredReport | null, read: ExtractedReport, fresh: Set<number>): { ext: ExtractedReport; foreign: Set<number> } {
+  const days = daysOf(read.collected)
+  const other = report?.status === 'confirmed' && days.length > 0 && !days.includes(report.collectedAt.slice(0, 10))
+  const dated = read.pageCollected ?? []
+  const late = other ? [...fresh].filter((page) => !dated.some((p) => p.page === page)).map((page) => ({ page, collected: read.collected! })) : []
+  const ext = late.length ? { ...read, pageCollected: [...dated, ...late] } : read
+  return { ext, foreign: foreignPages(store, report, ext) }
+}
+
+/** The pages printed for someone else, or for another collection day. `report`: the saved report, null on its first import. */
+function foreignPages(store: Store, report: StoredReport | null, ext: ExtractedReport): Set<number> {
+  const people = storedPagePatients(ext)
+  const out = new Set<number>()
+  if (report?.extract) {
+    const extract = { ...report.extract, pagePatients: people, pageDates: storedPageDates(ext) }
+    for (const page of pagesOfOtherDays(store, { ...report, extract }).keys()) out.add(page)
+    const profile = report.status === 'confirmed' ? store.getProfile(report.profileId) : null
+    if (profile) for (const p of otherPeople(profile, extract, otherProfiles(store, profile.id))) out.add(p.page)
+  } else {
+    const own = daysOf(ext.collected)
+    for (const p of storedPageDates(ext)) if (own.length > 0 && p.days.length > 0 && !p.days.some((d) => own.includes(d))) out.add(p.page)
+  }
+  // Whose the report is: the patient known from its first reading, else the first one printed.
+  const known = report?.extract?.printedPatient
+  const main = known && (known.name || known.dateOfBirth)
+    ? { name: known.name, days: (known.dobIso ? [known.dobIso] : known.dobCandidates).map((d) => d.slice(0, 10)) }
+    : { name: ext.patient.name, days: daysOf(ext.patient.dateOfBirth) }
+  for (const p of people) if (samePerson(p, main) === false) out.add(p.page)
+  return out
+}
+
+/** A reading of every page with only what the report's own pages say about it (`own`: the reading of just those). */
+function ownFacts(all: ExtractedReport, own: ExtractedReport, foreign: Set<number>): ExtractedReport {
+  const used = new Set<ExtractedRow>()
+  const rows = all.rows.map((r) => {
+    if (r.box && foreign.has(r.box.page)) return r
+    const m = own.rows.find((x) => !used.has(x) && x.current === r.current && x.box?.page === r.box?.page && x.reportedName === r.reportedName && x.reportedText === r.reportedText)
+    if (!m) return r
+    used.add(m)
+    return { ...m, position: r.position }
+  })
+  return { ...own, kind: all.kind, pageCount: all.pageCount, layoutKey: own.layoutKey ?? all.layoutKey, comments: all.comments, pagePatients: all.pagePatients, pageCollected: all.pageCollected, noTable: all.noTable, rows }
+}
+
+/** buildReport, leaving out what the pages `look` finds are not the report's say about it. */
+async function buildOwn(deps: ImportDeps, pages: PageReading[], opts: ReadOpts, look: (ext: ExtractedReport) => ReturnType<typeof lookAt>, second?: PageReading[]): Promise<{ ext: ExtractedReport; foreign: Set<number> }> {
+  const { ext, foreign } = look(await buildReport(deps, pages, opts, second))
+  const own = pages.filter((p) => !foreign.has(p.page))
+  if (foreign.size === 0 || own.length === 0) return { ext, foreign }
+  try {
+    return { ext: ownFacts(ext, await buildReport(deps, own, opts, second?.filter((p) => !foreign.has(p.page))), foreign), foreign }
+  } catch (err) {
+    if (!(err instanceof ExtractError)) throw err
+    // Only the other pages hold a table: the report's own ones still say what is printed above it.
+    const { readReportDetails } = await import('../extract')
+    return { ext: ownFacts(ext, readReportDetails(own), foreign), foreign }
+  }
+}
+
+const textOf = (pages: PageReading[]): string => pages.flatMap((p) => toLines(p).map((l) => joinItems(l.items))).join('\n')
+
+/** Keeps what each page prints (whose it is, its date), for the questions asked about its rows. True when that is new. */
+function savePageFacts(store: Store, reportId: string, ext: ExtractedReport): boolean {
+  const known = store.getReport(reportId)?.extract
+  if (!known) return false
+  const facts = { pagePatients: ext.pagePatients ? storedPagePatients(ext) : known.pagePatients, pageDates: ext.pageCollected ? storedPageDates(ext) : known.pageDates }
+  if (JSON.stringify([facts.pagePatients, facts.pageDates]) === JSON.stringify([known.pagePatients, known.pageDates])) return false
+  store.updateReportHeader(reportId, { extract: { ...known, ...(facts.pagePatients ? { pagePatients: facts.pagePatients } : {}), ...(facts.pageDates ? { pageDates: facts.pageDates } : {}) } })
+  return true
 }
 
 /** Re-reads only the failed pages of a saved report and adds their rows to the same pending report. */
@@ -631,24 +721,38 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
   const report = store.getReport(reportId)
   if (!report) throw new Error('That report is no longer in HealthLine.')
   if (report.status === 'superseded') return finishImported(ctx, f.idx, f.fileName, reportId, [], false)
-  const wholeText = all.flatMap((p) => toLines(p).map((l) => joinItems(l.items))).join('\n')
+  // What the pages read now say about the report itself: only when one of them is its own.
+  const learn = (ext: ExtractedReport, foreign: Set<number>, merge: () => void, sections?: Map<string, string | null>): void => {
+    const ownText = textOf(all.filter((p) => !foreign.has(p.page)))
+    const news = [...fresh].some((n) => !foreign.has(n))
+    const changed = savePageFacts(store, reportId, ext)
+    if (news) {
+      rematchSamples(store, reportId, ownText, sections)
+      rereadDecimals(store, reportId, ext, foreign)
+    }
+    merge()
+    if (news) {
+      store.fillFasting(reportId, ext.fasting)
+      mergeHeader(store, ctx.profileId, reportId, ext, changed)
+    }
+    recheckPageDates(store, reportId) // the date may be settled now
+    refreshNote(store, store.getReport(reportId)!)
+  }
   if (report.extract?.aiFirst) {
     // A report read by the AI: its missing pages are read the same way; their rows go after the rows already here.
-    const aiExt = await readWithAi(ctx, f.idx, doc, opts, undefined, all, report.extract?.decimalComma ?? null)
-    if (aiExt) {
+    const read = await readWithAi(ctx, f.idx, doc, opts, undefined, { whole: all, report })
+    if (read) {
+      const { ext: aiExt, foreign } = lookAt(store, report, read, fresh)
       store.transaction(() => {
         const tail = store.listReportResults(reportId).reduce((m, r) => Math.max(m, r.position + 1), 0)
         const late = aiExt.rows.filter((r) => r.current).map((r, i) => ({ ...r, position: tail + i }))
-        rematchSamples(store, reportId, wholeText)
-        rereadDecimals(store, reportId, aiExt.decimalComma ?? null)
-        addRows(store, reportId, withPageChecks(store, reportId, aiExt, late), report.fasting ?? aiExt.fasting)
-        store.fillFasting(reportId, aiExt.fasting)
-        savePages(store, reportId, { ...doc, pageCount: report.pages })
-        setLinesUnchecked(store, reportId, true)
-        // With the rows, so a stop right after never reads these pages (and adds their rows) a second time.
-        store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
-        mergeHeader(store, ctx.profileId, reportId, aiExt, fresh)
-        refreshNote(store, store.getReport(reportId)!)
+        learn(aiExt, foreign, () => {
+          addRows(store, reportId, withPageChecks(store, reportId, late), report.fasting ?? aiExt.fasting)
+          savePages(store, reportId, { ...doc, pageCount: report.pages })
+          setLinesUnchecked(store, reportId, true, fresh)
+          // With the rows, so a stop right after never reads these pages (and adds their rows) a second time.
+          store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
+        })
       })
       refreshUnread(store, reportId, aiExt, fresh) // A6: printed lines no AI row covers, on the pages read now too
       autoAdd(store, reportId, still)
@@ -656,20 +760,23 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
     }
   }
   let ext: ExtractedReport
+  let foreign: Set<number>
   try {
-    ext = await buildReport(ctx.deps, all, opts)
+    ;({ ext, foreign } = await buildOwn(ctx.deps, all, opts, (x) => lookAt(store, report, x, fresh)))
   } catch (err) {
     // Still no results table (as readAndSave): keep the pages read now, and offer their lines holding a number to
     // add or dismiss, so Retry does not fail the same way again.
     if (!(err instanceof ExtractError) || err.kind !== 'failed') throw err
     const { readReportDetails } = await import('../extract')
+    const { ext: bare, foreign: others } = lookAt(store, report, readReportDetails(all), fresh)
+    const own = all.filter((p) => !others.has(p.page))
+    const facts = others.size && own.length ? ownFacts(bare, readReportDetails(own), others) : bare
     store.transaction(() => {
-      savePages(store, reportId, { ...doc, pageCount: report.pages })
-      setLinesUnchecked(store, reportId, true)
-      store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
-      rematchSamples(store, reportId, wholeText)
-      mergeHeader(store, ctx.profileId, reportId, readReportDetails(all), fresh)
-      refreshNote(store, store.getReport(reportId)!)
+      learn(facts, others, () => {
+        savePages(store, reportId, { ...doc, pageCount: report.pages })
+        setLinesUnchecked(store, reportId, true, fresh)
+        store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
+      })
     })
     refreshUnread(store, reportId, null, fresh)
     return finishImported(ctx, f.idx, f.fileName, reportId, still, doc.pages.some((p) => p.source === 'ocr'))
@@ -692,16 +799,18 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
       const position = m ? m.position : tail++
       if (position !== r.position) store.setResultPosition(r.id, position)
     }
-    rematchSamples(store, reportId, wholeText, sections)
-    rereadDecimals(store, reportId, ext.decimalComma ?? null)
     const late = current.filter((r) => r.box !== null && fresh.has(r.box.page))
-    addRows(store, reportId, withPageChecks(store, reportId, ext, late), report.fasting ?? ext.fasting)
-    store.fillFasting(reportId, ext.fasting)
-    savePages(store, reportId, { ...doc, pageCount: report.pages })
-    setLinesUnchecked(store, reportId, true)
-    store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
-    mergeHeader(store, ctx.profileId, reportId, ext, fresh)
-    refreshNote(store, store.getReport(reportId)!)
+    learn(
+      ext,
+      foreign,
+      () => {
+        addRows(store, reportId, withPageChecks(store, reportId, late), report.fasting ?? ext.fasting)
+        savePages(store, reportId, { ...doc, pageCount: report.pages })
+        setLinesUnchecked(store, reportId, true, fresh)
+        store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
+      },
+      sections
+    )
   })
   refreshUnread(store, reportId, ext, fresh) // N-014
   return finishImported(ctx, f.idx, f.fileName, reportId, still, doc.pages.some((p) => p.source === 'ocr'))
@@ -709,38 +818,16 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
 
 const daysOf = (d: PrintedDate | null | undefined): string[] => (d ? (d.iso ? [d.iso] : d.candidates) : []).map((x) => x.slice(0, 10))
 
-/** Pages that print a collection date which can't be this report's: another day's report can sit in the same file. */
-function pagesOfOtherDays(store: Store, report: StoredReport, ext: ExtractedReport): Map<number, string> {
-  const open = store.listDateQuestions(report.id).find((q) => q.field === 'collectedAt' && !q.answer)
-  // Before the date is settled, the page is compared with every day the report's own date can mean.
-  const own = [report.collectedAt.slice(0, 10), ...(open ? [...open.options.map((o) => o.iso.slice(0, 10)), ...daysOf(ext.collected)] : [])]
-  const known = !open || daysOf(ext.collected).length > 0
-  return new Map((known ? (ext.pageCollected ?? []) : []).filter((p) => daysOf(p.collected).length > 0 && !daysOf(p.collected).some((d) => own.includes(d))).map((p) => [p.page, p.collected.printed]))
-}
-
 /**
- * Asks about each row of a page that is printed for another collection date (audit A9). Rows recovered for a report
- * already in the records are also asked about when their page is someone else's: that report's patient check is over.
- * Only accepting the row answers it, never a correction of its value.
+ * Asks about each row of a page that is another day's or (on a report already in the records) another person's: the
+ * shared questions of services/review.ts pageQuestions, from the page facts stored with the report.
  */
-function withPageChecks(store: Store, reportId: string, ext: ExtractedReport, rows: ExtractedRow[]): ExtractedRow[] {
+function withPageChecks(store: Store, reportId: string, rows: ExtractedRow[]): ExtractedRow[] {
   const report = store.getReport(reportId)
-  const profile = report && store.getProfile(report.profileId)
-  if (!report || !profile) return rows
-  const added = report.status === 'confirmed'
-  const others = added && report.extract ? otherPeople(profile, { ...report.extract, pagePatients: storedPagePatients(ext) }) : []
-  const otherDays = pagesOfOtherDays(store, report, ext)
-  const days = daysOf(ext.collected)
-  const otherDay = added && days.length > 0 && !days.includes(report.collectedAt.slice(0, 10))
+  if (!report) return rows
+  const questions = pageQuestions(store, report)
   return rows.map((r) => {
-    const issues: ReviewIssue[] = []
-    const ask = (message: string): number => issues.push({ field: 'value', kind: 'other_page', severity: 'meaning', message })
-    const page = r.box?.page
-    const someone = others.find((p) => p.page === page)
-    if (someone) ask(`Page ${someone.page} is printed for ${someone.name ?? 'someone with another date of birth'}. Remove this row if it is not ${profile.name}'s.`)
-    const printed = page === undefined ? undefined : otherDays.get(page)
-    if (printed) ask(`Page ${page} prints another collection date (${printed}). Remove this row if it belongs to another report.`)
-    else if (otherDay) ask(`The page read now prints another collection date (${ext.collected!.printed}). Check that this result belongs to this report.`)
+    const issues = questions(r.box?.page)
     return issues.length ? { ...r, issues: [...r.issues, ...issues] } : r
   })
 }
@@ -748,13 +835,38 @@ function withPageChecks(store: Store, reportId: string, ext: ExtractedReport, ro
 /**
  * A recovered page can show how the report writes decimals. Rows saved before it whose number then means something else
  * ("1,250" was read as 1250) are read again and asked about, also when they were already accepted or added. Numbers and
- * ranges Ali typed himself are left alone (audit A5).
+ * ranges Ali typed himself are left alone (audit A5). A page that writes them the other way than the report was read
+ * leaves it without one style: numbers that can be read both ways keep their value and wait for Ali.
  */
-function rereadDecimals(store: Store, reportId: string, decimalComma: boolean | null): void {
-  const was = store.getReport(reportId)?.extract?.decimalComma ?? null
-  if (decimalComma === null || decimalComma === was) return
+function rereadDecimals(store: Store, reportId: string, ext: ExtractedReport, foreign: Set<number>): void {
+  const extract = store.getReport(reportId)?.extract
+  const was = extract?.decimalComma ?? null
+  const saved = store.listReportResults(reportId).filter((r) => r.page === null || !foreign.has(r.page))
+  const seen = decimalEvidence([...ext.rows.filter((r) => !r.box || !foreign.has(r.box.page)), ...saved].flatMap((r) => [r.reportedText, r.refText]))
+  const both = was !== null && (was ? seen.point : seen.comma)
+  const decimalComma = both ? null : (was ?? ext.decimalComma ?? null)
+  if (!extract || decimalComma === was) return
+  store.updateReportHeader(reportId, { extract: { ...extract, decimalComma } })
   const corrected = store.correctedFields(reportId)
-  for (const r of store.listReportResults(reportId)) {
+  if (both) {
+    for (const r of saved) {
+      const typed = corrected.get(r.id) ?? new Set<string>()
+      const value = r.value !== null && !typed.has('value') && unclearPrintedNumber(r.reportedText, null)
+      if (!value && (typed.has('refText') || !unclearPrintedNumber(r.refText, null))) continue
+      const readings = [false, true].map((c) => parseNumber(r.reportedText, { decimalComma: c })?.value)
+      const message = value
+        ? `Another page writes decimals the other way, so "${r.reportedText}" can be ${Math.max(...readings.map(Number))} or ${Math.min(...readings.map(Number))}. Check it against the page.`
+        : `Another page writes decimals the other way, so the range "${r.refText}" can be read as thousands or as decimals. Check it against the page.`
+      store.rereadNumbers(
+        r.id,
+        { value: r.value, comparator: r.comparator, valueDecimals: r.valueDecimals, refLow: r.refLow, refHigh: r.refHigh },
+        { field: value ? 'value' : 'ref', kind: 'missing_decimal', severity: 'meaning', message }
+      )
+    }
+    return
+  }
+  if (decimalComma === null) return
+  for (const r of saved) {
     const typed = corrected.get(r.id) ?? new Set<string>()
     const before = parseNumber(r.reportedText, { decimalComma: was })
     const after = parseNumber(r.reportedText, { decimalComma })
@@ -777,18 +889,13 @@ function rereadDecimals(store: Store, reportId: string, decimalComma: boolean | 
  * A header page recovered by Retry: report facts the first reading lacked (patient, lab, accession, dates) are
  * filled in, so the patient check, the amendment link and the date questions use them. Known facts are kept.
  * On a report already in the records its date and patient are settled; what a page can still show is that it is another
- * version of a report here (audit A10). A page of someone else's, or of another day, says nothing about this report.
+ * version of a report here (audit A10). `ext` holds only what the report's own pages say (ownFacts); `changed`: something
+ * else about the report became known with it.
  */
-function mergeHeader(store: Store, profileId: string, reportId: string, ext: ExtractedReport, fresh: Set<number>): void {
+function mergeHeader(store: Store, profileId: string, reportId: string, ext: ExtractedReport, changed: boolean): void {
   const report = store.getReport(reportId)
   if (!report || report.status === 'superseded') return
   const added = report.status === 'confirmed'
-  if (added) {
-    const profile = store.getProfile(profileId)
-    const others = profile && report.extract ? otherPeople(profile, { ...report.extract, pagePatients: storedPagePatients(ext) }) : []
-    const days = daysOf(ext.collected)
-    if (others.some((p) => fresh.has(p.page)) || [...pagesOfOtherDays(store, report, ext).keys()].some((p) => fresh.has(p)) || (days.length > 0 && !days.includes(report.collectedAt.slice(0, 10)))) return
-  }
   const patch: Parameters<Store['updateReportHeader']>[1] = {}
   const known = report.extract
   if (known) {
@@ -801,11 +908,8 @@ function mergeHeader(store: Store, profileId: string, reportId: string, ext: Ext
       dobCandidates: p.dateOfBirth ? p.dobCandidates : (dob?.candidates ?? []),
       sex: p.sex ?? ext.patient.sex
     }
-    // `ext` is a reading of the whole report, the recovered pages included.
-    const pagePatients = ext.pagePatients ? storedPagePatients(ext) : known.pagePatients
-    const decimalComma = known.decimalComma ?? ext.decimalComma ?? null
-    if (JSON.stringify([printedPatient, pagePatients, decimalComma]) !== JSON.stringify([p, known.pagePatients, known.decimalComma ?? null]) || (known.amended !== true && ext.amended)) {
-      patch.extract = { ...known, decimalComma, printedPatient, ...(pagePatients ? { pagePatients } : {}), amended: known.amended || ext.amended }
+    if (JSON.stringify(printedPatient) !== JSON.stringify(p) || (known.amended !== true && ext.amended)) {
+      patch.extract = { ...known, printedPatient, amended: known.amended || ext.amended }
     }
   }
   const labUnknown = !report.labName || report.labName === 'Unknown lab'
@@ -833,7 +937,7 @@ function mergeHeader(store: Store, profileId: string, reportId: string, ext: Ext
       if (field === 'collectedAt' && r.question.options[0]) patch.collectedAt = r.question.options[0].iso
     }
   }
-  if (Object.keys(patch).length === 0) return
+  if (Object.keys(patch).length === 0 && !changed) return
   store.updateReportHeader(reportId, patch)
   // What is known now may show that this is an amendment, or the original of one (audit A10): the number, the
   // "amended" mark, the lab or the date can each come from the recovered page.
@@ -911,6 +1015,7 @@ function saveReport(
       sex: ext.patient.sex
     },
     pagePatients: storedPagePatients(ext),
+    pageDates: storedPageDates(ext),
     comments: ext.comments,
     amended: ext.amended,
     decimalComma: ext.decimalComma ?? null,
@@ -954,7 +1059,7 @@ function saveReport(
   applyAmendLink(store, amend, reportId)
   for (const q of questions) store.saveDateQuestion(reportId, q)
 
-  const { rows, needsReview } = addRows(store, reportId, withPageChecks(store, reportId, ext, ext.rows), ext.fasting)
+  const { rows, needsReview } = addRows(store, reportId, withPageChecks(store, reportId, ext.rows), ext.fasting)
 
   if (!amend.storeSuperseded) store.setPendingNote(reportId, pendingNote(store, profileId, reportId, questions.length, needsReview, amend.supersedesReportId !== null))
   return { kind: 'imported', fileName, reportId, rows, needsReview }

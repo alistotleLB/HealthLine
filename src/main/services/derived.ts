@@ -3,6 +3,7 @@
 // (eGFR 88) and HealthLine's own calculation (91) are both kept; calculated records have their own series.
 import { DERIVED, calculateDerived, type DerivedContext } from '../../core/derived'
 import { methodKey, specimenKey } from '../../core/method'
+import { possibleTests } from '../../core/review-rules'
 import { sampleKindOf } from '../../core/sample'
 import { normaliseUnit } from '../../core/units'
 import type { Profile } from '../../shared/types'
@@ -115,15 +116,15 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile, waiting: Map
 }
 
 /**
- * Tests with a row still to be checked, per confirmed report. A row whose test is not settled counts for every test it
- * may be (audit A55). Rows answered "leave out the new one" do not count.
+ * Tests with a row still to be checked, per confirmed report. A row whose test is not settled, also one the AI only
+ * suggested a test for, counts for every test it may be (audit A55). Rows answered "leave out the new one" do not count.
  */
 function waitingTests(store: Store, profileId: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
   for (const rep of store.listReportsWithWaitingRows(profileId)) {
     const answers = store.duplicateAnswers(rep.id)
     const rows = store.listReportResults(rep.id).filter((r) => r.status === 'pending' && answers.get(r.id)?.answer !== 'skip_new')
-    out.set(rep.id, new Set(rows.flatMap((r) => (r.testId ? [r.testId] : (r.review?.candidates ?? []).map((c) => c.testId)))))
+    out.set(rep.id, new Set(rows.flatMap(possibleTests)))
   }
   return out
 }

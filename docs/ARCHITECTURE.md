@@ -203,7 +203,8 @@ A date after today (a misread year) is never kept: it becomes a question with no
 those not after today are offered (audit A9). With no collection date printed, the collection date is asked, with
 the report date as the first choice; it is never copied silently (audit A19). Until answered, the report holds a
 placeholder date and confirming is blocked. In Review the date dialog offers the found dates as choices and a date box; `answerDate` accepts an offered date or any typed real date, and either way only
-not after today (a question saved by an older version may still offer a later one; 1.1.1).
+not after today (a question saved by an older version may still offer a later one; 1.1.1). The answer is compared with
+the date each page prints (`recheckPageDates`, see "Pages of one file").
 
 ### Unread lines (N-014)
 
@@ -217,12 +218,14 @@ with no line holding a number ("No results table was found in this photo.").
 
 The check can fail (a full disk). `setLinesUnchecked` marks the report before the check starts and `refreshUnread`
 clears the mark only once the lines are stored, so a failure or a stop halfway leaves it: nothing is added
-automatically, Review says "HealthLine couldn't check this report for lines it missed", and Retry of an interrupted
-import runs the check again.
+automatically, Review says "HealthLine couldn't check this report for lines it missed", and the next Retry finishes the
+check first, on an added report too. `ReportExtract.uncheckedPages` names the pages a stopped Retry left, so reading
+another page never clears the mark without them.
 
 A line Ali adds is matched like a read row (`matchLine`): the nearest heading above it (`core/sample.ts`
 `headingSample`), the samples the whole report names and the unit on the line. When the report names urine, semen or
-stool and no heading says which sample the line is, a blood test is offered, never decided.
+stool and no heading says which sample the line is, a blood test is offered, never decided. It also gets its page's
+questions (`pageQuestions`).
 
 ### Pages of one file (whose they are, and which sample)
 
@@ -232,10 +235,21 @@ stool and no heading says which sample the line is, a blood test is offered, nev
   page 1's patient nor the profile (different birth dates, or a different name; a scan's one-letter slip counts as the
   same person only when the birth dates agree). Review warns with the page and the name, confirming asks, and nothing is
   added automatically.
+- **One name, two people** (`core/patient.ts`): "Jr", "Sr", "II" on one side only is another person (`nameFits`), and a
+  name another profile fits at least as well is asked about (`rivalProfile`). A printed birth date that is this
+  profile's settles both. A middle name or a missing family name nobody else here has asks nothing.
+- **What a page prints about itself** is stored (`ReportExtract.pagePatients`, `pageDates`) and turned into questions in
+  one place, `services/review.ts` `pageQuestions`: for rows of an import, of a Retry, from the AI check and from unread
+  lines. `recheckPageDates` asks again once the collection date is answered or found. The date he was asked about never
+  counts against the page that prints it. Reports saved without `pageDates` have them read from their stored pages.
+- **Another person's or day's page says nothing about the report** (`import.ts` `lookAt`, `foreignPages`, `ownFacts`): its
+  rows are kept and asked about, but the fasting note, decimal style, sample, patient, number, lab and dates come only
+  from a reading of the report's own pages, at import and at Retry.
 - **Pages read later by Retry** get the facts printed on the whole report (title, sample, fasting note, patient, dates):
   `aiFirstReport(..., whole)`. Page 2 of a urine report is filed the same whether it was read at once or later. When
   the page that names the sample is the one recovered, `rematchSamples` (`services/review.ts`) matches the blood tests
-  saved before it again, never one Ali chose; a row that changes has to be accepted again.
+  saved before it again, never one Ali chose or one that prints its own blood sample; a row that changes has to be
+  accepted again, and one already in the records leaves them until then (`store.reopenResult`).
 - **Stopping halfway:** the batch file's report id and remaining failed pages are saved in the same transaction as the
   report and its pages, so Retry continues instead of taking the file for a copy or adding a page twice.
 
@@ -366,9 +380,13 @@ value is painted over.
   it proves nothing. Any other number read at the value's place is a doubt too.
 - **Decimal style (A5):** `core/parse.ts` `decimalStyleOf` decides once per report. A separator before exactly three digits
   is no evidence ("248.000", "1,250"). With no evidence, or with both styles on one report, `unclearPrintedNumber` rows
-  wait on Review. "0.125" is always a decimal. Retry uses the style already settled, and saves the one a recovered page
-  settles; `import.ts` `rereadDecimals` then reads the earlier rows again. A number that means something else now waits
-  with the question, also when it was already added (`store.rereadNumbers`); typed values are left alone.
+  wait on Review. "0.125" is always a decimal. Retry weighs the style already settled with what the new pages print
+  (`decimalEvidence`): both styles leave none, and saved numbers that can be read two ways wait again. When a recovered
+  page settles the style, `import.ts` `rereadDecimals` reads the earlier rows again. A number that means something else
+  now waits with the question, also when it was already added (`store.rereadNumbers`); typed values are left alone.
+- **Saved by 1.4.0 (`store.recheckSavedRows`, at every start):** a "0.125" stored as 125, or a range read that way
+  (`core/parse.ts` `valueMisreadBy140`, `rangeMisreadBy140`: only when the stored number is exactly that misreading and
+  was not typed), is read again and waits with a question; so does a result whose sample contradicts its test.
 - **Whose report (A6):** automatic adding needs `core/patient.ts` `printedForPerson` (a birth date
   that can mean only one day, or two whole words of the name; a family name alone is no proof). A
   page naming someone who can't be compared (another alphabet, no birth date) also waits (V3).
@@ -393,7 +411,12 @@ value is painted over.
   reading; one that prints neither says nothing.
 - **Sample against test (A26):** a row whose own printed sample contradicts its test ("Creatinine", Sample: Urine) is
   matched again as if the sample stood over it, else asked (`extract/index.ts` `matchBySample`, `core/sample.ts`
-  `sampleContradicts`). Typing the sample on Review asks the same, and calculations never use such a row.
+  `sampleContradicts`); doubts about the printed number itself stay. Typing the sample on Review asks the same and takes an
+  added result out of the records. Accepting is not enough for such a row (`ReviewRow.wrongSample`): the test or the
+  sample must change ("Keep as its own test" always works). An AI suggestion from another sample is dropped
+  (`suggestionFits`).
+- **Tests not settled yet (A55):** `core/review-rules.ts` `possibleTests` decides which calculations a waiting row holds up;
+  a test the AI only suggested counts with every other candidate.
 - **Method and sample (A26, `core/method.ts`, `extract/row-details.ts`, `tests/unit/row-details.test.ts`):** read from the
   page beside the rows, never from the model: a Method or Sample column (`layout.ts` kinds `method`/`specimen`: whole name
   only, never enough to make a line a header, left out of the layout key), a "Method: ..." / "Specimen: ..." line beside or

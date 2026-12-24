@@ -1,6 +1,7 @@
 // AI suggestion of which known test a printed name is (N-020: "AI suggests, I confirm").
 // Only the printed test names, units and section headings are sent: no values, dates or patient details. The answer
 // is a suggestion: HealthLine pre-selects it on Review and Ali confirms it with one click; nothing is added on it.
+import { suggestionFits, type ReportSamples } from '../../core/sample'
 import type { TestDef } from '../../shared/types'
 import { STANDIN_MODEL } from './providers'
 import type { AiModelProvider } from './types'
@@ -12,6 +13,9 @@ export interface MatchQuestion {
   section: string | null
   /** HealthLine's own closest tests, best first. */
   candidates: string[]
+  /** The sample printed for the row, and the samples the report names. Never sent: the answer is checked against them. */
+  specimen?: string | null
+  report?: ReportSamples | null
 }
 
 /** Per question, in order: the suggested test id, 'none' when the AI says no known test fits, or null for no suggestion. */
@@ -52,11 +56,17 @@ export function askable(q: MatchQuestion): boolean {
 
 /**
  * Asks the model which known test each printed name is. Returns null when the AI is not available or the answer
- * is unusable (the rows then wait with HealthLine's own candidates, as before).
+ * is unusable (the rows then wait with HealthLine's own candidates, as before). A test measured in another sample than
+ * the row's is no suggestion: that row keeps its own question.
  */
 export async function suggestTests(questions: MatchQuestion[], catalogue: TestDef[], provider: AiModelProvider, standIn = false): Promise<MatchAnswers | null> {
   if (questions.length === 0) return []
-  if (standIn || provider.model === STANDIN_MODEL) return questions.map((q) => q.candidates[0] ?? 'none') // deterministic: HealthLine's best candidate
+  const fits = (q: MatchQuestion, id: string): boolean => {
+    const test = catalogue.find((t) => t.id === id)
+    return !test || suggestionFits(q, q.report ?? null, test.specimen)
+  }
+  // Deterministic: HealthLine's best candidate.
+  if (standIn || provider.model === STANDIN_MODEL) return questions.map((q) => (q.candidates.length === 0 ? 'none' : (q.candidates.find((c) => fits(q, c)) ?? null)))
   try {
     const st = await provider.status()
     if (st.state !== 'ready') return null
@@ -70,7 +80,8 @@ export async function suggestTests(questions: MatchQuestion[], catalogue: TestDe
       maxTokens: 4000
     })
     if (res.kind === 'failed') return null
-    return parseMatches(res.json, questions, new Set(tests.map((t) => t.id)))
+    const answers = parseMatches(res.json, questions, new Set(tests.map((t) => t.id)))
+    return answers?.map((a, n) => (a && a !== 'none' && !fits(questions[n], a) ? null : a)) ?? null
   } catch {
     return null
   }

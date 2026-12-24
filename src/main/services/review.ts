@@ -6,8 +6,8 @@ import { fmtValue } from '../../core/format'
 import { isQualitativeWord, readTypedNumber, readTypedRange } from '../../core/parse'
 import { isPerFieldUnit, readInterval } from '../../core/interval'
 import { canLearnLabAlias, matchTest, unitContradictsTwin } from '../../core/match'
-import { reportSamplesOf, sampleContradicts, sampleOfTest, sampleQuestion } from '../../core/sample'
-import { namesMatch, nameTokens, samePerson } from '../../core/patient'
+import { reportSamplesOf, sampleContradicts, sampleKindOf, sampleOfTest, sampleQuestion } from '../../core/sample'
+import { nameFits, namesMatch, nameTokens, rivalProfile, samePerson, type PrintedPerson } from '../../core/patient'
 import { checkPlausibility } from '../../core/plausibility'
 import { aiTestOpen, hasNoValue, needsChecking, waitingNote, waitingRows } from '../../core/review-rules'
 import { convertMeasure, isUnitlessUnit, normaliseUnit } from '../../core/units'
@@ -30,12 +30,14 @@ import type {
   TestDef
 } from '../../shared/types'
 import { isRealPastDate, type CorrectableField, type ReportExtract, type StoredReport, type StoredResult, type Store } from '../db/store'
+import type { ExtractedReport } from '../extract/types'
 import { deleteWithFiles } from './documents'
 import { supersedesView, amendQuestionOf, dropWrongLinks, recheckAmendLinks } from './amend'
 import { retryBatchOf, stillReading } from './batch'
 import { duplicateBlocker, findDuplicates } from './duplicates'
 import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
-import { listPages, pageImagePaths } from './pages'
+import { detailsOf } from './airead'
+import { listPages, pageImagePaths, pageReadings } from './pages'
 import { printedDecimals } from './latest'
 import { reportedStatus, resultInterval, testChoices } from './history'
 import { labQuestionOf } from './labs'
@@ -126,6 +128,13 @@ function isIdentityQuestion(i: ReviewIssue): boolean {
 /** Warnings about the value that the page reader can give for reasons this file can't check again. */
 const READER_KINDS = new Set<ReviewIssue['kind']>(['implausible', 'missing_decimal', 'dropped_comparator', 'adjacent_row'])
 
+/** Whether checkRow gives this warning about the row as printed: one only the page reader could give can't be worked out
+ *  again here, so it stays when the row's test changes ("1,250" can still be 1.25: audit A34). */
+function repeatable(r: StoredResult, test: TestDef | null): (i: ReviewIssue) => boolean {
+  const mine = checkRow(r, test, true)
+  return (i) => !READER_KINDS.has(i.kind) || mine.some((m) => m.kind === i.kind && m.message === i.message)
+}
+
 /** Which issue kinds a correction to a field makes HealthLine check again. */
 const RECHECK: Record<ReviewField, ReviewIssue['kind'][]> = {
   value: ['implausible', 'unparsed', 'missing_decimal', 'dropped_comparator', 'adjacent_row', 'unknown_unit'],
@@ -141,17 +150,22 @@ const RECHECK: Record<ReviewField, ReviewIssue['kind'][]> = {
 
 export { namesMatch }
 
+const mainPatient = (p: ReportExtract['printedPatient']): PrintedPerson => ({ name: p.name, days: p.dobIso ? [p.dobIso.slice(0, 10)] : p.dobCandidates.map((c) => c.slice(0, 10)) })
+
+/** The family's other profiles: a printed name can fit one of them better. */
+export const otherProfiles = (store: Store, profileId: string): Profile[] => store.listProfiles().filter((p) => p.id !== profileId)
+
 /** Pages that print someone who is not this profile's person, leaving out the patient the main check already covers. */
-export function otherPeople(profile: Profile, extract: ReportExtract | null): NonNullable<ReportExtract['pagePatients']> {
+export function otherPeople(profile: Profile, extract: ReportExtract | null, family: Profile[] = []): NonNullable<ReportExtract['pagePatients']> {
   const main = extract?.printedPatient
   if (!main) return []
-  const first = { name: main.name, days: main.dobIso ? [main.dobIso.slice(0, 10)] : main.dobCandidates.map((c) => c.slice(0, 10)) }
+  const first = mainPatient(main)
   const own = { name: profile.name, days: [profile.dateOfBirth] }
   // When page 1 already shows someone else, the main warning names them: their other pages are not listed again.
-  const told = samePerson(first, own) === false
+  const told = samePerson(first, own) === false || rivalProfile(profile, family, first) !== null
   const ownWords = nameTokens(profile.name)
   return (extract.pagePatients ?? []).filter((p) => {
-    if (samePerson(p, own) === false) return !(told && samePerson(p, first) === true)
+    if (samePerson(p, own) === false || rivalProfile(profile, family, p)) return !(told && samePerson(p, first) === true)
     // A short profile name ("Rami") fits both Rami Haddad and Rami Khalil: pages that disagree with each other are
     // told too, unless this one is the profile's person by birth date or prints no other name than theirs.
     if (told || p.days.includes(profile.dateOfBirth) || nameTokens(p.name ?? '').every((w) => ownWords.includes(w))) return false
@@ -160,27 +174,108 @@ export function otherPeople(profile: Profile, extract: ReportExtract | null): No
 }
 
 /** "Page 2 is printed for Maya Khalil." for a file that also holds someone else's page. */
-function otherPeopleText(profile: Profile, extract: ReportExtract | null): string | null {
-  const others = otherPeople(profile, extract)
+function otherPeopleText(profile: Profile, extract: ReportExtract | null, family: Profile[]): string | null {
+  const others = otherPeople(profile, extract, family)
   if (others.length === 0) return null
   const who = others.map((p) => (p.name ? `page ${p.page} is printed for ${p.name}` : `page ${p.page} shows another date of birth (${p.dateOfBirth})`))
   const list = who.length === 1 ? who[0] : `${who.slice(0, -1).join(', ')} and ${who[who.length - 1]}`
   return `This file may hold results for more than one person: ${list}. Remove any rows that are not ${profile.name}'s.`
 }
 
-export function patientWarning(profile: Profile, extract: ReportExtract | null): string | null {
+/** `family`: the other profiles, one of which the printed name may fit better (otherProfiles). */
+export function patientWarning(profile: Profile, extract: ReportExtract | null, family: Profile[] = []): string | null {
   if (!extract) return null
   const p = extract.printedPatient
   const reasons: string[] = []
-  if (p.name && !namesMatch(profile.name, p.name)) reasons.push('name')
-  const dobKnown = p.dobIso ? [p.dobIso.slice(0, 10)] : p.dobCandidates.map((c) => c.slice(0, 10))
+  const printed = mainPatient(p)
+  if (!nameFits(profile, printed)) reasons.push('name')
+  const dobKnown = printed.days
   if (dobKnown.length > 0 && !dobKnown.includes(profile.dateOfBirth)) reasons.push('date of birth')
   if (p.sex && p.sex !== profile.sex) reasons.push('sex')
-  const others = otherPeopleText(profile, extract)
+  const others = otherPeopleText(profile, extract, family)
+  const rival = reasons.length === 0 ? rivalProfile(profile, family, printed) : null
+  if (rival) {
+    const which = rival.better
+      ? `This report may not be ${profile.name}'s: the name printed on it (${p.name}) fits ${rival.profile.name}'s profile better.`
+      : `The name printed on this report (${p.name}) fits more than one profile, and no birth date on it tells them apart. Check that it is ${profile.name}'s.`
+    return others ? `${which} ${others}` : which
+  }
   if (reasons.length === 0) return others
   const what = reasons.length === 1 ? reasons[0] : `${reasons.slice(0, -1).join(', ')} and ${reasons[reasons.length - 1]}`
   const main = `This report may not be ${profile.name}'s: the ${what} printed on it ${reasons.length === 1 ? 'does' : 'do'} not match this profile.`
   return others ? `${main} ${others}` : main
+}
+
+// ---------------------------------------------------------------------------
+// Pages of another person or another day (audit A9)
+// ---------------------------------------------------------------------------
+
+type PageFacts = Pick<StoredReport, 'id' | 'profileId' | 'status' | 'collectedAt' | 'extract'>
+
+const PAGE_DATE = /^Page \d+ prints another collection date \(/
+
+/** The collection date each page prints. A report saved before these were kept has them read from its stored pages. */
+function pageDatesOf(store: Store, report: PageFacts): NonNullable<ReportExtract['pageDates']> {
+  if (report.extract?.pageDates) return report.extract.pageDates
+  const pages = pageReadings(store, report.id)
+  return pages.length > 1 ? storedPageDates(detailsOf(pages, { catalogue: store.listTests() })) : []
+}
+
+/** What a reading found printed on each page, as stored. */
+export function storedPageDates(ext: Pick<ExtractedReport, 'pageCollected'>): NonNullable<ReportExtract['pageDates']> {
+  return (ext.pageCollected ?? []).map((p) => ({ page: p.page, printed: p.collected.printed, days: [...new Set((p.collected.iso ? [p.collected.iso] : p.collected.candidates).map((d) => d.slice(0, 10)))] }))
+}
+
+/** Pages that print a collection date which can't be this report's, with the date as printed. */
+export function pagesOfOtherDays(store: Store, report: PageFacts): Map<number, string> {
+  const q = store.listDateQuestions(report.id).find((x) => x.field === 'collectedAt')
+  // Nothing to compare with until the report has a date, or two it can be.
+  if (q && !q.answer && (!q.printed || q.options.length === 0)) return new Map()
+  const own = [report.collectedAt.slice(0, 10), ...(q && !q.answer ? q.options.map((o) => o.iso.slice(0, 10)) : [])]
+  // The date he was asked about (of two readings, the page reader's comes first): whatever he answered, a page that
+  // prints the same text is no other day's.
+  const asked = (printed: string): boolean => !!q && (q.printed === printed || q.printed.startsWith(`${printed} / `))
+  return new Map(pageDatesOf(store, report).filter((p) => p.days.length > 0 && !p.days.some((d) => own.includes(d)) && !asked(p.printed)).map((p) => [p.page, p.printed]))
+}
+
+/**
+ * What must be asked about any row of a page, however the row came in (the import, Retry, the AI check, a printed line
+ * Ali adds): the page prints another collection date, or, on a report already in the records, is someone else's (that
+ * report's patient check is over). Only accepting the row answers it, never a correction of its value.
+ */
+export function pageQuestions(store: Store, report: PageFacts): (page: number | null | undefined) => ReviewIssue[] {
+  const profile = store.getProfile(report.profileId)
+  if (!profile) return () => []
+  const people = report.status === 'confirmed' ? otherPeople(profile, report.extract, otherProfiles(store, profile.id)) : []
+  const days = pagesOfOtherDays(store, report)
+  const ask = (message: string): ReviewIssue => ({ field: 'value', kind: 'other_page', severity: 'meaning', message })
+  return (page) => {
+    const someone = people.find((p) => p.page === page)
+    const printed = page ? days.get(page) : undefined
+    return [
+      ...(someone ? [ask(`Page ${someone.page} is printed for ${someone.name ?? 'someone with another date of birth'}. Remove this row if it is not ${profile.name}'s.`)] : []),
+      ...(printed ? [ask(`Page ${page} prints another collection date (${printed}). Remove this row if it belongs to another report.`)] : [])
+    ]
+  }
+}
+
+/**
+ * Compares every waiting report's rows with what their pages print once more: the collection date was answered or found,
+ * or rows were added. A row accepted before is asked about again; a question the date now settles goes.
+ */
+export function recheckPageDates(store: Store, reportId: string): void {
+  const report = store.getReport(reportId)
+  if (report?.status !== 'pending_review') return
+  const questions = pageQuestions(store, report)
+  for (const r of store.listReportResults(reportId)) {
+    const now = questions(r.review?.box?.page ?? r.page)
+    const had = r.review?.issues ?? []
+    const fresh = now.filter((i) => !had.some((h) => h.message === i.message))
+    const kept = had.filter((i) => !(i.kind === 'other_page' && PAGE_DATE.test(i.message)) || now.some((n) => n.message === i.message))
+    if (fresh.length === 0 && kept.length === had.length) continue
+    store.setReviewIssues(r.id, [...fresh, ...kept])
+    if (fresh.length && r.accepted) store.setAccepted(reportId, [r.id], false)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -273,6 +368,11 @@ export function getReview(store: Store, reportId: string): ReviewView {
     const corrected = new Set<ReviewField>()
     for (const f of corrections.get(r.id) ?? []) if (FIELD_OF[f]) corrected.add(FIELD_OF[f])
     const box = r.review?.box ?? (r.page && r.bbox ? { page: r.page, ...r.bbox } : null)
+    // The row says itself why accepting is not enough, also when an earlier version saved it without the question.
+    const test = r.testId ? tests.get(r.testId) : undefined
+    const wrongSample = test !== undefined && sampleContradicts(r.specimen, test.specimen)
+    const saved = r.review?.issues ?? []
+    const issues: ReviewIssue[] = wrongSample && !saved.some(isIdentityQuestion) ? [{ field: 'test', kind: 'unknown_test', severity: 'meaning', message: sampleQuestion(r.specimen!, test.name) }, ...saved] : [...saved]
     return {
       resultId: r.id,
       position: r.position,
@@ -285,10 +385,11 @@ export function getReview(store: Store, reportId: string): ReviewView {
       method: r.method,
       specimen: r.specimen,
       testId: r.testId,
-      testName: r.testId ? (tests.get(r.testId)?.name ?? null) : null,
+      testName: test?.name ?? null,
       candidates: r.review?.candidates ?? [],
       aiSuggested: r.review?.aiSuggested ?? null,
-      ownTest: r.testId ? tests.get(r.testId)?.own === true : false,
+      ownTest: test?.own === true,
+      wrongSample,
       measure,
       qualitative: r.qualitative,
       ref,
@@ -296,10 +397,10 @@ export function getReview(store: Store, reportId: string): ReviewView {
       interval: measure ? null : resultInterval(r),
       box,
       fieldBoxes: r.review?.fieldBoxes ?? {},
-      issues: [...(r.review?.issues ?? [])].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1)),
+      issues: issues.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'meaning' ? -1 : 1)),
       corrected: REVIEW_FIELDS.filter((f) => corrected.has(f)),
       // A row already in the record needs no accepting, unless a later correction raised a warning (audit A8).
-      accepted: r.accepted || (r.status === 'confirmed' && (r.review?.issues.length ?? 0) === 0),
+      accepted: !wrongSample && (r.accepted || (r.status === 'confirmed' && issues.length === 0)),
       added: r.status === 'confirmed',
       ...readingOf(readings.get(r.id), aiCheck.state)
     }
@@ -343,6 +444,7 @@ export function getReview(store: Store, reportId: string): ReviewView {
   }
 
   const p = report.extract?.printedPatient
+  const family = otherProfiles(store, profile.id)
   return {
     report: {
       id: report.id,
@@ -366,8 +468,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
     sourceFileId: report.sourceFileId,
     // The birth date as a calendar date when it was read unambiguously, otherwise the text as printed.
     printedPatient: { name: p?.name ?? null, dateOfBirth: p?.dobIso?.slice(0, 10) ?? p?.dateOfBirth ?? null, sex: (p?.sex ?? null) as Sex | null },
-    patientWarning: report.status === 'pending_review' ? patientWarning(profile, report.extract) : null,
-    otherPatients: report.status === 'pending_review' ? otherPeople(profile, report.extract).map((o) => ({ page: o.page, name: o.name, dateOfBirth: o.dateOfBirth })) : [],
+    patientWarning: report.status === 'pending_review' ? patientWarning(profile, report.extract, family) : null,
+    otherPatients: report.status === 'pending_review' ? otherPeople(profile, report.extract, family).map((o) => ({ page: o.page, name: o.name, dateOfBirth: o.dateOfBirth })) : [],
     linesUnchecked: report.status !== 'superseded' && report.extract?.linesUnchecked === true,
     stillReading: reading,
     retryBatchId: retryBatchOf(store, report.id),
@@ -416,7 +518,15 @@ export function acceptRows(store: Store, reportId: string, resultIds: unknown): 
       return !r || !hasNoValue({ measure: measureOf(r), qualitative: r.qualitative })
     })
     if (ids.length === 0 && resultIds.length > 0) throw new Error('This row has no result yet. Type the value printed on the report, or remove the row.')
-    store.setAccepted(report.id, ids)
+    // Nor can one whose printed sample is not its test's: a urine creatinine is never filed as the blood test.
+    const tests = new Map(store.listTests().map((t) => [t.id, t]))
+    const fits = ids.filter((id) => {
+      const r = store.getResult(id)
+      const test = r?.testId ? tests.get(r.testId) : undefined
+      return !r || !test || !sampleContradicts(r.specimen, test.specimen)
+    })
+    if (fits.length === 0 && ids.length > 0) throw new Error("The sample printed for this row does not fit its test. Choose the test that matches it, or correct the sample.")
+    store.setAccepted(report.id, fits)
     refreshNote(store, report)
   }
   return getReview(store, report.id)
@@ -454,6 +564,7 @@ export function correctRow(store: Store, input: unknown): ReviewView {
       const asked = checkRow(updated, updated.testId ? store.getTest(updated.testId) : null).filter(isIdentityQuestion)
       store.setReviewIssues(result.id, [...asked, ...(updated.review?.issues ?? []).filter((i) => !isIdentityQuestion(i))], result)
       if (asked.length) store.setAccepted(report.id, [result.id], false)
+      if (asked.length) store.reopenResult(result.id)
     })
     refreshNote(store, report)
     return getReview(store, report.id)
@@ -552,10 +663,9 @@ export function correctRow(store: Store, input: unknown): ReviewView {
     const again = (i: ReviewIssue): boolean => recheck.has(i.kind) || (field === 'unit' && isIdentityQuestion(i))
     // A value warning only the reader could give (its decimals don't match the range, it may belong to the next row) can't
     // be worked out again here, so it stays until its own field is corrected or the row accepted (audit A34).
-    const mine = checkRow(result, result.testId ? store.getTest(result.testId) : null, true)
-    const repeatable = (i: ReviewIssue): boolean => !READER_KINDS.has(i.kind) || mine.some((m) => m.kind === i.kind && m.message === i.message)
+    const checkable = repeatable(result, result.testId ? store.getTest(result.testId) : null)
     // Whose page it is, and of which day, is not answered by typing a value (audit A9): only by accepting the row.
-    const kept = (updated.review?.issues ?? []).filter((i) => i.kind === 'other_page' || (i.field !== field && !(again(i) && repeatable(i))))
+    const kept = (updated.review?.issues ?? []).filter((i) => i.kind === 'other_page' || (i.field !== field && !(again(i) && checkable(i))))
     const fresh = checkRow(updated, updated.testId ? store.getTest(updated.testId) : null).filter(
       (i) => again(i) && (isIdentityQuestion(i) || !kept.some((k) => k.kind === i.kind && k.field === i.field))
     )
@@ -563,6 +673,8 @@ export function correctRow(store: Store, input: unknown): ReviewView {
     // A new warning must be looked at: accepted rows, and rows already in the records, show none (audit A8).
     const known = (i: ReviewIssue): boolean => (result.review?.issues ?? []).some((b) => b.kind === i.kind && b.field === i.field && b.message === i.message)
     if (updated.accepted && fresh.some((i) => isIdentityQuestion(i) || !known(i))) store.setAccepted(report.id, [result.id], false)
+    // A result whose sample or unit now says it is another test leaves the records until that is settled.
+    if (fresh.some(isIdentityQuestion)) store.reopenResult(result.id)
   })
   refreshNote(store, report)
   return getReview(store, report.id)
@@ -571,8 +683,9 @@ export function correctRow(store: Store, input: unknown): ReviewView {
 /**
  * After Retry read a missing page: rows saved before it were matched without what that page prints. When the whole
  * report names a urine, semen or stool sample, their blood tests are matched again as if every page had been read at
- * once, so a urine creatinine never stays a blood one. Tests Ali chose himself are left alone. A row that changes is
- * no longer accepted. `sectionOf` gives a row's heading from a new reading of the whole report, when there is one.
+ * once, so a urine creatinine never stays a blood one. Tests Ali chose himself, and rows that print a blood sample of
+ * their own, are left alone. A row that changes is no longer accepted, and one already in the records leaves them until
+ * it is checked. `sectionOf` gives a row's heading from a new reading of the whole report, when there is one.
  */
 export function rematchSamples(store: Store, reportId: string, pageText: string, sectionOf: Map<string, string | null> = new Map()): void {
   const report = store.getReport(reportId)
@@ -581,25 +694,29 @@ export function rematchSamples(store: Store, reportId: string, pageText: string,
   const tests = store.listTests()
   for (const r of store.listReportResults(reportId)) {
     const test = tests.find((t) => t.id === r.testId)
-    if (!test || r.status !== 'pending' || sampleOfTest(test.specimen) !== 'blood') continue
+    if (!test || sampleOfTest(test.specimen) !== 'blood' || sampleKindOf(r.specimen) === 'blood') continue
     if (store.listCorrections(r.id).some((c) => c.field === 'testId')) continue
     const section = sectionOf.get(r.id) ?? r.review?.section ?? null
     const found = matchTest(r.reportedName, tests, store.listLabAliases(), { labName: report.labName, unit: r.review?.printedUnit ?? r.unit, fasting: report.fasting, section, report: samples })
     if (found.testId === r.testId) continue
-    if (r.accepted && r.review?.aiSuggested === r.testId) {
+    const settled = r.accepted || r.status === 'confirmed'
+    store.reopenResult(r.id)
+    if (settled && r.review?.aiSuggested === r.testId) {
       // Ali accepted the AI's suggestion: his choice stays, but this page was not there when he made it, so he is asked.
       const ask: ReviewIssue = { field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${samples.named[0]} test. Check that ${test.name} is right.` }
       store.setReviewIssues(r.id, [...(r.review.issues ?? []), ask])
       store.setAccepted(reportId, [r.id], false)
       continue
     }
-    store.setMatchedTest(r.id, found.testId, found.candidates, section)
+    // The test it was stays among the choices, and counts for calculations while the question is open.
+    store.setMatchedTest(r.id, found.testId, [...found.candidates.filter((c) => c.testId !== test.id), { testId: test.id, name: test.name }], section)
     const updated = store.getResult(r.id)!
-    const kept = (updated.review?.issues ?? []).filter((i) => !RECHECK.test.includes(i.kind))
+    const checkable = repeatable(r, test)
+    const kept = (updated.review?.issues ?? []).filter((i) => !(RECHECK.test.includes(i.kind) && checkable(i)))
     const fresh = checkRow(updated, found.testId ? (store.getTest(found.testId) ?? null) : null).filter((i) => RECHECK.test.includes(i.kind) && !kept.some((k) => k.kind === i.kind && k.field === i.field))
     // A row already accepted is never changed without asking (audit A31).
     const asked: ReviewIssue[] =
-      r.accepted && ![...kept, ...fresh].some((i) => i.field === 'test')
+      settled && ![...kept, ...fresh].some((i) => i.field === 'test')
         ? [{ field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${samples.named[0]} test, so this row is no longer read as ${test.name}. Check the test.` }]
         : []
     store.setReviewIssues(r.id, [...kept, ...fresh, ...asked])
@@ -639,6 +756,7 @@ export function answerDate(store: Store, reportId: string, field: unknown, iso: 
       }
     }
   })
+  recheckPageDates(store, report.id)
   recheckAmendLinks(store, report.id)
   refreshNote(store, store.getReport(report.id)!)
   return getReview(store, report.id)

@@ -1291,14 +1291,15 @@ export function matchBySample(rows: ExtractedRow[], opts: { catalogue: TestDef[]
     const match = matchTest(r.reportedName, opts.catalogue, opts.labAliases ?? [], { ...ctx, unit: r.unit, section: r.specimen })
     const test = testOf(match.testId)
     const fits = test && !sampleContradicts(r.specimen, test.specimen)
+    const plausibility = (testId: string): ReviewIssue[] =>
+      r.value === null ? [] : checkPlausibility({ testId, value: r.value, comparator: r.comparator, text: r.reportedText, decimals: r.decimals ?? null, unit: r.unit, refLow: r.refLow, refHigh: r.refHigh })
+    // What was asked about the row as that other test no longer applies; a doubt about the printed number itself does.
+    const asThat = plausibility(was.id)
+    const kept = r.issues.filter((i) => i.kind !== 'unknown_test' && !asThat.some((a) => a.kind === i.kind && a.message === i.message))
     r.testId = fits ? test.id : null
     r.candidates = [...match.candidates.filter((c) => c.testId !== was.id), { testId: was.id, name: was.name }]
-    // What was asked about the row as that other test no longer applies.
-    const kept = r.issues.filter((i) => !['unknown_test', 'implausible', 'missing_decimal'].includes(i.kind))
     const asked: ReviewIssue[] = fits
-      ? r.value === null
-        ? []
-        : checkPlausibility({ testId: test.id, value: r.value, comparator: r.comparator, text: r.reportedText, decimals: r.decimals ?? null, unit: r.unit, refLow: r.refLow, refHigh: r.refHigh })
+      ? plausibility(test.id)
       : [issueFor('test', 'unknown_test', 'meaning', sampleQuestion(r.specimen!, was.name))]
     r.issues = sortIssues(dedupeIssues([...kept, ...asked]))
   }

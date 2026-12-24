@@ -123,6 +123,18 @@ export function sampleContradicts(printed: string | null | undefined, specimen: 
   return kind !== null && sampleOfTest(specimen) !== 'other' && kind !== sampleOfTest(specimen)
 }
 
+/**
+ * Whether a test the AI suggested can be this row's: never one measured in another sample than the row prints, or than
+ * its label, its heading or the whole report name. Its own printed sample decides when there is one.
+ */
+export function suggestionFits(row: { label: string; section: string | null; specimen?: string | null }, report: ReportSamples | null, specimen: TestDef['specimen']): boolean {
+  const kind = sampleOfTest(specimen)
+  if (sampleKindOf(row.specimen) !== null) return !sampleContradicts(row.specimen, specimen)
+  const named = rowSampleOf(row.label, row.section, report)
+  if (named === null || kind === 'other') return true
+  return named === 'unsure' ? kind !== 'blood' : kind === named
+}
+
 /** The question asked on Review about such a row. */
 export const sampleQuestion = (printed: string, testName: string): string => `The sample is printed as "${printed}", so this is not ${testName}. Choose the test that matches it.`
 

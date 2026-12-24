@@ -8,7 +8,7 @@ import { printedForPerson, samePerson } from '../../core/patient'
 import type { Store, StoredResult } from '../db/store'
 import { amendQuestionOf } from './amend'
 import { findDuplicates } from './duplicates'
-import { patientWarning } from './review'
+import { otherProfiles, patientWarning } from './review'
 
 export interface AutoAddOutcome {
   /** Rows added to the record now. */
@@ -37,7 +37,7 @@ export function holdReason(store: Store, reportId: string, failedPages: number[]
   if (report.supersedesReportId || report.extract?.amended) return 'amended report'
   if (amendQuestionOf(store, report)) return 'amended report'
   if (store.listDateQuestions(reportId).some((q) => !q.answer)) return 'date to check'
-  if (patientWarning(profile, report.extract)) return 'patient to check'
+  if (patientWarning(profile, report.extract, otherProfiles(store, profile.id))) return 'patient to check'
   // Nothing that really shows whose report it is (an unreadable birth date is no proof, audit A6): Ali checks it is his
   // before anything is added.
   const printed = report.extract?.printedPatient

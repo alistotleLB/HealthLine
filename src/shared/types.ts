@@ -331,6 +331,8 @@ export interface ReviewRow {
   aiSuggested?: string | null
   /** N-020: the row's test is the lab's own test (a name no catalogue test fits). */
   ownTest?: boolean
+  /** The printed sample cannot be this test's ("Creatinine", Sample: Urine): accepting is not enough, the test or the sample must change. */
+  wrongSample?: boolean
   measure: Measure | null // effective, after corrections
   qualitative: string | null
   ref: RefRange | null
