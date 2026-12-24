@@ -153,6 +153,8 @@ describe('A5: the decimal style is decided once per report', () => {
   it('reads "248.000" as 248 thousand beside "13,1", on the same page too', async () => {
     const one = await read([page(1, [['Hemoglobin', '13,1', 'g/dL', '12 - 16'], ['Platelets', '248.000', '/uL', '150.000 - 400.000']])])
     expect(one.rows.find((r) => r.reportedName === 'Platelets')!.value).toBe(248000)
+    const arrow = rowsToExtracted([vision('Glucose', '5,9↑', 'mmol/L')], 1)[0]
+    expect([arrow.value, arrow.reportedText, arrow.labFlag]).toEqual([5.9, '5,9', '↑']) // the lab's arrow is a flag, not a digit
     expect(rowsToExtracted([vision('Hemoglobin', '13,1', 'g/dL'), vision('Platelets', '248.000', '/uL', '150.000 - 400.000')], 1)[1].value).toBe(248000)
   })
   it('sends a number that stays unclear to Review', () => {

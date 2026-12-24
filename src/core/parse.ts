@@ -131,9 +131,10 @@ export interface ValueSplit {
   rest: string
 }
 
-/** Read the longest leading run of space-separated tokens that forms one number: "4,52 HH" -> 4,52 + "HH". */
+/** Read the longest leading run of space-separated tokens that forms one number: "4,52 HH" -> 4,52 + "HH". An arrow
+ *  stuck to the number ("5,9↑") is the lab's flag, never part of it. */
 export function splitLeadingNumber(text: string, opts: NumberOptions = {}): ValueSplit | null {
-  const tokens = text.trim().split(/[\s  ]+/).filter(Boolean)
+  const tokens = text.trim().replace(/(\d)([↑↓▲▼])/g, '$1 $2').split(/[\s  ]+/).filter(Boolean)
   if (tokens.length === 0) return null
   // A lone comparator token: "< 0.01".
   let start = 0

@@ -303,7 +303,10 @@ export function decimalCommaOf(rows: VisionRow[]): boolean | null {
 export function rowsToExtracted(rows: VisionRow[], page: number, decimalComma: boolean | null = decimalCommaOf(rows)): ExtractedRow[] {
   const opts: NumberOptions = { decimalComma }
   const sb = (b: [number, number, number, number]) => ({ page, x: b[0] / 1000, y: b[1] / 1000, w: (b[2] - b[0]) / 1000, h: (b[3] - b[1]) / 1000 })
-  return rows.map((r, i) => {
+  return rows.map((row, i) => {
+    // The lab's arrow written into the value ("5,9↑") is its flag, as the table reader has it.
+    const glued = /^(.*\d)\s*([↑↓▲▼]+)$/.exec(row.value)
+    const r = glued ? { ...row, value: glued[1], flag: row.flag ?? glued[2] } : row
     const n = parseNumber(r.value, opts)
     const range = r.reference ? parseRange(r.reference, opts) : null
     return {

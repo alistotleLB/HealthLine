@@ -44,6 +44,9 @@ describe('splitLeadingNumber', () => {
     expect(splitLeadingNumber('4,52 HH')).toMatchObject({ numberText: '4,52', rest: 'HH' })
     expect(splitLeadingNumber('6.1 ▲ High')).toMatchObject({ numberText: '6.1', rest: '▲ High' })
     expect(splitLeadingNumber('8 300')).toMatchObject({ numberText: '8 300', rest: '' })
+    // The lab's arrow stuck to the number, as a reader may join them: never part of it.
+    expect(splitLeadingNumber('5,9↑')).toMatchObject({ numberText: '5,9', rest: '↑' })
+    expect(splitLeadingNumber('5.9▼▼ mmol/L')).toMatchObject({ numberText: '5.9', rest: '▼▼ mmol/L' })
     expect(splitLeadingNumber('< 0.01')).toMatchObject({ numberText: '< 0.01', rest: '' })
     expect(splitLeadingNumber('98 mg/dL')).toMatchObject({ numberText: '98', rest: 'mg/dL' })
     expect(splitLeadingNumber('Negative')).toBeNull()
