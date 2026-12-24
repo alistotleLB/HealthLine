@@ -568,6 +568,22 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
     that run (`Records.runSpans`). "A question for your doctor could be: what might explain ..." may be followed only by
     a list of proven changes and statuses, so nothing is given as a cause. "Next" and "between those two results" point
     to another sentence, which may have been dropped, so they are not let through;
+    After the fourth review (24 Dec 2026, `tests/unit/ai-claims-round5.test.ts`: each fault in several wordings):
+    - "Is", "shows" or no verb at all is said of today, so of the newest result, unless the clause gives its day or role
+      (`ofItsTime`). "Since", "compared with" and "higher than" run up to the newest result, unless the sentence gives the
+      later date or value (`upToNow`). "Between your last two" checks every "rose" and "fell" against those two only.
+    - "First and latest were X and Y" needs one of each, in the order named (`firstAndLatest`).
+    - The lab's flag must be on every result the sentence gives (`flags`).
+    - Reports and results are counted apart (`countsOf`): two results of one report are one report. "In a row" takes no
+      total ("3 of 5 in a row" is dropped).
+    - "Before" and "after" a day leave out the day itself; "since" takes it in (`inOrder`).
+    - "Calculated" is said only of a value HealthLine worked out; "using" and "based on" another test are dropped, and
+      "blood" needs a blood test (`provenance`).
+    - A dose belongs to the entry named beside it and must be the one taken then (`doseOf`, `EntryFacts.spans`); "you take"
+      needs every medicine it names to be taken now (`timeline`).
+    - A short form that is another catalogue test's name is not learnt ("TSH" from "TSH receptor antibodies", `addName`).
+    - A dash before a number drops the sentence. The age may be said only as "you are 42", never of an earlier day; in a
+      report summary only of that report's day.
   - it gives medical advice (`advice.ts` `givesAdvice`, audit A58), sentence by sentence, also softened ("you may want
     to stop", "it might help to") and also when it cites a result. "Ask your doctor about..." is let through. In a
     doctor question only a statement counts (`statesAdvice`): the question itself may be about stopping something.
@@ -600,7 +616,7 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
 - Untouched AI draft questions (`services/questions.ts listQuestions`, read by the list and the doctor's report): the
   draft is shown only while its output has this HealthLine's version and its finding still says what it said then
   (`findingsNow`). Otherwise HealthLine's own question without values stands in its place, not marked as AI. The
-  stored draft is not changed, so it comes back if the results do.
+  stored draft is not changed, so it comes back if the results do. The AI gets the same list as `existingQuestions`.
 - After a failed call `ai.status()` keeps reporting it, but no screen blocks on it: `canTryAi`, `failureToShow` (A23).
 - The API key (`credentials.ts`): stored in Windows Credential Manager through a PowerShell call. The AI service
   wraps that store in `CachedCredentialStore` (audit A16): the first status check or call reads it once, and the

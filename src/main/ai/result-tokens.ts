@@ -7,7 +7,7 @@
 // neither proven nor plain.
 import { monthsBetween } from '../../core/calc'
 import { CATALOGUE } from '../db/catalogue'
-import { bindingHolds, changeSign, DATE_MARK, type DayParts, fitsDay, isPlainWord, markOf } from './claim-binding'
+import { bindingHolds, changeSign, DATE_MARK, type DayParts, type Dose, fitsDay, isPlainWord, markOf } from './claim-binding'
 
 export type Side = 'high' | 'low' | 'out' | 'normal'
 type Sides = Record<Side, Set<number>>
@@ -47,11 +47,12 @@ export interface Fact {
   basedOn?: string[]
 }
 
-/** What one test's sentences may count: how many results or reports it has, how many were on each side of the range,
- *  and HealthLine's own periods. */
+/** What one test's sentences may count: how many results it has, how many were on each side of the range, the same of
+ *  reports (as HealthLine's own wording gives them), and HealthLine's own periods. */
 interface TestCounts {
   totals: Set<number>
   sides: Sides
+  reports: { totals: Set<number>; sides: Sides }
   months: Set<number>
 }
 
@@ -75,8 +76,8 @@ export interface EntryFacts {
   change: 'start' | 'dose' | 'stop' | null
   medicine: boolean
   takingNow: boolean
-  /** When it was so: the medicine was taken, the symptom lasted. A null end means still. */
-  spans: { from: string; to: string | null }[]
+  /** When it was so: the medicine was taken (at which dose), the symptom lasted. A null end means still. */
+  spans: { from: string; to: string | null; dose?: string | null }[]
   /** The measurement ("82.4 kg"). */
   amount: number | null
   /** A doctor's note: what it says. Its title is who wrote it. */
@@ -121,6 +122,8 @@ export class Records {
   /** Texts with digits that are not values: a formula's name ("CKD-EPI 2021"). */
   readonly fixedTexts = new Set<string>()
   readonly entries = new Map<string, EntryFacts>()
+  /** The catalogue's sample of a test ("serum", "urine"); absent when the catalogue does not know the test. */
+  readonly samples = new Map<string, string>()
   ageYears: number | null = null
 
   addFact(id: unknown, f: Fact): void {
@@ -139,8 +142,11 @@ export class Records {
 
   /** A test's name, plus the forms people use: without the part in brackets or after a comma, the other way round
    *  ("Glucose, fasting": "fasting glucose"), one or many, its capitals ("LDL") and the English names the catalogue
-   *  knows it by. */
+   *  knows it by. Never a form that is another test's name: "TSH receptor antibodies" are not "TSH". */
   addName(name: unknown, test: string, testId?: unknown): void {
+    const own = (typeof testId === 'string' ? testId : test).replace(/^calc(?:ulated)?:/, '')
+    const known = CATALOGUE.find((t) => t.id === own)
+    if (known) this.samples.set(test, known.specimen)
     if (typeof name === 'string' && name.trim()) {
       const whole = name.trim()
       const bare = whole.replace(/\s*\([^)]*\)/g, '').trim()
@@ -151,10 +157,9 @@ export class Records {
       // "HDL" is not the short form of "Non-HDL cholesterol" or of a ratio.
       if (!/\/|\bratio\b/i.test(whole)) forms.push(...(whole.match(/(?<!\bnon-)(?<![\p{L}\d])(?:\p{L}*\p{Lu}[\p{L}\d]*\p{Lu}[\p{L}\d]*|[A-Z]\d{1,2})(?![\p{L}\d])/giu)?.filter((x) => /\p{Lu}.*\p{Lu}|\p{Lu}\d/u.test(x)) ?? []))
       for (const f of [...forms]) if (/^\p{L}{4,}$/u.test(f)) forms.push(/s$/i.test(f) ? f.slice(0, -1) : `${f}s`)
-      for (const f of forms) this.addForm(f, test)
+      for (const f of forms) if ((f === whole && !known) || !otherTests(f, known?.name ?? whole, own)) this.addForm(f, test)
     }
     if (typeof testId !== 'string') return
-    const known = CATALOGUE.find((t) => t.id === testId.replace(/^calc:/, ''))
     for (const a of known?.aliases ?? []) if (a.lang === 'en' && a.text.length >= 3) this.addForm(a.text, test)
   }
 
@@ -184,14 +189,14 @@ export class Records {
 
   countsOf(test: string): TestCounts {
     let c = this.counts.get(test)
-    if (!c) this.counts.set(test, (c = { totals: new Set(), sides: noSides(), months: new Set() }))
+    if (!c) this.counts.set(test, (c = { totals: new Set(), sides: noSides(), reports: { totals: new Set(), sides: noSides() }, months: new Set() }))
     return c
   }
 
-  /** How many results or reports a test has, or how many of them were on one side of the range. */
-  addCount(test: string, n: unknown, side?: Side): void {
+  /** How many results a test has, or how many of them were on one side of the range; of: 'reports' counts reports. */
+  addCount(test: string, n: unknown, side?: Side, of?: 'reports'): void {
     if (typeof n !== 'number' || !Number.isFinite(n)) return
-    const c = this.countsOf(test)
+    const c = of ? this.countsOf(test).reports : this.countsOf(test)
     if (side) c.sides[side].add(n)
     else c.totals.add(n)
   }
@@ -246,8 +251,8 @@ export class Records {
     for (const m of wording.matchAll(/\b(above|below) the lab range on (\d+)(?: of (\d+))? reports( in a row)?/g)) {
       const side = m[1] === 'above' ? 'high' : 'low'
       if (m[4]) this.addStreak(test, Number(m[2]), side, f.months)
-      this.addCount(test, Number(m[2]), side)
-      if (m[3]) this.addCount(test, Number(m[3]))
+      this.addCount(test, Number(m[2]), side, 'reports')
+      if (m[3]) this.addCount(test, Number(m[3]), undefined, 'reports')
     }
     for (const m of wording.matchAll(/\bthe (\d+) results before (?:it|them) were inside/g)) this.addCount(test, Number(m[1]), 'normal')
   }
@@ -271,6 +276,15 @@ export class Records {
     walk(source, '')
     this.entries.set(id, Object.assign(e, about))
   }
+}
+
+const headOf = (name: string): string => name.replace(/\s*\((?:fasting|random|calculated)\)/i, '').split(',')[0].trim().toLowerCase()
+/** Whether a form of a name is what the catalogue calls another test. "Glucose" may be short for either glucose. */
+function otherTests(form: string, name: string, own: string): boolean {
+  const key = form.trim().toLowerCase()
+  const calls = (t: (typeof CATALOGUE)[number]): boolean => [t.name, ...t.aliases.filter((a) => a.lang === 'en').map((a) => a.text)].some((x) => x.toLowerCase() === key)
+  const hits = CATALOGUE.filter(calls)
+  return !hits.some((t) => t.id === own) && hits.some((t) => headOf(t.name) !== headOf(name))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -421,6 +435,11 @@ export function fillAndCheck(
   // A placeholder HealthLine does not know, or a code left in the text.
   if (bad || /\[\s*[a-z_ ]+:|[0-9a-f]{8}-[0-9a-f]{4}-/i.test(base)) return null
   const tokenAt = (s: string, i: number): (typeof tokens)[number] | undefined => tokens[s.charCodeAt(i) - MARK]
+  // A dash right before a number would turn its sign round ("-90 mg/dL"). Before a status it is only a dash.
+  for (const m of base.matchAll(/[-\u2010-\u2015\u2212]\s*([\ue000-\uefff]|(?<=\s[-\u2010-\u2015\u2212])\d)/g)) {
+    const t = tokenAt(m[1], 0)
+    if (!t || (t.kind !== 'status' && t.kind !== 'date')) return null
+  }
 
   // A unit typed after a placeholder: dropped from the text when it repeats the result's own, else the sentence goes.
   const units = [...rec.units].sort((a, b) => b.length - a.length)
@@ -507,7 +526,13 @@ export function fillAndCheck(
 
   // The person's age, and a dose or measurement of a cited entry. Any other number is a count, or drops the sentence
   // (claim-binding.ts).
-  const doses: { at: number; entries: EntryFacts[] }[] = []
+  const doses: Dose[] = []
+  // The age is that of today; in a report summary, that of the report's day. It is never said of another day.
+  const anchorDays = [...rec.anchors].map((f) => f.day)
+  const ageFits = (pre: string, post: string): boolean =>
+    anchorDays.length
+      ? !/\b(?:are|you're)\s+$/i.test(pre) && [...facts.map((f) => f.day), ...days.filter((d) => typedDates.some((x) => fitsDay(x.parts, d)))].every((d) => d === anchorDays[0])
+      : /(?:^|[.;!?]\s+|\b(?:and|but)\s+)(?:you are|you're)\s+$/i.test(pre) && /^(?:[\s-]*years?[\s-]old)?(?:[.;!?]|\s*,?\s+(?:and|but)\s+(?:your|this|the)\b|\s*$)/i.test(post)
   for (const m of [...work.matchAll(/\d+(?:[.,]\d+)*/g)]) {
     const at = m.index
     const pre = work.slice(0, at)
@@ -515,7 +540,7 @@ export function fillAndCheck(
     if (/\p{L}$/u.test(pre)) return null // "LDL140": digits stuck to a word HealthLine does not know
     let end = at + m[0].length
     if (/\b(?:aged?|you are|you're|you were)\s+$/i.test(pre) || /^[\s-]*years?[\s-]old\b/i.test(post)) {
-      if (Number(m[0].replace(',', '.')) !== rec.ageYears) return null
+      if (Number(m[0].replace(',', '.')) !== rec.ageYears || !ageFits(pre, post)) return null
       end += /^[\s-]*years?(?:[\s-]old)?\b/i.exec(post)?.[0].length ?? 0
     } else {
       // A dose stated of the entry, not of a lab test named closer to it ("your ferritin was 65 mg").
@@ -524,7 +549,7 @@ export function fillAndCheck(
       const own = ofEntry ? entryNumber(m[0], pre, post, entries, units, named.length > 0) : null
       if (!own) continue
       end += own.length
-      doses.push({ at, entries: own.entries })
+      doses.push({ at, end, amount: Number(m[0].replace(',', '.')), entries: own.entries })
     }
     work = work.slice(0, at) + blank(work.slice(at, end)) + work.slice(end)
   }

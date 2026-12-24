@@ -624,9 +624,11 @@ describe('Ask my records: numbers belong to the cited result', () => {
   })
 
   it('keeps dates, counts and the age HealthLine gave', () => {
-    expect(keep('LDL cholesterol was tested 5 times, first on 2 May 2025.', ['ldl-b'])).toBe(true)
-    expect(keep('LDL cholesterol was tested 4 times.', ['ldl-b'])).toBe(false)
-    expect(keep('LDL cholesterol was above the lab range on 3 of 5 reports.', ['ldl-b'])).toBe(true)
+    // Two of these results share a report, so 5 results are not 5 reports (fourth review, Astra 20).
+    expect(keep('Your records hold 5 LDL cholesterol results, first on 2 May 2025.', ['ldl-b'])).toBe(true)
+    expect(keep('Your records hold 4 LDL cholesterol results.', ['ldl-b'])).toBe(false)
+    expect(keep('LDL cholesterol was above the lab range in 3 of 5 results.', ['ldl-b'])).toBe(true)
+    expect(keep('LDL cholesterol was above the lab range on 3 of 5 reports.', ['ldl-b'])).toBe(false)
     expect(keep('LDL cholesterol was above the lab range on 5 reports.', ['ldl-c'])).toBe(false)
     expect(keep('You are 42 and this result is from 28 Nov 2026.', ['ldl-b'])).toBe(true)
     expect(keep('You are 43 and this result is from 28 Nov 2026.', ['ldl-b'])).toBe(false)

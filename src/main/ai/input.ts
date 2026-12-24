@@ -17,8 +17,9 @@ export const SUMMARY_INPUT_SCHEMA = 'healthline.ai.report_summary'
  *  3: changeFromPrevious carries the EFLM usual-variation verdict, as History shows it.
  *  4: each history names its own result (currentResultId), newerResultExists, corrected values under notCompared.
  *  5: full collection times (collectedAt); every word of a sentence is known and proven (claim-binding.ts).
+ *  6: the checks got stricter (fourth review, 24 Dec 2026: ai-claims-round5.test.ts).
  *  A saved summary with another version is treated as outdated (saved.ts): raise it too when the checks change. */
-export const SUMMARY_INPUT_VERSION = 5
+export const SUMMARY_INPUT_VERSION = 6
 
 type Converted = { printedValue: number; printedUnit: string; ruleId: string; ruleVersion: number; source: string } | null
 
