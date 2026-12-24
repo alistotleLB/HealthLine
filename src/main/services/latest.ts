@@ -2,6 +2,7 @@
 // Only confirmed results on confirmed (non-superseded) reports feed the numbers here.
 import { robustTrend } from '../../core/calc'
 import { fmtValue } from '../../core/format'
+import { methodKey } from '../../core/method'
 import type {
   AiSummary,
   HandResult,
@@ -48,12 +49,6 @@ function summary(r: StoredReport): ReportSummary {
 /** Reports waiting for Ali: pending ones, then added ones with rows still to check (N-018). */
 function waitingReports(store: Store, profileId: string): ReportSummary[] {
   return [...store.listReports(profileId, 'pending_review'), ...store.listReportsWithWaitingRows(profileId)].map(summary)
-}
-
-/** Method as compared: trimmed and case-folded; blank counts as not recorded. */
-function methodKey(method: string | null | undefined): string | null {
-  const m = (method ?? '').trim().toLowerCase()
-  return m ? m : null
 }
 
 function sameLabAndMethod(points: { labName: string; method: string | null }[]): boolean {

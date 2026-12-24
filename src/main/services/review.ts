@@ -278,6 +278,8 @@ export function getReview(store: Store, reportId: string): ReviewView {
       printedUnit: r.review ? r.review.printedUnit : r.unit,
       printedRef: r.review ? r.review.printedRef : r.refText,
       printedFlag: r.review ? r.review.printedFlag : r.labFlag,
+      method: r.method,
+      specimen: r.specimen,
       testId: r.testId,
       testName: r.testId ? (tests.get(r.testId)?.name ?? null) : null,
       candidates: r.review?.candidates ?? [],
@@ -418,7 +420,7 @@ function validCorrection(input: unknown): CorrectionInput {
   const i = input as CorrectionInput | null
   if (!i || typeof i !== 'object') throw new Error('A correction needs a row, a field and a value.')
   if (typeof i.resultId !== 'string') throw new Error('Row id must be text.')
-  if (!REVIEW_FIELDS.includes(i.field)) throw new Error('That field cannot be corrected.')
+  if (!REVIEW_FIELDS.includes(i.field as ReviewField) && i.field !== 'method' && i.field !== 'specimen') throw new Error('That field cannot be corrected.')
   if (typeof i.value !== 'string' || i.value.length > 200) throw new Error('The correction must be text of at most 200 characters.')
   if (i.reason !== undefined && i.reason !== null && (typeof i.reason !== 'string' || i.reason.length > 500)) throw new Error('The reason must be short text.')
   return i
@@ -434,6 +436,14 @@ export function correctRow(store: Store, input: unknown): ReviewView {
   const text = c.value.trim()
   const decimalComma = report.extract?.decimalComma ?? null
 
+  // The method and sample decide which results can be compared; they raise no warnings of their own.
+  if (c.field === 'method' || c.field === 'specimen') {
+    if (text.length > 80) throw new Error('Use at most 80 characters.')
+    if ((text || null) !== result[c.field]) store.correctResult(result.id, c.field, text || null, reason)
+    return getReview(store, report.id)
+  }
+  const field: ReviewField = c.field
+
   let changed = false
   const set = (field: CorrectableField, value: string | number | null, old: string | number | null): void => {
     if (value === old) return
@@ -442,7 +452,7 @@ export function correctRow(store: Store, input: unknown): ReviewView {
   }
 
   store.transaction(() => {
-    switch (c.field) {
+    switch (field) {
       case 'value': {
         // The value as Review shows it (the filled edit box): unchanged, never read again (audit A1).
         if (isShownValue(text, measureOf(result))) break
@@ -511,24 +521,24 @@ export function correctRow(store: Store, input: unknown): ReviewView {
 
     // Keeping the shown reading where the two readers differed is a decision too: it is recorded (same value, with
     // the reason), so the field counts as checked and the reading choice does not open again.
-    if (!changed && (result.review?.issues ?? []).some((i) => i.field === c.field && i.kind === 'readers_disagree')) {
+    if (!changed && (result.review?.issues ?? []).some((i) => i.field === field && i.kind === 'readers_disagree')) {
       const keep: CorrectableField =
-        c.field === 'value' ? (result.value === null && result.qualitative !== null ? 'qualitative' : 'value') : c.field === 'ref' ? 'refText' : c.field === 'test' ? 'testId' : c.field
+        field === 'value' ? (result.value === null && result.qualitative !== null ? 'qualitative' : 'value') : field === 'ref' ? 'refText' : field === 'test' ? 'testId' : field
       const current = { value: result.value, qualitative: result.qualitative, unit: result.unit, refText: result.refText, testId: result.testId, labFlag: result.labFlag }[keep as string] ?? null
       store.correctResult(result.id, keep, current as string | number | null, reason ?? 'Kept the shown reading')
     }
 
     // Re-check the corrected row. Issues on the corrected field are resolved by Ali; the rest stay.
     const updated = store.getResult(result.id)!
-    const recheck = new Set(RECHECK[c.field])
+    const recheck = new Set(RECHECK[field])
     // A new unit can contradict the test (% on an absolute count) or settle that; every other question about which
     // test the row is stays.
-    const again = (i: ReviewIssue): boolean => recheck.has(i.kind) || (c.field === 'unit' && isUnitContradiction(i))
+    const again = (i: ReviewIssue): boolean => recheck.has(i.kind) || (field === 'unit' && isUnitContradiction(i))
     // A value warning only the reader could give (its decimals don't match the range, it may belong to the next row) can't
     // be worked out again here, so it stays until its own field is corrected or the row accepted (audit A34).
     const mine = checkRow(result, result.testId ? store.getTest(result.testId) : null, true)
     const repeatable = (i: ReviewIssue): boolean => !READER_KINDS.has(i.kind) || mine.some((m) => m.kind === i.kind && m.message === i.message)
-    const kept = (updated.review?.issues ?? []).filter((i) => i.field !== c.field && !(again(i) && repeatable(i)))
+    const kept = (updated.review?.issues ?? []).filter((i) => i.field !== field && !(again(i) && repeatable(i)))
     const fresh = checkRow(updated, updated.testId ? store.getTest(updated.testId) : null).filter(
       (i) => again(i) && (isUnitContradiction(i) || !kept.some((k) => k.kind === i.kind && k.field === i.field))
     )

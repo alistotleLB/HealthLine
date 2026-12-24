@@ -4,6 +4,7 @@
 import { changeBetween, rangeStatus, robustTrend } from '../../core/calc'
 import { intervalOf, intervalStatus } from '../../core/interval'
 import { DERIVED } from '../../core/derived'
+import { methodKey, methodsDiffer, specimenKey, specimensDiffer } from '../../core/method'
 import { convertMeasure, convertRange, normaliseUnit, unitChoices } from '../../core/units'
 import type { ChangeVerdictInfo, ConversionInfo, HistoryPointDetail, Measure, PersonalTarget, RangeStatus, RefRange, ResultInterval, TestCandidate, TestDef, TestHistoryView } from '../../shared/types'
 import { calcUnit, CALC_PREFIX, derivedOf, isDerivedId, type DerivedResult } from './derived'
@@ -123,11 +124,11 @@ export function segmentsOf(results: { method?: string | null; specimen?: string 
   let method: string | null = null
   let specimen: string | null = null
   return results.map((r) => {
-    const m = methodKey(r.method)
-    const sp = methodKey(r.specimen)
-    if ((m && method && m !== method) || (sp && specimen && sp !== specimen)) segment += 1
-    if (m) method = m
-    if (sp) specimen = sp
+    const changed = methodsDiffer(method, r.method)
+    if (changed || specimensDiffer(specimen, r.specimen)) segment += 1
+    // "Immunoassay" after "ECLIA" says less, not something else: the telling name is kept.
+    if (methodKey(r.method) && (changed || method === null || methodKey(r.method) !== 'immunoassay')) method = r.method ?? null
+    if (specimenKey(r.specimen)) specimen = r.specimen ?? null
     return segment
   })
 }
@@ -222,7 +223,6 @@ function lastSegment(points: HistoryPointDetail[]): number | undefined {
   return points.length ? points[points.length - 1].segment : undefined
 }
 
-const methodKey = (m: string | null | undefined): string | null => ((m ?? '').trim().toLowerCase() || null)
 
 /**
  * Stage 4: joins points into segments (a known change of method or specimen starts a new one, so incompatible

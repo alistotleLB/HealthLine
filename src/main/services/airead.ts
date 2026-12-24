@@ -13,6 +13,7 @@ import { VisionError, type PatientIdentity } from '../ai/vision'
 import { decimalCommaOf, rowsToExtracted, visionReadRows, type VisionDetails, type VisionRow } from '../ai/vision-rows'
 import { checkReadRows, fastingNoteOf, readReport, readReportDetails } from '../extract'
 import { reportSamplesOf } from '../../core/sample'
+import { readRowDetails } from '../extract/row-details'
 import type { PageReading } from '../extract/page'
 import type { ReadDocumentResult } from '../extract/scan'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from '../extract/types'
@@ -154,6 +155,7 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
     })
   }
   rows.sort((a, b) => (a.box?.page ?? 0) - (b.box?.page ?? 0))
+  readRowDetails(whole, rows, opts.catalogue)
   rows.forEach((r, i) => (r.position = i))
   return {
     ...details,

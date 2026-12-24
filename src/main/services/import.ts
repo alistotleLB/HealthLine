@@ -945,6 +945,8 @@ function addRows(store: Store, reportId: string, rows: ExtractedRow[], fasting: 
       refHigh: row.refHigh,
       labFlag: row.labFlag,
       qualitative: row.qualitative,
+      specimen: row.specimen ?? null,
+      method: row.method ?? null,
       fasting,
       status: 'pending',
       page: row.box?.page ?? null,

@@ -5,6 +5,7 @@
 // Values are in the profile's display units, converted exactly as Latest and History convert them
 // (services/history toDisplay), so the summary, the eGFR and the screen always show the same numbers.
 import { ageOn, changeBetween, monthsBetween, robustTrend } from '../../core/calc'
+import { methodsDiffer, specimensDiffer } from '../../core/method'
 import type { Comparator, ConversionInfo, RangeStatus, RateResult, Sex } from '../../shared/types'
 import type { ConfirmedResult, Store, StoredResult } from '../db/store'
 import { displayUnitOf, exactChange, refOf, reportedStatus, resultInterval, segmentsOf, toDisplay } from '../services/history'
@@ -134,9 +135,6 @@ function places(n: number): number {
 
 const round = (n: number, p: number): number => Number(n.toFixed(Math.min(Math.max(p, 0), 10)))
 
-const methodKey = (m: string | null | undefined): string | null => ((m ?? '').trim().toLowerCase() || null)
-const bothKnownDiffer = (a: string | null, b: string | null): boolean => methodKey(a) !== null && methodKey(b) !== null && methodKey(a) !== methodKey(b)
-
 function patternOf(points: InputPoint[]): Pattern {
   const n = points.length
   if (n <= 1) return { kind: 'single_result' }
@@ -174,7 +172,7 @@ function historyFor(current: StoredResult, testName: string, reportDate: string,
   const mine = segments[convertible.findIndex((x) => x.r.id === current.id)]
   for (const [i, { r, d }] of convertible.entries()) {
     if (segments[i] !== mine) {
-      const reason = bothKnownDiffer(r.specimen, current.specimen) ? 'Different sample type.' : bothKnownDiffer(r.method, current.method) ? 'Different assay method.' : 'Before a change of method or sample type.'
+      const reason = specimensDiffer(r.specimen, current.specimen) ? 'Different sample type.' : methodsDiffer(r.method, current.method) ? 'Different assay method.' : 'Before a change of method or sample type.'
       notCompared.push({ resultId: r.id, reportId: r.reportId, collectedOn: day(r.collectedAt), text: r.reportedText, unit: r.unit, reason })
       continue
     }

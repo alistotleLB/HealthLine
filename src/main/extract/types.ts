@@ -27,6 +27,9 @@ export interface ExtractedRow {
   refLow: number | null
   refHigh: number | null
   labFlag: string | null // as printed
+  /** The lab's method and the sample, exactly as printed (extract/row-details.ts); absent or null when not printed. */
+  method?: string | null
+  specimen?: string | null
   /** false = taken from a Previous column. The import keeps these as previous-value context only, never as results. */
   current: boolean
   testId: string | null // catalogue match, null when uncertain

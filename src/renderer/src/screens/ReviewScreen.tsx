@@ -7,6 +7,7 @@
 // (N-014) are outlined on the page with a number and listed under the rows, each to add or dismiss.
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowLeft, CalendarDays, Check, CircleAlert, CircleCheck, Copy, FileWarning, History, Loader2, Plus, RefreshCw, ScanEye, Trash2, UserRound, X } from 'lucide-react'
+import { RowDetails } from '../components/RowDetails'
 import type { Profile, ReviewField, ReviewRow, ReviewView, SourceBox, UnreadLine } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
@@ -816,6 +817,7 @@ export function ReviewScreen({
                                   </button>
                                 </span>
                               )}
+                              {f === 'test' && !isEditing && <RowDetails row={x} onChanged={setView} />}
                               {f === 'test' && x.issues.length > 0 && !x.accepted && (
                                 <ul className="issue-list">
                                   {x.issues.map((iss, k) => (

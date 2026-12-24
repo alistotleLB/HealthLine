@@ -2,6 +2,7 @@
 // comparison and All results can treat them like lab results. Ali, N-021: a lab-printed value of the same test
 // (eGFR 88) and HealthLine's own calculation (91) are both kept; calculated records have their own series.
 import { DERIVED, calculateDerived, type DerivedContext } from '../../core/derived'
+import { methodKey } from '../../core/method'
 import { normaliseUnit } from '../../core/units'
 import type { Profile } from '../../shared/types'
 import type { ConfirmedResult, Store } from '../db/store'
@@ -78,7 +79,7 @@ export function deriveAll(all: ConfirmedResult[], profile: Profile, waiting: Map
       if (!outcome || !('value' in outcome)) continue
       const inputs = [...used]
       // Input methods travel with the value, so a method change in an input breaks the calculated series too.
-      const methods = [...new Set(inputs.map((id) => (results.find((r) => r.id === id)?.method ?? '').trim().toLowerCase()).filter(Boolean))]
+      const methods = [...new Set(inputs.map((id) => methodKey(results.find((r) => r.id === id)?.method) ?? '').filter(Boolean))]
       out.push({
         ...first,
         id: derivedId(def.testId, reportId),

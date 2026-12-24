@@ -768,6 +768,9 @@ export function createDevFixtureApi(): HealthlineApi {
           if (!testName(text)) throw new Error('Choose a test from the list.')
           x.testId = text
           x.testName = testName(text)
+        } else if (input.field === 'method' || input.field === 'specimen') {
+          x[input.field] = text || null
+          return reviewView(r)
         } else {
           r.flagEdits[x.resultId] = text
         }

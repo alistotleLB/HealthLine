@@ -2,6 +2,7 @@
 // (side by side, N-022 direction C). Only confirmed results on confirmed reports; calculated values (N-021) are
 // their own rows ("calc:<testId>"). Units come from the profile's display choices and verified rules only.
 import { fmtValue } from '../../core/format'
+import { methodsDiffer, specimensDiffer } from '../../core/method'
 import type {
   AllResultsCell,
   AllResultsRow,
@@ -150,8 +151,6 @@ function side(r: ConfirmedResult | undefined, unit: string | null): CompareSide 
   }
 }
 
-const methodKey = (m: string | null | undefined): string | null => ((m ?? '').trim().toLowerCase() || null)
-
 export function buildCompare(store: Store, profileId: string, reportA?: string | null, reportB?: string | null): CompareView | null {
   const profile = store.getProfile(profileId)
   if (!profile) return null
@@ -180,14 +179,10 @@ export function buildCompare(store: Store, profileId: string, reportA?: string |
     let notComparable: string | null = null
     let verdict: CompareRow['verdict'] = null
     if (sa?.measure && sb?.measure) {
-      const ma = methodKey(ra!.method)
-      const mb = methodKey(rb!.method)
-      const pa = methodKey(ra!.specimen)
-      const pb = methodKey(rb!.specimen)
       if (allA.length > 1 || allB.length > 1)
         notComparable = `One report has ${Math.max(allA.length, allB.length)} results for this test, so the change is not shown. Open its history to see each.`
-      else if (ma && mb && ma !== mb) notComparable = 'Measured by different methods, so the change is not shown.'
-      else if (pa && pb && pa !== pb) notComparable = 'Measured in different sample types, so the change is not shown.'
+      else if (methodsDiffer(ra!.method, rb!.method)) notComparable = 'Measured by different methods, so the change is not shown.'
+      else if (specimensDiffer(ra!.specimen, rb!.specimen)) notComparable = 'Measured in different sample types, so the change is not shown.'
       else if (!sa.measure.unit || !sb.measure.unit) notComparable = 'No unit is printed for one of these results, so the change is not shown.'
       else if (sa.measure.unit !== sb.measure.unit) notComparable = `No verified rule converts ${sa.measure.unit} to ${sb.measure.unit}.`
       else ({ change, verdict } = shownChange({ r: ra!, measure: sa.measure }, { r: rb!, measure: sb.measure }, s.calculated ? null : s.test.name))

@@ -25,6 +25,7 @@ import { isPerFieldUnit, readInterval } from '../../core/interval'
 import { readPdf } from './pdf'
 import type { PageReading as PdfPage, TextItem } from './page'
 import { columnOf, detectHeader, headerKind, inPanel, joinItems, splitPanels, toLines, toPhrases, type ColumnKind, type Line, type TableHeader } from './layout'
+import { readRowDetails } from './row-details'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PagePatient, type PrintedDate } from './types'
 
 export { ExtractError } from './types'
@@ -1244,6 +1245,8 @@ export function readReport(pages: PdfPage[], opts: { catalogue: TestDef[]; labAl
   // 7. Comments (urgent ones included) and amendment.
   const comments = readComments(pageLines, tableLines)
   const amended = /amended|amendé|rectificatif|compterenducorrigé|correctedreport|تقريرمعدل|تقريرمصحح/i.test(compact(allText))
+
+  readRowDetails(pages, rows, opts.catalogue)
 
   const layoutKey = `${meta.labName ? normalizeLabel(meta.labName) : 'unknown lab'}|${firstHeader.words}`
   return {

@@ -3,6 +3,7 @@
 // - any of them printed on both and different -> a separate draw (asked, answered "keep both" until Ali says otherwise);
 // - otherwise (same accession and time, or nothing to tell them apart) -> likely the same result twice; Ali must answer.
 // Nothing is ever merged or deleted. "skip_new" only keeps the new row out of confirmed results; it stays in its report.
+import { specimensDiffer } from '../../core/method'
 import { convertMeasure, normaliseUnit } from '../../core/units'
 import type { DuplicateQuestion, ReviewView } from '../../shared/types'
 import type { ConfirmedResult, StoredReport, StoredResult, Store } from '../db/store'
@@ -49,7 +50,7 @@ function differences(n: Draw, e: Draw): string[] {
   const out: string[] = []
   if (n.time && e.time && n.time !== e.time) out.push(`collected at ${n.time}, not ${e.time}`)
   if (n.accession && e.accession && n.accession !== e.accession) out.push(`a different accession number (${n.accession}, not ${e.accession})`)
-  if (n.specimen && e.specimen && n.specimen.trim().toLowerCase() !== e.specimen.trim().toLowerCase())
+  if (specimensDiffer(n.specimen, e.specimen))
     out.push(`a different specimen (${n.specimen}, not ${e.specimen})`)
   return out
 }

@@ -320,6 +320,9 @@ export interface ReviewRow {
   printedUnit: string | null
   printedRef: string | null
   printedFlag: string | null
+  /** The lab's method and the sample, as printed or corrected; null when the report does not print them (audit A26). */
+  method?: string | null
+  specimen?: string | null
   testId: string | null
   testName: string | null
   candidates: TestCandidate[] // closest catalogue matches when testId is uncertain or null
@@ -548,7 +551,8 @@ export interface HandResult {
 
 export interface CorrectionInput {
   resultId: string
-  field: ReviewField
+  /** method and specimen: the text, or "" when the report prints none. */
+  field: ReviewField | 'method' | 'specimen'
   /** value: number text as the user typed it ("0.08", "<0.01"); unit: unit text; ref: range text ("3.5 - 5.0", "< 200");
    *  test: a catalogue test id; labFlag: flag text or "" for none. */
   value: string

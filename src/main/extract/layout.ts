@@ -19,7 +19,7 @@ export interface Phrase {
   x1: number
 }
 
-export type ColumnKind = 'test' | 'result' | 'unit' | 'reference' | 'flag' | 'previous'
+export type ColumnKind = 'test' | 'result' | 'unit' | 'reference' | 'flag' | 'previous' | 'method' | 'specimen'
 
 export interface Column {
   kind: ColumnKind
@@ -202,6 +202,13 @@ function editDistance(a: string, b: string): number {
   return d[b.length]
 }
 
+/** Columns read only for the row's details (row-details.ts); the whole name must match, never part of it. */
+const EXTRA_COLUMNS: [ColumnKind, string[]][] = [
+  ['method', ['method', 'methods', 'test method', 'assay method', 'methodology', 'methode', 'methodes', 'technique', 'الطريقه']],
+  ['specimen', ['specimen', 'sample', 'specimen type', 'sample type', 'type of specimen', 'type of sample', 'echantillon', 'type d echantillon', 'prelevement', 'العينه', 'نوع العينه']]
+]
+const isExtra = (k: ColumnKind | null): boolean => k === 'method' || k === 'specimen'
+
 /**
  * The column a header phrase names, or null. Letter-spaced words ("PATIEN T") are read without spaces.
  * `misread` (OCR and vision pages): a column name of five letters or more may have one letter misread
@@ -210,6 +217,7 @@ function editDistance(a: string, b: string): number {
 export function headerKind(text: string, misread = false): ColumnKind | null {
   const norm = normalizeLabel(text)
   if (!norm || norm.split(' ').length > 4) return null
+  for (const [kind, words] of EXTRA_COLUMNS) if (words.includes(norm)) return kind
   for (const [kind, words] of HEADER_WORDS) {
     for (const w of words) {
       if (norm === w || norm.startsWith(w + ' ') || norm.endsWith(' ' + w)) return kind
@@ -280,7 +288,8 @@ function headerWith(lines: Line[], index: number, rtlPage: boolean, tolerance: n
   const misread = line.items.some((i) => i.conf !== undefined)
   const phrases = headerPhrases(line.items, misread, tolerance)
   const named = phrases.map((p) => ({ p, kind: headerKind(p.text, misread) }))
-  const kinds = new Set(named.filter((n) => n.kind).map((n) => n.kind))
+  // A method or sample column alone never makes a line a header ("Sample  Ref" is a report detail).
+  const kinds = new Set(named.map((n) => n.kind).filter((k) => k && !isExtra(k)))
   if (kinds.size < 2) return null
   if (!kinds.has('result') && !kinds.has('unit') && !kinds.has('reference')) return null
   // A header line is mostly header words.
@@ -327,7 +336,8 @@ function headerWith(lines: Line[], index: number, rtlPage: boolean, tolerance: n
     if (rtl) columns.push({ kind: 'test', x0: columns[columns.length - 1].x1 + line.h, x1: Number.POSITIVE_INFINITY, label: '', implicit: true })
     else columns.unshift({ kind: 'test', x0: Number.NEGATIVE_INFINITY, x1: columns[0].x0 - line.h, label: '', implicit: true })
   }
-  const words = columns.filter((c) => !c.implicit).map((c) => normalizeLabel(c.label)).join(' / ')
+  // Left out of the layout key: a lab whose layout is already remembered keeps its key.
+  const words = columns.filter((c) => !c.implicit && !isExtra(c.kind)).map((c) => normalizeLabel(c.label)).join(' / ')
   return { header: { page: line.page, lineIndex: index, yc: line.yc, bottom, columns, rtl, words, extras }, unnamed: unnamed.length }
 }
 
