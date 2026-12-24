@@ -2,7 +2,8 @@
 // crash. Rows live in import_batches / import_batch_files (migration 6). The import itself is in import.ts.
 import type { BatchProgress, FileProgress } from '../../shared/types'
 import type { BatchFileRow, Store, StoredBatch } from '../db/store'
-import { removeOriginal } from '../files'
+import { deleteWithFiles } from './documents'
+import { refreshUnread } from './unread'
 
 /** Batches being imported by this process right now. Anything unfinished and not here was interrupted. */
 const running = new Set<string>()
@@ -114,18 +115,28 @@ export function unfinishedBatches(store: Store, profileId: string): BatchProgres
 /** Set once an import was cleared from the list but still knows which pages a report misses. */
 const clearedKey = (batchId: string): string => `import-cleared.${batchId}`
 
+/** A file whose saved report still misses pages Retry can read, however its last reading ended: finished, cut off or failed. */
+const reportMissesPages = (f: BatchFileRow, store: Store): boolean =>
+  f.failedPages.length > 0 && needsRetry(f, store) && f.reportId !== null && ['pending_review', 'confirmed'].includes(store.getReport(f.reportId)?.status ?? '')
+
 /**
  * Clears a batch from the list. Kept originals that nothing else uses (failed and interrupted files) are removed. What a
- * saved report still misses is kept, so its Review goes on offering Retry (audit A38); only the list forgets it.
+ * saved report still misses is kept, so its Review goes on offering Retry (audit A38), also when a Retry of it was cut off;
+ * only the list forgets it. A saved report whose printed lines were not checked yet is checked now, as Retry would have.
  */
 export function dismissBatch(store: Store, batchId: string): void {
   if (running.has(batchId)) throw new Error('This import is still running.')
   const b = store.getBatch(batchId)
   if (!b) return
-  const orphans = b.files.filter((f) => f.storedPath && !(f.state === 'done' && needsRetry(f, store)) && !store.storedPathInUse(f.storedPath, { batchId, idx: f.idx })).map((f) => f.storedPath!)
-  if (b.files.some((f) => f.state === 'done' && needsRetry(f, store))) {
-    store.setSetting(clearedKey(batchId), '1')
-    for (const f of b.files) if (!(f.state === 'done' && needsRetry(f, store))) store.deleteBatchFile(batchId, f.idx)
-  } else store.deleteBatch(batchId)
-  for (const p of orphans) removeOriginal(store, p)
+  for (const f of b.files) if (f.state === 'interrupted' && f.reportId && f.failedPages.length === 0 && store.getReport(f.reportId)?.extract?.linesUnchecked) refreshUnread(store, f.reportId, null)
+  const keep = b.files.filter((f) => reportMissesPages(f, store))
+  const gone = b.files.filter((f) => !keep.includes(f))
+  deleteWithFiles(store, 'a file in this import', () => {
+    const orphans = gone.filter((f) => f.storedPath && !store.storedPathInUse(f.storedPath, { batchId, idx: f.idx })).map((f) => f.storedPath!)
+    if (keep.length > 0) {
+      store.setSetting(clearedKey(batchId), '1')
+      for (const f of gone) store.deleteBatchFile(batchId, f.idx)
+    } else store.deleteBatch(batchId)
+    return orphans
+  })
 }

@@ -63,30 +63,81 @@ function onLine(text: string, items: TextItem[]): boolean {
   return false
 }
 
-/**
- * Is this unit printed on the line as a whole unit? "g/L" inside "mg/L" is another unit, 1,000 times smaller (audit A4),
- * and "/uL" inside "10^3/uL" is one 1,000 times larger. A unit glued to its number ("5.4mmol/L") counts.
- */
-export function unitOnLine(unit: string | null, items: Pick<TextItem, 'str'>[]): boolean {
-  const u = compact(unit)
-  if (!u) return false
-  const text = items
+/** The words of some items, compared loosely. */
+const wordsOf = (items: Pick<TextItem, 'str'>[]): string[] =>
+  items
     .flatMap((i) => i.str.split(/\s+/))
     .map(compact)
     .filter(Boolean)
-    .join(' ')
+
+/** Stands in the line where the result's own number was, so "103" beside "mg/L" is never read as a power of ten. */
+const RESULT = '#'
+
+/**
+ * Where this unit is printed as a whole unit among a line's words (first and last word). "g/L" inside "mg/L" is another
+ * unit, 1,000 times smaller (audit A4), and "/uL" inside "10^3/uL" is one 1,000 times larger. A unit glued to its number
+ * ("5.4mmol/L") counts.
+ */
+function unitPlaces(unit: string | null, words: string[]): [number, number][] {
+  const u = compact(unit)
+  if (!u) return []
   const esc = (c: string): string => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
   const body = [...u].map(esc).join(' ?')
+  // A power of ten: with its sign, spaced or not ("10^3", "10 ^ 3", "x10*3"), or as plain digits after the result ("5.2 103").
+  // Plain "103" with no number before it is the result itself.
+  const signed = '[\\^*]-?\\d{1,2}|(?:\\^|10 ?\\*) ?-?\\d{1,2}'
+  const plain = `[\\d${RESULT}] [x×]? ?10 ?-?\\d{1,2}`
   // Before it: no letter of a longer unit, and no prefix read as a word of its own ("m g/L").
-  const power = '(?:[\\^*]-?\\d{1,2}|(?<!\\d)10\\d{1,2}|(?<!\\d)10 -?\\d{1,2})'
   const before = /^\p{L}/u.test(u)
-    ? `(?<![\\p{L}/%^*]|(?:^| )[munpkdf] |${power} ?)`
+    ? `(?<![\\p{L}/%^*]|(?:^| )[munpkdf] |(?:${signed}|${plain}) ?)`
     : u.startsWith('/')
-      ? // Nor a power of ten or a count, joined or a word of its own ("10^3 /uL", "k /uL"). "103" alone is the result.
-        `(?<![\\p{L}%]|[\\^*e]-?\\d{1,2} ?|(?<!\\d)10\\d{1,2}|\\d [x×]? ?10 ?\\d{1,2} |(?:^| )(?:k|m|g|t|x|thou\\p{L}*|mil\\p{L}*|giga|tera) )`
+      ? // Nor a power of ten or a count, joined or a word of its own ("10^3 /uL", "k /uL").
+        `(?<![\\p{L}%]|(?:${signed}|e-?\\d{1,2}) ?|(?<!\\d)10\\d{1,2}|${plain} |(?:^| )(?:k|m|g|t|x|thou\\p{L}*|mil\\p{L}*|giga|tera) )`
       : ''
   const after = /[\p{L}\d]$/u.test(u) ? '(?![\\p{L}^]| ?/)' : ''
-  return new RegExp(before + body + after, 'u').test(text)
+  const text = words.join(' ')
+  const wordAt = (at: number): number => text.slice(0, at).split(' ').length - 1
+  return [...text.matchAll(new RegExp(before + body + after, 'gu'))].map((m) => [wordAt(m.index), wordAt(m.index + m[0].length - 1)])
+}
+
+/** Is this unit printed anywhere on the line as a whole unit? */
+export function unitOnLine(unit: string | null, items: Pick<TextItem, 'str'>[]): boolean {
+  return unitPlaces(unit, wordsOf(items)).length > 0
+}
+
+/** A word that is, or ends in, some unit ("mg/l", "5mg/l", "%"); not a date, a range or a flag. */
+function isUnitWord(word: string): boolean {
+  const w = word.replace(/^[\d.<>()[\]#x×^*–-]+/, '')
+  return /[\p{L}%]/u.test(w) && w !== 'n/a' && UNITISH.test(w)
+}
+
+/**
+ * Is this the unit printed for the result? The one beside it counts: with another unit between the two, the matching one
+ * belongs to something else on the line, such as the previous result or a second unit system (audit of 1.4.0, round 3).
+ */
+function unitOfResult(row: VisionRow, line: TextItem[], atValue: TextItem[]): boolean {
+  if (!atValue.length) return unitOnLine(row.unit, line)
+  const words: string[] = []
+  const spots: number[] = [] // the words read at the result's place
+  for (const i of line) for (const w of wordsOf([i])) if (words.push(w) && atValue.includes(i)) spots.push(words.length - 1)
+  const v = compact(row.value)
+  let from = -1
+  for (const i of spots) {
+    for (let k = i, s = ''; k < Math.min(words.length, i + 4) && from < 0; k++) {
+      s += words[k]
+      if (s !== v && !(v && s.startsWith(v) && !/[\d.]/.test(s[v.length]))) continue
+      from = i
+      words.splice(i, k - i + 1, RESULT + s.slice(v.length))
+    }
+    if (from >= 0) break
+  }
+  if (from < 0) {
+    // Another number is read there: that row is doubted anyway, its place still tells which unit is beside it.
+    from = spots.find((i) => /\d/.test(words[i])) ?? spots[0]
+    if (from === undefined) return unitOnLine(row.unit, line)
+    words[from] = RESULT + words[from].replace(/^[<>]*[\d.]+/, '')
+  }
+  return unitPlaces(row.unit, words).some(([a, b]) => !(a > from ? words.slice(from, a) : words.slice(b + 1, from)).some(isUnitWord))
 }
 
 /** Compares one AI row with the OCR reading of its page (same straightened picture, so the same coordinates). */
@@ -102,9 +153,12 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
   const ocr = ocrText ? splitLeadingNumber(ocrText, opts) : null
   // A range of counts ("4-8" /HPF): both ends, at the result's place. The lab range beside it is a range too, so finding
   // the text anywhere on the line proves nothing (audit A28).
-  const counts = readInterval(row.value)
+  const counts = readInterval(row.value.replace('—', '-'))
   const ocrCounts = counts ? readInterval(/\d+(?:\.\d+)?\s*[-–—]\s*\d+(?:\.\d+)?/.exec(ocrText)?.[0].replace('—', '-')) : null
   const sameCounts = !!counts && ocrCounts?.low === counts.low && ocrCounts.high === counts.high
+  // The other way round: OCR reads a range there and the AI gives a single number, one end of it.
+  const [, low, high] = (!counts && /^\D*(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)/.exec(ocrText)) || []
+  const oneEnd = high !== undefined && Number(low.replace(',', '.')) < Number(high.replace(',', '.'))
   const valueOnLine = counts ? sameCounts : onLine(row.value, line)
   const clear = atValue.length > 0 && atValue.every((i) => (i.conf ?? 0) >= CLEAR)
 
@@ -116,13 +170,16 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
       strict = true
       why.push(`value: OCR ${ocrText}`)
     }
+  } else if (oneEnd) {
+    strict = clear
+    why.push(`value: OCR ${ocrText}`)
   } else if (clear && ocr && (!ai || ocr.number.value !== ai.number.value || ocr.number.comparator !== ai.number.comparator)) {
     strict = true
     why.push(`value: OCR ${ocr.numberText}`)
   }
-  // Strict unit: the AI unit is not on the line, and OCR clearly reads another unit on it.
+  // Strict unit: the AI unit is not beside the result, and OCR clearly reads another unit on it.
   const aiUnit = compact(row.unit)
-  const unitFound = unitOnLine(row.unit, line)
+  const unitFound = unitOfResult(row, line, atValue)
   const unitTokens = line
     .filter((i) => (i.conf ?? 0) >= CLEAR)
     .map((i) => compact(i.str).replace(/^[\d.<>]+/, ''))
@@ -133,8 +190,8 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
   }
 
   // Loose: any doubt at all.
-  let loose = strict
-  if (strict && why.some((w) => w.startsWith('value'))) {
+  let loose = strict || oneEnd
+  if (why.some((w) => w.startsWith('value'))) {
     // Already doubted: OCR clearly reads another value there.
   } else if (!atValue.length) {
     loose = true
@@ -148,7 +205,7 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
   }
   if (row.column === 'current' && aiUnit && !unitFound) {
     loose = true
-    why.push('loose: unit not on OCR line')
+    why.push('loose: unit not beside the result on the OCR line')
   }
   return { strict, loose, ocrText, why }
 }

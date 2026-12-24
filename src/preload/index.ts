@@ -28,7 +28,8 @@ const api: HealthlineApi = {
         void call(IPC.appCloseListening, false)
       }
     },
-    answerClose: (answer) => call(IPC.appAnswerClose, answer)
+    answerClose: (answer) => call(IPC.appAnswerClose, answer),
+    setUnsavedWork: (on) => call(IPC.appUnsavedWork, on)
   },
   updates: {
     state: () => call(IPC.updatesState),

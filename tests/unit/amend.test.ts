@@ -6,8 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store, type StoredResult } from '../../src/main/db/store'
 import { extractPdf } from '../../src/main/extract'
-import { amendChanges, answerAmendQuestion, sameLab } from '../../src/main/services/amend'
+import type { ExtractedReport } from '../../src/main/extract/types'
+import { amendChanges, answerAmendQuestion, recheckAmendLinks, sameLab } from '../../src/main/services/amend'
 import { deleteReport } from '../../src/main/services/delete-report'
+import { answerDuplicate } from '../../src/main/services/duplicates'
 import { importFiles } from '../../src/main/services/import'
 import { acceptRows, answerDate, confirmReport, discardReport, getReview } from '../../src/main/services/review'
 import type { ImportFile, Profile } from '../../src/shared/types'
@@ -114,6 +116,50 @@ describe('identical reports', () => {
       return r
     }
     expect((await importRaw(file('reprint-range.pdf', new TextEncoder().encode('%PDF-1.7 reprint range')), newRange)).kind).toBe('imported')
+  })
+})
+
+describe('identical reports, compared exactly (audit of 1.4.0, round 3)', () => {
+  type Row = [name: string, text: string, specimen: string | null]
+  /** A made-up report of a few rows, read from a file named `tag`. */
+  async function bringRows(tag: string, rows: Row[], over: Partial<ExtractedReport> = {}): Promise<Awaited<ReturnType<typeof importRaw>>> {
+    const base = await extractPdf(sample(T07A), { catalogue: CATALOGUE })
+    const ext = async (): Promise<ExtractedReport> => ({
+      ...base,
+      accession: 'ID-1',
+      collected: { printed: '2 January 2025', iso: '2025-01-02', candidates: [] },
+      reported: null,
+      rows: rows.map(([name, text, specimen], position) => ({ ...structuredClone(base.rows[0]), position, reportedName: name, reportedText: text, value: Number(text), specimen })),
+      ...over
+    })
+    return importRaw(file(`${tag}.pdf`, new TextEncoder().encode(`%PDF-1.7 ${tag}`)), ext)
+  }
+
+  it('an ambiguous date is read in the lab\u2019s remembered format before it is compared', async () => {
+    await bringRows('first', [['LDL', '90', null]])
+    const printed = { printed: '01/02/2025', iso: null, candidates: ['2025-01-02', '2025-02-01'] }
+    store.rememberDateFormat('lab-dmy', 'Lab', 'dmy')
+    const o = await bringRows('second', [['LDL', '90', null]], { layoutKey: 'lab-dmy', collected: printed })
+    expect(o.kind).toBe('imported')
+    expect(o.kind === 'imported' && store.getReport(o.reportId)!.collectedAt).toBe('2025-02-01')
+    // A copy of either one is still refused, a scan whose date could be either day included.
+    expect((await bringRows('second again', [['LDL', '90', null]], { layoutKey: 'lab-dmy', collected: printed })).kind).toBe('duplicate_file')
+    expect((await bringRows('scan', [['LDL', '90', null]], { layoutKey: null, collected: printed })).kind).toBe('duplicate_file')
+  })
+
+  it('a corrected sample is noticed on its own row, however the name is written', async () => {
+    await bringRows('first', [['Creatinine', '90', 'Serum'], ['LDL', '90', 'Serum'], ['LDL', '110', 'Plasma']])
+    expect((await bringRows('case', [['CREATININE', '90', 'Urine'], ['LDL', '90', 'Serum'], ['LDL', '110', 'Plasma']])).kind).toBe('imported')
+    expect((await bringRows('swapped', [['Creatinine', '90', 'Serum'], ['LDL', '90', 'Plasma'], ['LDL', '110', 'Serum']])).kind).toBe('imported')
+    // The same rows in capitals, in another order, with one sample not read: still the same report.
+    expect((await bringRows('same', [['LDL', '110', 'Plasma'], ['CREATININE', '90', null], ['ldl', '90', 'serum']])).kind).toBe('duplicate_file')
+  })
+
+  it('two rows alike in everything but the sample are paired, not mixed up', async () => {
+    await bringRows('first', [['LDL', '90', 'Serum'], ['LDL', '90', 'Plasma']])
+    expect((await bringRows('turned', [['LDL', '90', 'Plasma'], ['LDL', '90', 'Serum']])).kind).toBe('duplicate_file')
+    expect((await bringRows('both', [['LDL', '90', 'Serum'], ['LDL', '90', 'Serum']])).kind).toBe('imported')
+    expect((await bringRows('one unread', [['LDL', '90', null], ['LDL', '90', 'Serum']])).kind).toBe('duplicate_file')
   })
 })
 
@@ -380,10 +426,11 @@ describe('amended reports, unusual orders (audit of 1.4.0)', () => {
     expect([c, e].map(status)).toEqual(['superseded', 'confirmed'])
   })
 
-  const reading = async (over: { amended: boolean; collected?: string; labName?: string | null }) => {
+  const reading = async (over: { amended: boolean; collected?: string; labName?: string | null; ext?: Partial<ExtractedReport>; ferritin?: string }) => {
     const r = await extractPdf(sample(over.amended ? T07B : T07A), { catalogue: CATALOGUE })
+    if (over.ferritin) Object.assign(r.rows.find((x) => x.reportedName === 'Ferritin')!, { reportedText: over.ferritin, value: Number(over.ferritin) })
     const day = over.collected ?? '2025-11-04'
-    return { ...r, collected: { printed: day, iso: day, candidates: [] }, reported: null, ...(over.labName !== undefined ? { labName: over.labName } : {}) }
+    return { ...r, collected: { printed: day, iso: day, candidates: [] }, reported: null, ...(over.labName !== undefined ? { labName: over.labName } : {}), ...over.ext }
   }
   const bring = async (tag: string, over: Parameters<typeof reading>[0]) => {
     const o = await importRaw(file(`${tag}.pdf`, fake(tag)), () => reading(over))
@@ -430,6 +477,173 @@ describe('amended reports, unusual orders (audit of 1.4.0)', () => {
     answerAmendQuestion(store, o, true)
     expect([a, o].map(status)).toEqual(['confirmed', 'superseded'])
     expect(store.getReport(a)!.supersedesReportId).toBe(o)
+  })
+
+  const open = (printed: string, ...candidates: string[]) => ({ printed, iso: null, candidates })
+  const link = (id: string) => store.getReport(id)!.supersedesReportId
+  const confirmNow = (id: string) => {
+    settle(id)
+    confirmReport(store, id, {})
+  }
+
+  it('round 3: a collection date nobody answered yet settles nothing, also when only one is offered', async () => {
+    // The original prints no collection date: its report date is only a suggestion.
+    const o = await bring('o', { amended: false, ext: { collected: null, reported: { printed: '2025-11-04', iso: '2025-11-04', candidates: [] } } })
+    const a = await bring('a', { amended: true })
+    settle(a)
+    expect(link(a)).toBeNull()
+    expect(getReview(store, a).amendQuestion).toMatchObject({ reportId: o })
+    expect(() => confirmReport(store, a, {})).toThrow(/another version/)
+    // Once it is answered they are linked by themselves, and the question is gone.
+    answerDate(store, o, 'collectedAt', '2025-11-04')
+    expect(link(a)).toBe(o)
+    expect(getReview(store, a).amendQuestion).toBeNull()
+    confirmReport(store, a, {})
+    expect([o, a].map(status)).toEqual(['superseded', 'confirmed'])
+  })
+
+  it('round 3: answering the report date does not link an amendment whose collection date is still open', async () => {
+    const o = await bring('o', { amended: false, collected: '2025-04-05' })
+    confirmNow(o)
+    const a = await bring('a', { amended: true, ext: { layoutKey: null, collected: open('04/05/2025', '2025-04-05', '2025-05-04'), reported: open('smudged') } })
+    answerDate(store, a, 'reportDate', '2025-05-06')
+    expect(link(a)).toBeNull()
+    answerDate(store, a, 'collectedAt', '2025-05-04')
+    expect(link(a)).toBeNull()
+    expect(getReview(store, a).amendQuestion).toMatchObject({ reportId: o })
+  })
+
+  it('round 3: "Different reports" holds when the date of either report is settled later', async () => {
+    const a = await bring('a', { amended: true, ext: { layoutKey: null, collected: open('04/11/2025', '2025-04-11', '2025-11-04') } })
+    const o = await bring('o', { amended: false })
+    expect(getReview(store, o).amendQuestion).toMatchObject({ reportId: a, thisIsAmended: false })
+    answerAmendQuestion(store, o, false)
+    answerDate(store, a, 'collectedAt', '2025-11-04')
+    expect([link(a), link(o)]).toEqual([null, null])
+    expect(getReview(store, a).amendQuestion).toBeNull()
+    confirmNow(o)
+    // What they repeat of each other is asked row by row, as for any two reports of one day.
+    for (const g of getReview(store, a).duplicates) answerDuplicate(store, a, g.resultId, 'keep_both')
+    confirmNow(a)
+    expect([o, a].map(status)).toEqual(['confirmed', 'confirmed'])
+  })
+
+  it('round 3: that answer also covers the other versions of the same report, and outlives the one it was given about', async () => {
+    const o = await bring('o', { amended: false, collected: '2024-01-10' })
+    const a = await bring('a', { amended: true })
+    expect(getReview(store, a).amendQuestion).toMatchObject({ reportId: o })
+    answerAmendQuestion(store, a, false)
+    const b = make({ accession: store.getReport(o)!.accession!, labName: store.getReport(o)!.labName, collectedAt: '2024-01-10', amended: true, supersedes: o, value: 81 })
+    store.confirmReport(b)
+    discardReport(store, a)
+    const again = make({ accession: store.getReport(o)!.accession!, labName: store.getReport(o)!.labName, collectedAt: '2024-01-10', amended: true, value: 90 })
+    store.updateReportHeader(again, { extract: { ...store.getReport(again)!.extract!, amendAnswers: [{ reportId: b, same: false }] } })
+    deleteReport(store, b)
+    recheckAmendLinks(store, again)
+    expect(link(again)).toBeNull()
+    expect(getReview(store, again).amendQuestion).toBeNull()
+  })
+
+  it('round 3: "Same report" on two different days is not asked again by a later answer', async () => {
+    const o = await bring('o', { amended: false, collected: '2024-01-10' })
+    confirmNow(o)
+    const a = await bring('a', { amended: true, ext: { reported: open('smudged') } })
+    answerAmendQuestion(store, a, true)
+    answerDate(store, a, 'reportDate', '2025-11-06')
+    expect(link(a)).toBe(o)
+    expect(getReview(store, a).amendQuestion).toBeNull()
+    confirmNow(a)
+    expect([o, a].map(status)).toEqual(['superseded', 'confirmed'])
+  })
+
+  it('round 3: a link version 1.4.0 made between two days is asked about before it replaces anything', () => {
+    const legacy = (): [string, string] => {
+      const o = make({ collectedAt: '2025-01-10' })
+      store.confirmReport(o)
+      const a = make({ collectedAt: '2025-10-04', amended: true, supersedes: o, value: 81 })
+      acceptRows(store, a, store.listReportResults(a).map((r) => r.id))
+      return [o, a]
+    }
+    const [o, a] = legacy()
+    expect(() => confirmReport(store, a, {})).toThrow(/another version/)
+    const v = getReview(store, a)
+    expect(v.supersedes).toBeNull()
+    expect(v.amendQuestion).toMatchObject({ reportId: o, collectedAt: '2025-01-10' })
+    answerAmendQuestion(store, a, false)
+    confirmReport(store, a, {})
+    expect([o, a].map(status)).toEqual(['confirmed', 'confirmed'])
+  })
+
+  it('round 3: the same link still replaces the earlier report when the person says so, or when both days agree', () => {
+    const o = make({ collectedAt: '2025-01-10' })
+    store.confirmReport(o)
+    const a = make({ collectedAt: '2025-10-04', amended: true, supersedes: o, value: 81 })
+    acceptRows(store, a, store.listReportResults(a).map((r) => r.id))
+    answerAmendQuestion(store, a, true)
+    confirmReport(store, a, {})
+    expect([o, a].map(status)).toEqual(['superseded', 'confirmed'])
+    const o2 = make({ accession: 'N-7', collectedAt: '2025-01-10' })
+    store.confirmReport(o2)
+    const a2 = make({ accession: 'N-7', collectedAt: '2025-01-10T09:15', amended: true, supersedes: o2, value: 82 })
+    acceptRows(store, a2, store.listReportResults(a2).map((r) => r.id))
+    expect(getReview(store, a2).supersedes?.reportId).toBe(o2)
+    confirmReport(store, a2, {})
+    expect(status(o2)).toBe('superseded')
+  })
+
+  it('round 3: a question moves to the version in use when the report it was about is replaced', async () => {
+    const o = await bring('o', { amended: false })
+    confirmNow(o)
+    const a = await bring('a', { amended: true, labName: null })
+    expect(getReview(store, a).amendQuestion).toMatchObject({ reportId: o })
+    const b = await bring('b', { amended: true, ferritin: '82' })
+    confirmNow(b)
+    expect(status(o)).toBe('superseded')
+    expect(getReview(store, a).amendQuestion).toMatchObject({ reportId: b })
+  })
+
+  it('round 3: a report whose question was settled from the other side leaves the waiting list', () => {
+    const o = make()
+    store.confirmReport(o)
+    const a = make({ amended: true, value: 81 })
+    store.saveDateQuestion(a, { field: 'collectedAt', printed: '04/11/2025', options: [{ iso: '2025-04-11', label: '' }, { iso: '2025-11-04', label: '' }], answer: null })
+    store.updateReportHeader(o, { extract: { ...store.getReport(o)!.extract!, amendQuestion: { reportId: a } } }) // asked by Retry
+    expect(store.listReportsWithWaitingRows(rami.id).map((r) => r.id)).toEqual([o])
+    answerDate(store, a, 'collectedAt', '2025-11-04')
+    expect(link(a)).toBe(o)
+    expect(getReview(store, o).amendQuestion).toBeNull()
+    expect(getReview(store, o).blockers).toEqual([])
+    expect(store.listReportsWithWaitingRows(rami.id)).toEqual([])
+  })
+
+  it('round 3: with every amendment gone, whichever way, the original can be used again', async () => {
+    for (const first of ['a', 'b'] as const) {
+      const n = `CH-${first}`
+      const a = await bring(`${n}a`, { amended: true, ext: { accession: n } })
+      const b = await bring(`${n}b`, { amended: true, ferritin: '82', ext: { accession: n } })
+      const [keep, wait] = first === 'a' ? [b, a] : [a, b]
+      confirmNow(keep)
+      const o = await bring(`${n}o`, { amended: false, ext: { accession: n } })
+      expect(status(o), first).toBe('superseded')
+      deleteReport(store, keep)
+      expect(status(wait), first).toBe('pending_review')
+      discardReport(store, wait)
+      expect(status(o), first).toBe('pending_review')
+      discardReport(store, o)
+    }
+  })
+
+  it('round 3: deleting every other version never leaves the last one hidden', () => {
+    const o = make({ reportDate: '2025-11-05' })
+    const older = make({ amended: true, supersedes: o, reportDate: '2025-11-07', value: 80 })
+    const newer = make({ amended: true, supersedes: older, reportDate: '2025-11-09', value: 81 })
+    store.confirmReport(o)
+    store.confirmReport(newer)
+    expect([o, older, newer].map(status)).toEqual(['superseded', 'superseded', 'confirmed'])
+    deleteReport(store, newer)
+    expect([o, older].map(status)).toEqual(['confirmed', 'superseded'])
+    deleteReport(store, o)
+    expect(status(older)).toBe('pending_review')
   })
 
   it('A11: "leave out the new one" is forgotten when the report it was about is replaced', () => {

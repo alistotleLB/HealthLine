@@ -319,6 +319,31 @@ function settleDeletion(store: Store, storedPath: string): void {
   }
 }
 
+/**
+ * Deletes entries together with their stored files: both or neither (audit A68). `change` runs in the transaction and names
+ * the files nothing needs any more. They are only moved aside until the database has let the entries go for good: if
+ * Windows refuses to move one (another program has it open) nothing is deleted and the message names `what`; if the
+ * database can't finish, the files come back; if HealthLine is cut off in between, the next start settles it
+ * (recoverDocuments).
+ */
+export function deleteWithFiles(store: Store, what: string, change: () => string[]): void {
+  let files: string[] = []
+  try {
+    store.transaction(() => {
+      files = change()
+      for (const f of files) {
+        try {
+          setAside(store, f)
+        } catch {
+          throw new Error(`HealthLine couldn\u2019t delete its copy of ${what}. Close any program that has it open and try again.`)
+        }
+      }
+    })
+  } finally {
+    for (const f of files) settleDeletion(store, f)
+  }
+}
+
 // ---------- changes ----------
 
 export interface AddDocumentsResult {
@@ -376,21 +401,10 @@ export function updateDocument(store: Store, id: unknown, input: unknown): Docum
 /** Removes the document, its stored file, its text and its links. */
 export function removeDocument(store: Store, id: unknown): DocumentsView {
   const d = documentOf(store, id)
-  // Both or neither (audit A68): the file is only moved aside until the database has let the entry go for good. If
-  // Windows refuses to move it (another program has it open) the entry stays; if the database can't finish, the file
-  // comes back; if HealthLine is cut off in between, the next start settles it (recoverDocuments).
-  try {
-    store.transaction(() => {
-      store.deleteDocument(d.id)
-      try {
-        setAside(store, d.storedPath)
-      } catch {
-        throw new Error(`HealthLine couldn\u2019t delete its copy of \u201c${d.title}\u201d. Close any program that has it open and try again.`)
-      }
-    })
-  } finally {
-    settleDeletion(store, d.storedPath)
-  }
+  deleteWithFiles(store, `\u201c${d.title}\u201d`, () => {
+    store.deleteDocument(d.id)
+    return [d.storedPath]
+  })
   readings.delete(d.sha256)
   store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)

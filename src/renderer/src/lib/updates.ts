@@ -61,16 +61,43 @@ export function useUpdateState(): UpdateState | null {
 
 // Screens holding typed work that isn't saved (Add by hand) say so here, so "Restart to update" can ask first.
 const unsavedChecks = new Set<() => boolean>()
+/** Told when a screen starts or stops being asked. */
+const watchers = new Set<() => void>()
 
 /** Registers a check; returns the function that removes it (call it on unmount). */
 export function registerUnsavedWork(check: () => boolean): () => void {
   unsavedChecks.add(check)
+  for (const w of watchers) w()
   return () => {
     unsavedChecks.delete(check)
+    for (const w of watchers) w()
   }
 }
 
 export function hasUnsavedWork(): boolean {
   for (const check of unsavedChecks) if (check()) return true
   return false
+}
+
+/** Tells whether something typed isn't saved: now, and each time that changes (looked at after every action on the page, once
+ *  the screen has taken it in). Returns the function that stops it. */
+export function watchUnsavedWork(tell: (on: boolean) => void, page: EventTarget = window): () => void {
+  let told = hasUnsavedWork()
+  tell(told)
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const look = (): void => {
+    timer ??= setTimeout(() => {
+      timer = null
+      const now = hasUnsavedWork()
+      if (now !== told) tell((told = now))
+    }, 0)
+  }
+  const actions = ['input', 'change', 'click', 'keyup']
+  for (const a of actions) page.addEventListener(a, look, true)
+  watchers.add(look)
+  return () => {
+    for (const a of actions) page.removeEventListener(a, look, true)
+    watchers.delete(look)
+    if (timer) clearTimeout(timer)
+  }
 }

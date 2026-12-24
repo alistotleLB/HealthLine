@@ -16,7 +16,7 @@ import { type BatchFileRow, type LabLayout, type ReportExtract, type SourceKind,
 import type { PageReading } from '../extract/page'
 import { ExtractError, type ExtractedReport, type ExtractedRow, type PrintedDate } from '../extract/types'
 import { removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
-import { alreadyInMessage, applyAmendLink, identicalReport, planAmendment } from './amend'
+import { alreadyInMessage, applyAmendLink, identicalReport, planAgain, planAmendment } from './amend'
 import type { AiModelProvider } from '../ai/types'
 import { askable, suggestTests, type MatchQuestion } from '../ai/test-match'
 import { aiFirstReport, detailsOf, identityOf, type AiFirstMiss } from './airead'
@@ -511,7 +511,8 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
   }
   ext = await withTestSuggestions(ctx, idx, ext, opts)
   // A different file of a report already here (e.g. a scan or photo of an imported PDF): same accession, date and rows.
-  const same = identicalReport(store, profileId, ext)
+  const collected = resolveDate(ext.collected, 'collectedAt', ext.layoutKey ? store.getLabLayout(ext.layoutKey) : null)
+  const same = identicalReport(store, profileId, ext, collected.iso ? { iso: collected.iso, candidates: [] } : ext.collected)
   if (same) {
     dropOriginal(ctx, idx, row.storedPath)
     return duplicate(ctx, idx, fileName, same.id)
@@ -833,31 +834,10 @@ function mergeHeader(store: Store, profileId: string, reportId: string, ext: Ext
     }
   }
   if (Object.keys(patch).length === 0) return
-  // What is known now may show that this is an amendment, or the original of one (audit A10): the number, the
-  // "amended" mark, the lab or the date can each come from the recovered page. Planned as the import would have.
-  const accession = report.accession ?? patch.accession ?? null
-  const plan =
-    accession && !report.supersedesReportId && !store.amendmentFamily(reportId).some((id) => id !== reportId)
-      ? planAmendment(store, profileId, { ...ext, accession, labName: patch.labName ?? report.labName, collected: settledDay(store, reportId, patch.collectedAt ?? report.collectedAt) ?? ext.collected, amended: patch.extract?.amended ?? known?.amended ?? ext.amended }, reportId)
-      : null
-  if (plan && known) {
-    const asked = known.amendQuestion
-    const ask = plan.askAboutId && asked?.reportId !== plan.askAboutId ? { reportId: plan.askAboutId } : plan.askAboutId ? asked : null
-    if (ask || asked) patch.extract = { ...(patch.extract ?? known), amendQuestion: ask }
-  }
   store.updateReportHeader(reportId, patch)
-  if (plan) {
-    if (plan.supersedesReportId) store.setSupersedes(reportId, plan.supersedesReportId)
-    applyAmendLink(store, plan, reportId)
-    if (added) store.settleAmendment(reportId)
-    else if (plan.storeSuperseded) store.supersede(reportId)
-  }
-}
-
-/** The report's collection day once nothing about it is open any more, as a printed date; else null. */
-function settledDay(store: Store, reportId: string, collectedAt: string): PrintedDate | null {
-  if (store.listDateQuestions(reportId).some((q) => q.field === 'collectedAt' && !q.answer)) return null
-  return { printed: collectedAt, iso: collectedAt, candidates: [] }
+  // What is known now may show that this is an amendment, or the original of one (audit A10): the number, the
+  // "amended" mark, the lab or the date can each come from the recovered page.
+  planAgain(store, reportId)
 }
 
 async function finishImported(ctx: Ctx, idx: number, fileName: string, reportId: string, failedPages: number[], ocr: boolean): Promise<ImportOutcome> {
@@ -942,8 +922,8 @@ function saveReport(
   }
 
   // An amended report replaces the earlier one when confirmed; an original whose amendment is already here is stored replaced.
-  // The date as settled just above (the lab's remembered format can tell 4 November from 11 April).
-  const amend = planAmendment(store, profileId, { ...ext, collected: collectedAt ? { iso: collectedAt, candidates: [] } : ext.collected })
+  // The date as settled just above (the lab's remembered format can tell 4 November from 11 April); an open one links nothing.
+  const amend = planAmendment(store, profileId, { ...ext, collected: collectedAt ? { iso: collectedAt, candidates: [] } : null })
   if (amend.askAboutId) extractInfo.amendQuestion = { reportId: amend.askAboutId }
 
   // N-020: the lab is filed under the name Ali gave it (or a known lab with the same spelling); a close spelling of a

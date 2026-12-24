@@ -14,7 +14,7 @@ import { loadActive } from './lib/loadActive'
 import { useTurns } from './lib/turns'
 import { fmtDate, plural } from './lib/format'
 import { answerClosing, leaveOrAsk } from './lib/leaving'
-import { hasUnsavedWork } from './lib/updates'
+import { hasUnsavedWork, watchUnsavedWork } from './lib/updates'
 import { HistoryScreen } from './screens/HistoryScreen'
 import { AllResultsScreen } from './screens/AllResultsScreen'
 import { CompareScreen } from './screens/CompareScreen'
@@ -140,7 +140,13 @@ export function App() {
     let off: (() => void) | null = null
     void getApi()
       .then((api) => {
-        if (alive) off = api.app.onCloseAsked(() => answerClosing(leave, (a) => void api.app.answerClose(a)))
+        if (!alive) return
+        const stopAsking = api.app.onCloseAsked(() => answerClosing(leave, (a) => void api.app.answerClose(a)))
+        const stopTelling = watchUnsavedWork((on) => void api.app.setUnsavedWork(on))
+        off = () => {
+          stopAsking()
+          stopTelling()
+        }
       })
       .catch(() => undefined) // no link to the data: nothing can be typed, and the window closes without asking
     return () => {

@@ -2,6 +2,9 @@
 // Coordinates are in PDF points on the rendered page, origin top-left (pdf.js viewport space).
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import { isQualitativeWord } from '../../core/parse'
+import { normaliseUnit } from '../../core/units'
+import { joinItems, toLines } from './layout'
 import type { PageReading, TextItem } from './page'
 import { mirror, rotateQuarter, toGray, type Raster } from './image/raster'
 import { ExtractError } from './types'
@@ -408,6 +411,21 @@ const OUTLINED_TEXT = 40
 
 /** This many lines of writing that are not the page's own text make it a page to read as a picture. */
 const HIDDEN_LINES = 4
+/** The share of the page its pictures cover before they are looked at: less is a logo. */
+const PICTURE_AREA = 0.15
+/** The same two when the page's own text holds no result at all: a short table then shows as little as a header and one row. */
+const SHORT_TABLE = { lines: 2, area: 0.04 }
+
+/** Does the page's own text hold a result: a number with a unit or a range after it, or a word result ending its line? */
+function holdsResults(reading: PageReading): boolean {
+  return toLines(reading).some((l) => {
+    const text = joinItems(l.items).trim()
+    // Dates, times, phone and report numbers are no results.
+    const after = /^.*?\p{L}.*?(?:\s|(?<!\d):)[<>≤≥]?\s*\d+(?:[.,]\d+)*(?=\s|\p{L}|%|$)\s*(.*)$/u.exec(text)?.[1] ?? ''
+    if (/(?<![\p{L}\d/-])\d+(?:[.,]\d+)?\s*[-–]\s*\d+(?:[.,]\d+)?(?![\d/-])/u.test(after) || after.split(/\s+/).some((w) => normaliseUnit(w) !== null)) return true
+    return isQualitativeWord(/^\p{L}.*[\s:](\p{L}+)$/u.exec(text)?.[1] ?? '')
+  })
+}
 
 /**
  * Lines of writing seen on the drawn page, away from its edges, where the page has no text of its own: the rows of a
@@ -466,14 +484,17 @@ async function pageContent(pdfjs: PdfJs, doc: PdfDoc, page: PdfPageProxy, p: num
   // A scan that comes with its own hidden text layer (scanner apps, office copiers): the pictures cover the
   // page and the text is painted invisibly. That text is the scanner's OCR, so the pictures are read instead.
   const hiddenLayer = found.coverage >= 0.8 && found.hiddenText > 0 && found.hiddenText >= 4 * found.visibleText
-  const text: PdfPageContent = { page: p, kind: 'text', reading: { page: p, source: 'text', width, height, items } }
+  const reading: PageReading = { page: p, source: 'text', width, height, items }
+  const text: PdfPageContent = { page: p, kind: 'text', reading }
   if (!hiddenLayer && (letters >= 12 || (letters > 0 && found.coverage < 0.4 && found.letterShapes < OUTLINED_TEXT))) {
     // A typed heading can stand over a scanned or outlined table, which the text alone would leave out without a word.
     // A logo or a letterhead behind printed text holds no such lines, and that page keeps its exact text (A25).
-    if (found.coverage < 0.15 && found.letterShapes < OUTLINED_TEXT) return text
+    // A short table counts too when the page's own text holds no result: its rows would be missing with nothing said.
+    const need = holdsResults(reading) ? { lines: HIDDEN_LINES, area: PICTURE_AREA } : SHORT_TABLE
+    if (found.coverage < need.area && found.letterShapes < OUTLINED_TEXT) return text
     // A picture that cannot be decoded must not cost the page its printed text.
     const whole = await drawPage(doc, page, found).catch(() => null)
-    return whole && linesBesideText(whole, items, width, height) >= HIDDEN_LINES ? { page: p, kind: 'image', image: whole, writing: true } : text
+    return whole && linesBesideText(whole, items, width, height) >= need.lines ? { page: p, kind: 'image', image: whole, writing: true } : text
   }
   const nothing: PdfPageContent = letters > 0 ? text : { page: p, kind: 'empty' }
   if (!found.painted) return nothing

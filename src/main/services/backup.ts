@@ -300,7 +300,7 @@ function storedFiles(dbPath: string): { path: string; name: string | null }[] {
 
 /**
  * Stored files the database points at that are not there (deleted or moved by hand): a backup is still saved, and
- * their names are reported so the person knows they are not in it.
+ * their names are reported so the person knows they are not in it. `there` holds paths below files/.
  */
 function missingStoredFiles(dbPath: string, there: Set<string>): string[] {
   const missing = storedFiles(dbPath).flatMap((r) => (r.name !== null && !there.has(basename(r.path)) ? [r.name] : []))
@@ -590,7 +590,8 @@ export async function readBackup(file: string, opts: ReadOptions): Promise<{ man
       throw damaged('the database does not match its list of contents')
     if (opts.knownSchema !== undefined && facts.schemaVersion > opts.knownSchema)
       throw new BackupError(`This backup was made by a newer version of HealthLine (${manifest.appVersion}). Update HealthLine first, then restore it.`)
-    const names = new Set(manifest.entries.map((e) => basename(e.name)))
+    // By their place in files/, where HealthLine looks for them: one in a folder of its own would not be found again.
+    const names = new Set(manifest.entries.map((e) => e.name.slice('files/'.length)))
     return { manifest, summary: summarize(manifest, size, facts.profiles, missingStoredFiles(join(opts.workDir, DB_FILE), names)) }
   } finally {
     done()

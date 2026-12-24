@@ -653,7 +653,8 @@ export function createDevFixtureApi(): HealthlineApi {
       tourDone: async () => undefined,
       openHomepage: async () => undefined,
       onCloseAsked: () => () => undefined,
-      answerClose: async () => undefined
+      answerClose: async () => undefined,
+      setUnsavedWork: async () => undefined
     },
     updates: {
       state: async () => ({ state: 'unsupported', reason: 'dev' }),

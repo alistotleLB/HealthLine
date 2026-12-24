@@ -30,8 +30,8 @@ import type {
   TestDef
 } from '../../shared/types'
 import { isRealPastDate, type CorrectableField, type ReportExtract, type StoredReport, type StoredResult, type Store } from '../db/store'
-import { removeOriginal } from '../files'
-import { supersedesView, amendQuestionOf, recheckAmendLinks } from './amend'
+import { deleteWithFiles } from './documents'
+import { supersedesView, amendQuestionOf, dropWrongLinks, recheckAmendLinks } from './amend'
 import { retryBatchOf, stillReading } from './batch'
 import { duplicateBlocker, findDuplicates } from './duplicates'
 import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
@@ -255,6 +255,8 @@ function requireReport(store: Store, reportId: unknown): StoredReport {
 export { aiTestOpen, needsChecking, waitingRows }
 
 export function getReview(store: Store, reportId: string): ReviewView {
+  // First, so nothing shown or confirmed rests on a link that doesn't hold (one saved by version 1.4.0).
+  if (typeof reportId === 'string') for (const id of dropWrongLinks(store, reportId)) refreshNote(store, store.getReport(id)!)
   const report = requireReport(store, reportId)
   const profile = store.getProfile(report.profileId)
   if (!profile) throw new Error('That profile does not exist.')
@@ -711,18 +713,21 @@ export function removeRow(store: Store, reportId: string, resultId: string): Rev
 
 export function discardReport(store: Store, reportId: string): void {
   const report = requireReport(store, reportId)
-  // The files go only once the database has let the report go, so a refusal leaves everything as it was.
-  const images = pageImagePaths(store, reportId)
-  const { storedPath } = store.transaction(() => {
-    const out = store.deletePendingReport(reportId)
-    // A pending amendment discarded: an original stored superseded because of it (never confirmed) waits for review again.
-    if (report.supersedesReportId && store.restoreUnconfirmedOriginal(report.supersedesReportId)) {
-      const original = store.getReport(report.supersedesReportId)
-      if (original) refreshNote(store, original)
-    }
-    return out
+  deleteReportWithFiles(store, report.id, () => store.deletePendingReport(report.id).storedPath)
+}
+
+/**
+ * Discards or deletes a report together with its page pictures and its stored original: all of it or, when Windows holds
+ * one of the files, nothing (audit A68). An earlier version it replaced comes back (store.restoreAfterDelete).
+ */
+export function deleteReportWithFiles(store: Store, reportId: string, remove: () => string | null): void {
+  dropWrongLinks(store, reportId)
+  const family = store.amendmentFamily(reportId).filter((id) => id !== reportId)
+  deleteWithFiles(store, 'this report', () => {
+    const images = pageImagePaths(store, reportId)
+    const original = remove()
+    return original ? [...images, original] : images
   })
   store.pruneOwnTests()
-  for (const p of images) removeOriginal(store, p) // same files folder as originals
-  if (storedPath) removeOriginal(store, storedPath)
+  for (const id of family) refreshNote(store, store.getReport(id)!)
 }

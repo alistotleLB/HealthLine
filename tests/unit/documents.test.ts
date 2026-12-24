@@ -2,6 +2,8 @@
 // OCR), links to timeline entries, removal of file + text + links, documents on the timeline, demo documents.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { renameSync } from 'node:fs'
+import { deleteReport } from '../../src/main/services/delete-report'
+import { discardReport } from '../../src/main/services/review'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { DocumentInput } from '../../src/shared/types'
@@ -208,6 +210,35 @@ describe('changing and removing', () => {
     expect(Buffer.compare(readFileSync(join(dir, 'files', before[0])), bytes)).toBe(0)
     removeDocument(store, id)
     expect(files()).toEqual([])
+  })
+
+  it('a report, its page pictures and its original are deleted together or not at all (audit of 1.4.0, round 3)', () => {
+    /** A waiting report with an original and two page pictures. */
+    const report = (tag: string): { id: string; names: string[] } => {
+      const names = [`${tag}.pdf`, `page-${tag}1.png`, `page-${tag}2.png`]
+      for (const n of names) writeFileSync(join(dir, 'files', n), n)
+      const sourceFileId = store.addSourceFile({ profileId: pid, sha256: tag, storedPath: names[0], mime: 'application/pdf', originalName: 'lab.pdf', sizeBytes: 5 })
+      const id = store.createReport({ profileId: pid, sourceFileId, labName: 'Lab', collectedAt: '2025-01-10', status: 'pending_review', sourceKind: 'scan' })
+      store.addResult({ reportId: id, testId: null, reportedName: 'Ferritin', reportedText: '18', value: 18, status: 'pending' })
+      for (const page of [1, 2]) store.saveReportPage({ reportId: id, page, view: 'image', reader: 'ocr', imageId: `${tag}${page}`, imagePath: names[page], failed: null, readingJson: null })
+      return { id, names }
+    }
+    for (const [tag, remove] of [['a', deleteReport], ['b', discardReport]] as const) {
+      const { id, names } = report(tag)
+      if (remove === deleteReport) store.confirmReport(id)
+      const block = join(dir, 'files', `${names[2]}.deleting`) // Windows refuses the second picture
+      mkdirSync(join(block, 'inside'), { recursive: true })
+      expect(() => remove(store, id)).toThrow('HealthLine couldn\u2019t delete its copy of this report. Close any program that has it open and try again.')
+      expect(store.getReport(id)).not.toBeNull()
+      expect(store.listReportResults(id)).toHaveLength(1)
+      rmSync(block, { recursive: true })
+      expect(files().sort()).toEqual([...names].sort())
+      commitFails(() => expect(() => remove(store, id)).toThrow('disk I/O error'))
+      expect(files().sort()).toEqual([...names].sort())
+      remove(store, id)
+      expect(store.getReport(id)).toBeNull()
+      expect(files()).toEqual([])
+    }
   })
 
   it('finishes or undoes at start a deletion that was cut off (audit A68)', async () => {

@@ -11,7 +11,9 @@ import type { ExtractedReport, ExtractedRow } from '../../src/main/extract/types
 import { writeOriginal } from '../../src/main/files'
 import { dismissBatch, recoverBatches, unfinishedBatches } from '../../src/main/services/batch'
 import { importFiles, retryBatch, type ImportDeps, type ReadDocumentFn } from '../../src/main/services/import'
-import { getReview } from '../../src/main/services/review'
+import { answerAmendQuestion } from '../../src/main/services/amend'
+import { deleteReport } from '../../src/main/services/delete-report'
+import { discardReport, getReview } from '../../src/main/services/review'
 import { crossCheck } from '../../src/main/extract/compare'
 import type { BatchProgress, ImportFile, Profile } from '../../src/shared/types'
 
@@ -263,6 +265,67 @@ describe('import batches', () => {
     const [amended, original] = await recoverFirstPage({ amended: true }, { numberOnEveryPage: false, amended: false })
     expect(store.getReport(original)).toMatchObject({ status: 'superseded', pendingNote: null })
     expect(store.getReport(amended)).toMatchObject({ status: 'confirmed', supersedesReportId: original })
+  })
+
+  it('round 3: Retry never goes against "Different reports"', async () => {
+    const failing = { file: new Set<string>(), pages: new Map([['long.pdf', new Set([1])]]) }
+    const { deps } = fakeReader(failing)
+    const base = deps.readReport!
+    deps.readReport = (pages, opts) => {
+      const ext = { ...base(pages, opts), accession: 'CT-9' }
+      if (!pages.some((p) => p.items.some((i) => i.str === 'Creatinine=0.80'))) return ext
+      return { ...ext, amended: true, labName: pages.some((p) => p.page === 1) ? ext.labName : null }
+    }
+    const ids: string[] = []
+    for (const f of ['one.pdf', 'long.pdf']) {
+      const [o] = await importFiles(store, rami.id, [file(f)], deps)
+      if (o.kind !== 'imported') throw new Error('expected imported')
+      ids.push(o.reportId)
+      if (f === 'one.pdf') store.confirmReport(o.reportId)
+    }
+    const [original, amended] = ids
+    expect(getReview(store, amended).amendQuestion).toMatchObject({ reportId: original })
+    answerAmendQuestion(store, amended, false)
+    failing.pages.clear()
+    await retryBatch(store, unfinishedBatches(store, rami.id)[0].batchId, deps)
+    expect(store.getReport(amended)).toMatchObject({ labName: 'Cedar Test Lab', supersedesReportId: null })
+    expect(getReview(store, amended).amendQuestion).toBeNull()
+    store.confirmReport(amended)
+    expect(store.getReport(original)!.status).toBe('confirmed')
+  })
+
+  it('round 3: clearing an import whose Retry was cut off or failed keeps Retry for the pages the report misses', async () => {
+    for (const [end, status] of [['reading', 'pending_review'], ['reading', 'confirmed'], ['failed', 'pending_review']] as const) {
+      const failing = { file: new Set<string>(), pages: new Map([['long.pdf', new Set([2])]]) }
+      const { deps } = fakeReader(failing)
+      const [o] = await importFiles(store, rami.id, [file('long.pdf')], deps)
+      if (o.kind !== 'imported') throw new Error('expected imported')
+      if (status === 'confirmed') store.confirmReport(o.reportId)
+      const id = getReview(store, o.reportId).retryBatchId!
+      store.updateBatchFile(id, 0, { state: end, ...(end === 'failed' ? { retryable: true } : {}) }) // Retry stopped here
+      recoverBatches(store)
+      dismissBatch(store, id)
+      expect(unfinishedBatches(store, rami.id), `${end} ${status}`).toEqual([])
+      expect(getReview(store, o.reportId).retryBatchId, `${end} ${status}`).toBe(id)
+      failing.pages.clear()
+      await retryBatch(store, id, deps)
+      expect(names(o.reportId)).toContain('Creatinine')
+      if (status === 'confirmed') deleteReport(store, o.reportId)
+      else discardReport(store, o.reportId)
+    }
+  })
+
+  it('round 3: clearing an import cut off before its lines were checked checks them now', async () => {
+    const { deps } = fakeReader({ file: new Set(), pages: new Map() })
+    const [o] = await importFiles(store, rami.id, [file('one.pdf')], deps)
+    if (o.kind !== 'imported') throw new Error('expected imported')
+    const [id] = store.listBatchIds(rami.id)
+    store.updateReportHeader(o.reportId, { extract: { ...store.getReport(o.reportId)!.extract!, linesUnchecked: true } })
+    store.updateBatchFile(id, 0, { state: 'checking' })
+    recoverBatches(store)
+    dismissBatch(store, id)
+    expect(getReview(store, o.reportId).linesUnchecked).toBe(false)
+    expect(store.getBatch(id)).toBeNull()
   })
 
   it('a photo that can never be decoded fails for good with the reason, keeps no original and offers no Retry', async () => {

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
 import { type NewResult, Store } from '../../src/main/db/store'
-import { buildTestHistory, setDisplayUnit } from '../../src/main/services/history'
+import { buildTestHistory, setDisplayUnit, setTarget } from '../../src/main/services/history'
 import type { Profile } from '../../src/shared/types'
 
 const root = join(process.cwd(), '.test-data')
@@ -41,6 +41,23 @@ const glucose = (text: string, unit: string, ref: [string, number, number]): Omi
   refText: ref[0],
   refLow: ref[1],
   refHigh: ref[2]
+})
+
+describe('a target typed in another unit than it is kept in', () => {
+  it('raising one limit up to the other never turns the range around (audit of 1.4.0, round 3)', () => {
+    confirmed('2026-01-10', 'Lab', [glucose('5.2', 'mmol/L', ['3.9 - 5.5', 3.9, 5.5])])
+    setTarget(store, profile.id, 'glucose-fasting', { low: 90, high: 100, unit: 'mg/dL', note: null })
+    setDisplayUnit(store, profile.id, 'glucose-fasting', 'mmol/L')
+    expect(buildTestHistory(store, profile.id, 'glucose-fasting').target).toMatchObject({ low: 5, high: 5.6 })
+    const up = setTarget(store, profile.id, 'glucose-fasting', { low: 5.6, high: 5.6, unit: 'mmol/L', note: null })
+    expect(up.target).toMatchObject({ low: 5.6, high: 5.6 })
+    expect(store.getTarget(profile.id, 'glucose-fasting')).toMatchObject({ low: 100, high: 100, unit: 'mg/dL' })
+    setTarget(store, profile.id, 'glucose-fasting', { low: 91, high: 100, unit: 'mg/dL', note: null })
+    setTarget(store, profile.id, 'glucose-fasting', { low: 5.1, high: 5.1, unit: 'mmol/L', note: null })
+    const t = store.getTarget(profile.id, 'glucose-fasting')!
+    expect(t.low!).toBeLessThanOrEqual(t.high!)
+    expect(() => setTarget(store, profile.id, 'glucose-fasting', { low: 5.7, high: 5.6, unit: 'mmol/L', note: null })).toThrow(/lower limit/)
+  })
 })
 
 describe('test history', () => {
