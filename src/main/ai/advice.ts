@@ -44,6 +44,7 @@ const RULES: RegExp[] = [
   rx(`\\b${REMEDY}\\b[^.;,]{0,40}?\\s(?:should|must|(?:is|are) (?:no longer|not) (?:needed|necessary)|${MODAL}\\s+${WORDS(2)}(?:help|benefit|improve|lower|raise|reduce|boost|increase|be\\s+${WORDS(1)}(?:needed|better|useful|enough|worth|good|helpful|stopped|started|taken|reduced|increased|considered|necessary)))\\b`),
   rx(`\\b(?:should|must|needs? to|ought to|may need to|might need to|could|can)\\s+be\\s+${WORDS(1)}(?:stopped|started|taken|increased|decreased|reduced|doubled|halved|changed|continued|treated|adjusted|avoided|paused|skipped)\\b`),
   rx(`\\b(?:benefit from|better off|do well (?:on|with)|good candidates? for|due (?:for|to start))\\b`),
+  rx(`\\b(?:indicated|contraindicated|prescribed for you|called for|warranted)\\b`),
   // Going for care.
   rx(`\\b(?:immediately|emergency|go to (?:the |a |an )?(?:hospital|er|doctor|clinic)|seek (?:\\w+ )?(?:care|help|attention|advice))\\b`)
 ]
@@ -52,6 +53,8 @@ const RULES: RegExp[] = [
 const OPENS = "(?:^|[:,\\u2013\\u2014(]\\s*|\\b(?:and|so|then|or|but|please|perhaps|maybe|just|simply|instead|ideally|also|do not|don't|never|always|let's|better)\\s+)"
 const ORDERS: RegExp[] = [
   rx(`${OPENS}(?!(?:supplement|exercise|limit|double|cut)\\b)${ACT}\\s+(?!(?:of|in|and|or|date|day|dates|entry|entries|was|were|is|on\\s+\\d)\\b)[\\p{L}\\d]`),
+  // "Reduce metformin": the plain verb with anything to do it to.
+  rx(`${OPENS}(?:reduce|increase|decrease|lower|raise|double|halve|adjust|continue)\\s+(?!(?:in|of|and|or|by|was|were|is|than|limits?|from|since)\\b)[\\p{L}\\d]`),
   // Words that are nouns or say what a result did as well: only with something to do them to.
   rx(`${OPENS}(?:supplement|exercise|limit|double|cut|increase|decrease|reduce|lower|raise|keep|continue|add|get|see|call|change|follow|lose|adjust|use|leave|hold)\\s+(?:your|the|this|it|that|a|an|more|less|fewer|up|down|out|back|with|on|to|weight|taking|using|eating|drinking|doing|regularly|daily|${REMEDY})\\b`)
 ]
@@ -66,6 +69,11 @@ const ASK: RegExp[] = [
   // The same without naming the doctor: only the asking itself is let through, not what follows.
   /\b(?:you (?:could|may|might|can|should)(?: want to| wish to| like to)?|(?:may|might|could) be worth|(?:is|are) worth) (?:ask(?:ing)?|discuss(?:ing)?|talk(?:ing)?|rais(?:e|ing)|mention(?:ing)?)\b(?: about)?/gi
 ]
+/** Where a sentence says that something is worth asking the doctor: there it may use the words of asking. */
+export function askSpans(text: string): { from: number; to: number }[] {
+  return [...ASK, /\bworth (?:asking|discussing|raising|mentioning|talking)\b(?: about)?/gi].flatMap((re) => [...text.matchAll(re)].map((m) => ({ from: m.index, to: m.index + m[0].length })))
+}
+
 /** What HealthLine says it can't do is not advice. */
 const CANT = /\b(?:HealthLine|the app|this app|the records?|your records?|the results?)\s+(?:in HealthLine\s+)?(?:can't|cannot|can not|does not|doesn't|do not|don't)\s+(?:give\s+)?(?:advi[sc]e|recommend|say|show|tell)[^.;!?,]*/gi
 

@@ -5,18 +5,21 @@ import type { StoredAiOutput } from '../db/store'
 import { SUMMARY_INPUT_SCHEMA, SUMMARY_INPUT_VERSION } from './input'
 import { ASK_PROMPT_VERSION, ASK_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA, STAGE5_PROMPT_VERSION } from './stage5'
 
-const VERSIONS: Record<string, number> = {
+// A function: these files import each other, so the versions are read when needed, not while loading.
+const versions = (): Record<string, number> => ({
   [SUMMARY_INPUT_SCHEMA]: SUMMARY_INPUT_VERSION,
   [REVIEW_SCHEMA]: STAGE5_PROMPT_VERSION,
   [QUESTIONS_SCHEMA]: STAGE5_PROMPT_VERSION,
   [ASK_SCHEMA]: ASK_PROMPT_VERSION
-}
+})
 
 /** True when a saved output was written and checked with this HealthLine's input and checks. */
 export function isCurrent(o: Pick<StoredAiOutput, 'inputJson'>): boolean {
   try {
     const input = JSON.parse(o.inputJson) as { schema?: unknown; version?: unknown } | null
-    return typeof input?.schema === 'string' && VERSIONS[input.schema] !== undefined && VERSIONS[input.schema] === input.version
+    if (typeof input?.schema !== 'string') return false
+    const now = versions()[input.schema]
+    return now !== undefined && now === input.version
   } catch {
     return false
   }

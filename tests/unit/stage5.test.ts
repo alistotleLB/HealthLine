@@ -19,7 +19,7 @@ import {
   checkReview,
   QUESTIONS_KIND,
   REVIEW_KIND,
-  withoutRecordDates
+  STAGE5_PROMPT_VERSION
 } from '../../src/main/ai/stage5'
 import { SUMMARY_KIND } from '../../src/main/ai/service'
 import { addMeasurement, AI_KINDS_USING_TIMELINE, buildTimeline } from '../../src/main/services/timeline'
@@ -29,6 +29,7 @@ import { CATALOGUE } from '../../src/main/db/catalogue'
 import { ensureDemoProfile } from '../support/demo'
 import { Store } from '../../src/main/db/store'
 import { buildFindings } from '../../src/main/services/findings'
+import { buildVisitData } from '../../src/main/services/visit'
 import { addQuestion, listQuestions, moveQuestion, removeQuestion, updateQuestion } from '../../src/main/services/questions'
 
 const root = join(process.cwd(), '.test-data')
@@ -138,10 +139,10 @@ describe('Review my history', () => {
     const { input, findings } = buildReviewInput(store, p.id, new Date('2026-12-13T12:00:00Z'))
     const [a, b] = findings
     const theirs = b.resultIds.find((id) => !a.resultIds.includes(id))!
-    const text = `The result was [value:${theirs}] once.`
+    const text = `The result was [value:${theirs}].`
     const kept = checkReview({ items: [{ key: a.key, text }, { key: b.key, text }] }, findings, input)
     expect(kept.map((k) => k.key)).toEqual([b.key])
-    expect(kept[0].text).toMatch(/^The result was [\d.]+ \S+ once\.$/)
+    expect(kept[0].text).toMatch(/^The result was [\d.]+ \S+\.$/)
     // A typed value is refused even when it is right (audit A18).
     const typed = kept[0].text
     expect(checkReview({ items: [{ key: b.key, text: typed }] }, findings, input)).toEqual([])
@@ -252,7 +253,7 @@ describe('Ask my records', () => {
     expect(res.answer.table.map((r) => r.resultId)).toEqual([id])
   })
 
-  it('a "can\'t answer" sentence may repeat the question\'s numbers; a cited one may not take numbers from the question', async () => {
+  it('"can\'t answer" is said once, in HealthLine\'s own words; a cited sentence may not take numbers from the question', async () => {
     const p = ensureDemoProfile(store)
     const id = store.confirmedResults(p.id)[0].id
     let answer: unknown = {
@@ -267,7 +268,7 @@ describe('Ask my records', () => {
     const res = await ai.ask(p.id, 'What was my potassium in 2015?')
     expect(res.kind).toBe('ok')
     if (res.kind !== 'ok') return
-    expect(res.answer.sentences.map((s) => s.text)).toEqual(['Your records have no potassium result and no reports from 2015.'])
+    expect(res.answer.sentences.map((s) => s.text)).toEqual([CANT_ANSWER])
     // The person's number is not evidence: "Was it 98765?" must not let "It was 98765" through.
     answer = { answerable: true, sentences: [{ text: 'It was 98765.', evidence: [id] }], showResults: [] }
     expect((await ai.ask(p.id, 'Was it 98765?')).kind).toBe('failed')
@@ -447,7 +448,7 @@ describe('Ask my records: timeline (Stage 6)', () => {
     timeline: {
       medicines: [{ name: 'Atorvastatin', takingNow: true, spans: [{ dose: '200 mg', firstDay: '2026-02-03' }], entryIds: ['med:s1:start'] }],
       entries: [
-        { entryId: 'med:s1:start', kind: 'medicine', date: '2026-02-03', title: 'Atorvastatin', detail: 'Started: 200 mg daily' },
+        { entryId: 'med:s1:start', kind: 'medicine', date: '2026-02-03', change: 'start', title: 'Atorvastatin', detail: 'Started: 200 mg daily' },
         { entryId: 'measure:w1', kind: 'measurement', date: '2026-11-18', title: 'Weight', detail: '82.4 kg' }
       ]
     }
@@ -476,8 +477,9 @@ describe('Ask my records: timeline (Stage 6)', () => {
     // Naming the medicine without citing its entry is caught too.
     expect(check([{ text: 'Your LDL of [value:ldl1] improved after atorvastatin.', evidence: ['ldl1'] }])).toEqual([])
     expect(check([{ text: 'Your LDL was [value:ldl1] on 28 Nov 2026, after you started Atorvastatin on 3 Feb 2026.', evidence: ['med:s1:start', 'ldl1'] }])).toHaveLength(1)
-    // A measurement may go up or down in words.
-    expect(check([{ text: 'Your weight was 82.4 kg and increased since.', evidence: ['measure:w1'] }])).toHaveLength(1)
+    // A measurement may go up or down in words only when two of them show it.
+    expect(check([{ text: 'Your weight was 82.4 kg on 18 Nov 2026.', evidence: ['measure:w1'] }])).toHaveLength(1)
+    expect(check([{ text: 'Your weight was 82.4 kg and increased since.', evidence: ['measure:w1'] }])).toEqual([])
   })
 
   // Audit A58: a sentence that cites a result skipped the advice filter.
@@ -502,10 +504,10 @@ describe('Ask my records: timeline (Stage 6)', () => {
     })
   })
 
-  it('a "can\'t answer" sentence with advice or no refusal is replaced by HealthLine\'s words', () => {
+  it('a "can\'t answer" sentence is always replaced by HealthLine\'s words', () => {
     expect(check([{ text: 'Stop taking your medication immediately.', evidence: [] }], false)).toEqual([CANT_ADVISE])
     expect(check([{ text: 'Your LDL is fine.', evidence: [] }], false)).toEqual([CANT_ANSWER])
-    expect(check([{ text: "Your records in HealthLine don\u2019t show an MRI.", evidence: [] }], false)).toEqual(["Your records in HealthLine don\u2019t show an MRI."])
+    expect(check([{ text: "Your records in HealthLine don\u2019t show an MRI.", evidence: [] }], false)).toEqual([CANT_ANSWER])
   })
 
   it('never sends who a document is from', () => {
@@ -685,40 +687,23 @@ describe('Ask my records: changes and report dates (1.2.0)', () => {
     expect(say(`Between these two reports, HbA1c [change:${a1c[1]}].`, a1c)).toBe('Between these two reports, HbA1c rose by 0.1 %.')
   })
 
-  it('withoutRecordDates removes only the given days, written as dates', () => {
-    const days = ['2024-06-18']
-    expect(withoutRecordDates('No ferritin results before 18 Jun 2024.', days)).not.toMatch(/\d/)
-    expect(withoutRecordDates('No results before June 18, 2024 or 2024-06-18.', days)).not.toMatch(/\d/)
-    expect(withoutRecordDates('Nothing before June 2024.', days)).not.toMatch(/\d/)
-    // Two reports in one year: both whole dates go before the year does.
-    expect(withoutRecordDates('Nothing before 3 Nov 2024 or 18 Jun 2024.', ['2024-06-18', '2024-11-03'])).not.toMatch(/\d/)
-    // Another day keeps its digits; so does a bare number.
-    expect(withoutRecordDates('No results before 17 Jun 2025.', days)).toMatch(/17/)
-    expect(withoutRecordDates('Your LDL was not 18.', days)).toMatch(/18/)
-  })
-
-  it('a "can\'t answer" sentence may name a report date, never another number', () => {
-    const records = { question: 'And the year before that?', today: '2026-12-14', reports: [{ reportId: 'r1', collectedOn: '2024-06-18', labName: 'Lab 7' }], tests: [], findings: [] }
-    const refuse = (text: string) => checkAnswer({ answerable: false, sentences: [{ text, evidence: [] }], showResults: [] }, new Set(), records).sentences.map((x) => x.text)
-    const ok = 'The records in HealthLine do not show any ferritin results from before 18 Jun 2024.'
-    expect(refuse(ok)).toEqual([ok])
-    // Not a report date, or a number that is not a date at all: HealthLine's own words instead.
-    expect(refuse('The records in HealthLine do not show any ferritin results from before 17 Jun 2024.')).toEqual([CANT_ANSWER])
-    expect(refuse('No, your ferritin was not 18 in 2024.')).toEqual([CANT_ANSWER])
-    // The lab's name is not a source of numbers.
-    expect(refuse('The records do not show any result from Lab 7.')).toEqual([CANT_ANSWER])
-  })
-
-  it('a "can\'t answer" sentence that names an action gets the advice wording', () => {
-    const records = { today: '2026-12-14', reports: [], tests: [], findings: [] }
-    const refuse = (text: string) => checkAnswer({ answerable: false, sentences: [{ text, evidence: [] }], showResults: [] }, new Set(), records).sentences.map((x) => x.text)
-    expect(refuse('HealthLine can describe your results, but whether to stop a medicine is a question for your doctor.')).toEqual([CANT_ADVISE])
-    expect(refuse('HealthLine can describe the results, but whether you have diabetes is a question for your doctor.')).toEqual([
-      'HealthLine can describe the results, but whether you have diabetes is a question for your doctor.'
-    ])
-    expect(refuse('HealthLine can describe the results, but you have diabetes and kidney failure, which is a question for your doctor.')).toEqual([CANT_ANSWER])
-    // A claim followed by a referral is not a refusal.
-    expect(refuse('Your LDL is fine, but this is a question for your doctor.')).toEqual([CANT_ANSWER])
+  // Third review round: with no result to check it against, the model's own refusal could hold any claim.
+  it.each([
+    ['The records in HealthLine do not show any ferritin results from before 18 Jun 2024.', 'And the year before that?', CANT_ANSWER],
+    ["I can't tell why your glucose was 200.", 'Was my glucose 200?', CANT_ANSWER],
+    ['You do not have diabetes.', 'What about my sugar?', CANT_ANSWER],
+    ['Your LDL is not a concern.', 'And my LDL?', CANT_ANSWER],
+    ['No, your ferritin was not 18 in 2024.', 'Was it 18?', CANT_ANSWER],
+    ['HealthLine can describe the results, but whether you have diabetes is a question for your doctor.', 'Do I have diabetes?', CANT_ADVISE],
+    ['HealthLine can describe your results, but whether to stop a medicine is a question for your doctor.', 'Should I stop?', CANT_ADVISE],
+    ["The records don't show this.", 'Should I stop my iron?', CANT_ADVISE]
+  ])('the refusal "%s" is replaced by HealthLine\'s own', (text, question, own) => {
+    const records = { question, today: '2026-12-14', reports: [{ reportId: 'r1', collectedOn: '2024-06-18', labName: 'Lab 7' }], tests: [], findings: [] }
+    const out = checkAnswer({ answerable: false, sentences: [{ text, evidence: [] }], showResults: [] }, new Set(), records)
+    expect(out).toEqual({ answerable: false, sentences: [{ text: own, resultIds: [], entryKeys: [] }], show: [] })
+    // Also when the model says nothing at all, and only once however much it says.
+    expect(checkAnswer({ answerable: false, sentences: [{ text, evidence: [] }, { text, evidence: [] }], showResults: [] }, new Set(), records).sentences).toHaveLength(1)
+    expect(checkAnswer({ answerable: false, sentences: [], showResults: [] }, new Set(), records).sentences).toHaveLength(1)
   })
 })
 
@@ -875,7 +860,7 @@ describe('one claim, one result (audit A18, second round)', () => {
       }
     ],
     findings: [],
-    timeline: { medicines: [], entries: [{ entryId: 'e1', kind: 'medicine', date: '2026-02-03', title: 'Atorvastatin', detail: 'Started: 10 mg' }] }
+    timeline: { medicines: [], entries: [{ entryId: 'e1', kind: 'medicine', date: '2026-02-03', change: 'start', title: 'Atorvastatin', detail: 'Started: 10 mg' }] }
   }
   const all = ['f0', 'f1', 'f2', 'h1', 'h2']
   const say = (text: string, evidence: string[]) => checkAnswer({ answerable: true, sentences: [{ text, evidence }], showResults: [] }, new Set(all), recs, new Set(['e1'])).sentences[0]?.text ?? null
@@ -1035,7 +1020,7 @@ describe('second review round: reviews, questions and saved answers', () => {
     // The saved input does not copy the person's other questions either.
     expect(store.latestAiOutput(p.id, QUESTIONS_KIND)!.inputJson).not.toContain('doctor?')
     store.deleteConfirmedReport(reports[3].reportId)
-    expect(listQuestions(store, p.id).map((q) => q.text)).toEqual(['My own question about ferritin 8?', 'Why was ferritin 8 ng/mL, doctor?', 'About something else?'])
+    expect(store.listQuestions(p.id).map((q) => q.text)).toEqual(['My own question about ferritin 8?', 'Why was ferritin 8 ng/mL, doctor?', 'About something else?'])
     expect(listQuestions(store, other.id)).toHaveLength(1)
 
     const key2 = buildFindings(store, p.id).findings[0].key
@@ -1052,5 +1037,80 @@ describe('second review round: reviews, questions and saved answers', () => {
     expect((await ai.askHistory(p.id))[0].outdated).toBe(false)
     store.db.exec(`UPDATE ai_outputs SET input_json = json_set(input_json, '$.version', ${ASK_PROMPT_VERSION - 1}) WHERE kind = '${ASK_KIND}'`)
     expect((await ai.askHistory(p.id))[0].outdated).toBe(true)
+  })
+
+  /** Three reports each of ferritin (low) and GGT (high): two findings with no result in common. */
+  const twoFindings = (store: Store) => {
+    const p = store.createProfile({ name: 'P', dateOfBirth: '1990-01-01', sex: 'female' })
+    const one = (testId: string, day: string, value: number, unit: string) => {
+      const reportId = store.createReport({ profileId: p.id, labName: 'Lab', collectedAt: `${day}T08:00:00`, status: 'pending_review', sourceKind: 'pdf' })
+      const id = store.addResult({ reportId, testId, reportedName: testId, reportedText: String(value), value, unit, refText: '15 - 150', refLow: 15, refHigh: 150, status: 'pending' })
+      store.confirmReport(reportId)
+      return { reportId, id }
+    }
+    const fer = ['2025-01-10', '2025-06-10', '2026-01-10'].map((d, i) => one('ferritin', d, 5 + i, 'ng/mL'))
+    const ggt = ['2025-02-11', '2025-07-11', '2026-02-11'].map((d, i) => one('ggt', d, 200 + i, 'U/L'))
+    const keys = ['ferritin', 'ggt'].map((t) => buildFindings(store, p.id).findings.find((f) => f.testId === t && f.kind === 'repeated_out_of_range')!.key)
+    const latest = [fer[2].id, ggt[2].id]
+    const provider = new Fixed(() => ({ questions: keys.map((key, i) => ({ key, text: `Why was my ${['ferritin', 'GGT'][i]} [value:${latest[i]}]?` })) }))
+    return { p, fer, ggt, keys, ai: createAiService(store, { provider }) }
+  }
+
+  // Third review round, Sol 14: both questions were in one saved output, so both went.
+  it('deleting a report removes only the draft questions about its own results', async () => {
+    for (const [mine, left] of [[0, 'GGT 202 U/L'], [1, 'ferritin 7 ng/mL']] as const) {
+      const { p, fer, ggt, keys, ai } = twoFindings(store)
+      expect((await ai.suggestQuestions(p.id, keys)).questions.map((q) => q.text)).toEqual(['Why was my ferritin 7 ng/mL?', 'Why was my GGT 202 U/L?'])
+      const gone = [fer, ggt][mine][2]
+      store.deleteConfirmedReport(gone.reportId)
+      // The other keeps its wording: nothing it was written from changed.
+      expect(listQuestions(store, p.id)).toMatchObject([{ text: `Why was my ${left}?`, source: 'ai', findingKey: keys[1 - mine] }])
+      // What is kept of the shared output holds nothing of the deleted report.
+      const saved = store.latestAiOutput(p.id, QUESTIONS_KIND)!
+      for (const trace of [gone.id, gone.reportId, ['7 ng/mL', '202 U/L'][mine], '"value":"' + ['7', '202'][mine], ['2026-01-10', '2026-02-11'][mine]]) expect(saved.inputJson + saved.text + JSON.stringify(saved.evidence)).not.toContain(trace)
+      // ...and the next deletion still knows it.
+      store.deleteConfirmedReport([fer, ggt][1 - mine][0].reportId)
+      expect(store.listQuestions(p.id)).toEqual([])
+      expect(store.latestAiOutput(p.id, QUESTIONS_KIND)).toBeNull()
+    }
+  })
+
+  // Third review round, Astra 24.
+  it('removing a row that Retry put back to pending removes its draft, and the report its saved output', async () => {
+    const { p, fer, keys, ai } = twoFindings(store)
+    await ai.suggestQuestions(p.id, keys)
+    expect((await ai.reviewHistory(p.id)).kind).toBe('failed') // Fixed answers questions only
+    const row = fer[2]
+    const r = store.getResult(row.id)!
+    store.rereadNumbers(row.id, { value: 0.7, comparator: null, valueDecimals: 1, refLow: 15, refHigh: 150 }, { kind: 'missing_decimal' } as never)
+    expect(store.getResult(row.id)!.status).toBe('pending')
+    expect(r.status).toBe('confirmed')
+    store.deleteResult(row.id)
+    expect(store.listQuestions(p.id).map((q) => q.text)).toEqual(['Why was my GGT 202 U/L?'])
+    store.deleteConfirmedReport(row.reportId)
+    expect(store.listQuestions(p.id).map((q) => q.text)).toEqual(['Why was my GGT 202 U/L?'])
+    expect(JSON.stringify(store.listAiOutputs(p.id, QUESTIONS_KIND))).not.toMatch(new RegExp(`${row.id}|7 ng/mL`))
+  })
+
+  // Third review round, Astra 21 and Sol 21: the draft kept its old value in the list and in the doctor's report.
+  it("a draft whose results changed, or that an older HealthLine checked, is shown as HealthLine's own question", async () => {
+    const { p, fer, keys, ai } = twoFindings(store)
+    await ai.suggestQuestions(p.id, keys)
+    const texts = () => listQuestions(store, p.id).map((q) => q.text)
+    const visit = () => buildVisitData(store, p.id).questions.map((q) => ({ text: q.text, ai: q.ai }))
+    expect(visit()).toEqual([{ text: 'Why was my ferritin 7 ng/mL?', ai: true }, { text: 'Why was my GGT 202 U/L?', ai: true }])
+    // A new report that changes neither finding leaves both as they are.
+    store.markAiOutdated(p.id)
+    expect(texts()).toEqual(['Why was my ferritin 7 ng/mL?', 'Why was my GGT 202 U/L?'])
+    store.correctResult(fer[2].id, 'value', 9)
+    expect(visit()).toEqual([{ text: 'Could we talk about my Ferritin results?', ai: false }, { text: 'Why was my GGT 202 U/L?', ai: true }])
+    // Saving it as shown does not turn it into the person's own words; editing it does.
+    const first = listQuestions(store, p.id)[0]
+    updateQuestion(store, first.id, first.text)
+    expect(store.listQuestions(p.id)[0].source).toBe('ai')
+    updateQuestion(store, first.id, 'Should I worry about ferritin?')
+    expect(store.listQuestions(p.id)[0]).toMatchObject({ source: 'person', text: 'Should I worry about ferritin?' })
+    store.db.exec(`UPDATE ai_outputs SET input_json = json_set(input_json, '$.version', ${STAGE5_PROMPT_VERSION - 1}) WHERE kind = '${QUESTIONS_KIND}'`)
+    expect(texts()).toEqual(['Should I worry about ferritin?', expect.stringMatching(/^Could we talk about my .*(GGT|Gamma).* results\?$/i)])
   })
 })

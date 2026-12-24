@@ -1,11 +1,18 @@
-// Ties the parts of a sentence together (audit A18, second round). result-tokens.ts makes sure every value, status,
-// range, date and change comes from HealthLine; here each of them must also be about the same result, and be used for
-// what it is: a range limit is never the result, "latest", "now" and "is" need the newest result, "rose" and "fell"
-// must fit the two results compared. The sentence is cut into short clauses, each about one result. Whatever can't be
-// tied to one result with certainty makes the sentence fail, and HealthLine's own wording is used instead.
-import type { Fact, FactChange, Kind, Records, Side } from './result-tokens'
+// Ties the parts of a sentence together (audit A18). result-tokens.ts makes sure every value, status, range, date and
+// change comes from HealthLine; here each of them must also be about the same result, and be used for what it is: a
+// range limit is never the result, "latest", "now" and "is" need the newest result, "rose" and "fell" must fit the two
+// results compared. The sentence is cut into short clauses, each about one result.
+//
+// The rule is turned round (third review round, 24 Dec 2026): it is not a list of forbidden wording. Every claim a
+// sentence makes is recognised here and proven from the records, and the words it uses are then ticked off. Whatever
+// word is left must be one of the plain words in PLAIN, which claim nothing. So a word this file does not know
+// ("doubled", "potassium" when there is none, "diabetes", "slightly") drops the sentence, and HealthLine's own
+// wording is used instead. A new wording is let through only by adding its check here.
+import { monthsBetween } from '../../core/calc'
+import { askSpans } from './advice'
+import type { EntryFacts, Fact, FactChange, Kind, Records, Side } from './result-tokens'
 
-/** A date as written: any part may be missing ("March 2024", "2025"). */
+/** A date as written: any part may be missing ("March 2024", "2025", "June"). */
 export interface DayParts {
   y?: number
   m?: number
@@ -29,11 +36,21 @@ export interface Sentence {
   tokens: Token[]
   dates: { at: number; parts: DayParts }[]
   /** Where a cited timeline entry is named. */
-  titles: number[]
+  titles: { at: number; entries: EntryFacts[] }[]
   names: { at: number; end: number; tests: Set<string> }[]
+  /** Where a flag of the lab is quoted. */
+  flags: { at: number; flag: string }[]
+  /** Where a dose or measurement of a cited entry is typed. */
+  doses: { at: number; entries: EntryFacts[] }[]
   /** Every cited result. */
   cited: Map<string, Fact>
+  /** Every cited timeline entry. */
+  entries: EntryFacts[]
   rec: Records
+  /** A draft question for the doctor: sentences ending in "?" may use the words of asking. */
+  question: boolean
+  /** The day of the timeline entry the sentence before this one was about ("after that start"). */
+  prior: string | null
 }
 
 const MARKS: Record<Kind, string> = { value: '\uf001', status: '\uf002', range: '\uf003', date: '\uf004', change: '\uf005', change_from_first: '\uf006', rate: '\uf007' }
@@ -44,14 +61,57 @@ const ANY = '[\uf001-\uf007]'
 const D = '[\uf004\uf008]\u00a4*'
 const N = '\u00a4' // a blanked name
 
-const LAB = "(?:(?:the|its|your|their|a|an|lab(?:'s|s)?|normal|reference|expected|upper|lower|printed)\\s+)*"
-const RANGE = '(?:range|limits?|interval)(?![\\p{L}])'
+// ---------------------------------------------------------------------------------------------------------------
+// The words
+// ---------------------------------------------------------------------------------------------------------------
+
+const wordSet = (s: string): Set<string> => new Set(s.trim().split(/\s+/))
+/** Words that claim nothing about a result by themselves. Never add a word that says how a result stands, moves, how
+ *  often, how much, when, what it means or what to do: those need a check of their own below. */
+const PLAIN = wordSet(`
+  a an the this that these those it its it's itself they them their there here here's you your yours you're my mine me i we our us
+  is are was were be been being am has have had having do does did
+  and or but while whereas though although however also as which who what where when why how whether
+  of in on at to from for with by about over across between among into since after before than during including includes include included hold holds
+  report reports result results test tests tested reading readings value values level levels count counts measurement measurements measured checked
+  record records recorded lab lab's labs laboratory blood sample samples collected collection date dates
+  shows show showed shown see seen came come stood said says say gives gave given stayed remained remains stays kept keeps
+  app app's healthline healthline's calculated calculates calculation worked using used uses based formula
+  together respectively following listed finding findings history comparable compared relative versus vs time
+  age person
+`)
+/** ...and in a sentence that cites a timeline entry. */
+const PLAIN_ENTRY = wordSet(`started began stopped ended taking take took dose doses medicine medicines supplement supplements medication symptom symptoms illness note notes noted
+  document documents doctor doctor's weight weighed pressure pulse temperature daily weekly monthly day per begun entry entries timeline`)
+/** Inside "worth asking your doctor about..." (advice.ts askSpans). */
+const ASKING = wordSet(`may might could can want wish like worth good idea useful helpful help ask asking discuss discussing raise raising mention mentioning talk talking speak speaking
+  bring bringing up review reviewing check checking doctor doctors gp physician pharmacist clinician nurse specialist next visit appointment check-up checkup question questions topic
+  if mean means anything would will remember please possible reason reasons behind cause causes explain explains more now both all any`)
+/** In a question for the doctor (it ends in "?"). */
+const QUESTION = wordSet(`may might could can would should will shall want need needs needed ask talk discuss look looked looking into doctor doctors anything something else
+  mean means meaning cause causes caused causing explain explained explains reason reasons behind concern concerned concerning worry worried worrying matter matters serious important
+  check checking recheck rechecked repeat repeated retest again next further follow follow-up up other another different more when often soon if think know tell suggest help
+  stop start change changes changed taking take supplement supplements medicine medicines medication medications treatment dose diet food lifestyle affect affects affecting related
+  link linked watch monitor keep eye on plan visit appointment happen happening happened point worth finding findings possible any too much am going doing get sure
+  make makes making explanation follow-ups problem common`)
+
+/** Too plain to stand for a test, whatever a catalogue alias says. */
+export const isPlainWord = (w: string): boolean => PLAIN.has(w) || ASKING.has(w) || QUESTION.has(w)
+
+const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve']
+const NUM = `(?:\\d+|${NUMBERS.slice(1).join('|')})(?![\\p{L}\\d.,]*\\d)(?![\\p{L}])`
+const numberOfWord = (s: string): number => (/^\d+$/.test(s) ? Number(s) : NUMBERS.indexOf(s.toLowerCase()))
+
+const LAB = "(?:(?:the|its|your|their|my|a|an|lab(?:'s|s)?|normal|reference|expected|upper|lower|printed)\\s+)*"
+const RANGE = '(?:ranges?|limits?|intervals?)(?![\\p{L}])'
+/** What a result is above, below or inside: the lab range, or "normal". */
+const LIMITS = `(?:${LAB}${RANGE}|(?:(?:the|what is)\\s+)?normal(?:\\s+(?:levels?|values?))?(?![\\p{L}-]))`
 /** A status said in words. */
 const CLAIMS: { side: Side; re: RegExp }[] = [
-  { side: 'out', re: new RegExp(`\\b(?:out(?:side)?(?:[\\s-]of)?)[\\s-]+${LAB}${RANGE}|\\babnormal\\b|\\bflagged\\b`, 'giu') },
-  { side: 'high', re: new RegExp(`\\b(?:above|over|exceed(?:s|ed|ing)?|(?:higher|more|greater) than)\\s+${LAB}${RANGE}|\\b(?:high|elevated|raised)(?![\\p{L}-])`, 'giu') },
-  { side: 'low', re: new RegExp(`\\b(?:below|under|(?:lower|less) than)\\s+${LAB}${RANGE}|\\b(?:low|deficient)(?![\\p{L}-])`, 'giu') },
-  { side: 'normal', re: new RegExp(`\\b(?:within|inside|in)[\\s-]+${LAB}${RANGE}|\\bnormal\\b(?!\\s+(?:day|variation|range|limits?|interval))|\\b(?:healthy|optimal)\\b`, 'giu') }
+  { side: 'out', re: new RegExp(`\\b(?:out(?:side)?(?:[\\s-]of)?)[\\s-]+${LIMITS}|\\babnormal\\b|\\bflagged\\b`, 'giu') },
+  { side: 'high', re: new RegExp(`\\b(?:above|over|exceed(?:s|ed|ing)?|(?:higher|more|greater) than)\\s+${LIMITS}|\\b(?:high|elevated|raised)(?![\\p{L}-])`, 'giu') },
+  { side: 'low', re: new RegExp(`\\b(?:below|under|(?:lower|less) than)\\s+${LIMITS}|\\blow(?![\\p{L}-])`, 'giu') },
+  { side: 'normal', re: new RegExp(`\\b(?:within|inside|in)[\\s-]+${LIMITS}|\\bnormal\\b(?!\\s+(?:day|variation|ranges?|limits?|intervals?))`, 'giu') }
 ]
 /** "...and the latest was inside it", once the sentence has spoken of the range. */
 const CLAIMS_IT: { side: Side; re: RegExp }[] = [
@@ -60,32 +120,61 @@ const CLAIMS_IT: { side: Side; re: RegExp }[] = [
   { side: 'low', re: /\bbelow\s+(?:it|that)\b/gi },
   { side: 'normal', re: /\b(?:within|inside)\s+(?:it|that)\b/gi }
 ]
-const NEGATED = /(?:\b(?:no|not(?! only)|never|none|nor|neither|without|rather than|instead of|far from|hardly)\b|n't\b)[^.;,:]{0,40}$|\b(?:almost|nearly)\s+$/i
-const CLAIM_COUNT_AFTER = /^\s*(?:(?:on|in|for)\s+)?(?:all\s+)?(\d+)\s*(?:times|of\b|out of\b|(?:\p{L}+\s+)?(?:reports|results|tests|readings|occasions)|in a row)/iu
-const CLAIM_COUNT_BEFORE =
-  /(\d+)\s+(?:(?:of|out of)\s+(?:the\s+|your\s+|its\s+)?\d+\s+)?(?:(?:of|the|your|its|them|lab|blood|earlier|other|previous|\u00a4+)\s+)*(?:times|results?|tests?|reports?|readings?)?\s*(?:before it\s+)?(?:was|were|came|had been)?\s*$/iu
+const NEGATION = /(\b(?:no|not|never|none|nor|neither|without)\b|\b\p{L}+n't\b)[^.;,:]{0,40}$/iu
+const NEITHER = /\b(neither)\b[^.;,:]{1,80}?\b(nor)\b[^.;,:]{0,40}$/i
 
-/** "Higher than X", "higher on D1 than on D2"; never "higher than the lab range", which is a status. */
-const THAN = `[^.;,]{0,40}?\\bthan\\b(?!\\s+${LAB}${RANGE})`
-const UP = `rose|risen|rising|increased|increasing|went up|gone up|going up|climbed|up from|higher(?=${THAN})`
-const DOWN = `fell|fallen|falling|decreased|decreasing|dropped|dropping|declined|went down|gone down|going down|down from|lower(?=${THAN})`
-const SAME = "unchanged|(?:did not|didn't|has not|hasn't) changed?|(?:stayed|remained|was|is) the same"
-const MOVES = new RegExp(`\\b(?:(${UP})|(${DOWN})|(${SAME}))\\b`, 'giu')
+const COUNTED = '(times?|results?|reports?|tests?|readings?|occasions?|measurements?)(?![\\p{L}])'
+const OWNERS = '(?:(?:the|your|its|my|these|all)\\s+)*'
+/** "...on 3 of 5 reports", "3 times", "on all 3 reports", "on 3 reports in a row". */
+const COUNT_AFTER = new RegExp(`^\\s*,?\\s*(?:(?:on|in|for|at)\\s+)?(?:only\\s+)?(all\\s+)?(?:of\\s+)?${OWNERS}(${NUM})(?:\\s+(?:of|out of)\\s+${OWNERS}(${NUM}))?(?:\\s+(?:${N}+|lab|blood|separate|consecutive))*(?:\\s+${COUNTED})?(\\s+in a row)?`, 'iu')
+const ONCE_AFTER = /^\s*(?:only\s+)?(once|twice)\b(?!\s+(?:as|a|the|every)\b)/i
+const COUNT_BEFORE = new RegExp(`(?:only\\s+)?(all\\s+)?(?:of\\s+)?${OWNERS}(?<![\\p{L}\\d.,])(${NUM})(?:\\s+(?:of|out of)\\s+${OWNERS}(${NUM}))?(?:\\s+(?:of|the|your|its|my|them|these|lab|blood|separate|consecutive|${N}+))*(?:\\s+${COUNTED})?(\\s+in a row)?\\s*,?\\s*(?:(?:your|the|my|${N}+)\\s*)*(?:\\s(?:was|were|came back|had been|is|are|(?:has|have) been))?\\s*(?:also\\s+)?$`, 'iu')
+/** "the 4 results before it were inside the range" */
+const COUNT_EARLIER = new RegExp(`(?:the\\s+)?(${NUM})\\s+(?:${N}+\\s+)?(?:results?|reports?|tests?)\\s+before\\s+(?:it|them|that)\\s+(?:was|were)\\s+(?:all\\s+)?$`, 'iu')
+
+/** What went up or down. "Higher than the lab range" is a status, not a move. The bare verb ("increase", "reduce") is an
+ *  order unless something shows that it is not, so it is not known here. */
+const NOUN_BEFORE = `(?<=\\b(?:an?|the|this|that|any|no|my|your|its)\\s(?:${N}+\\s|(?:sustained|steady)\\s)?)`
+const DID_BEFORE = `(?<=\\b(?:did|didn't|not)\\b[^.;,?]{0,60}\\s)`
+const UP = `rose|risen|rising|increased|increasing|went up|gone up|going up|climbed|up(?=\\s+(?:from|since|compared|on)\\b)|higher|${NOUN_BEFORE}(?:increase|rise)|${DID_BEFORE}(?:increase|rise|go up)`
+const DOWN = `fell|fallen|falling|decreased|decreasing|dropped|dropping|declined|declining|went down|gone down|going down|come down|came down|down(?=\\s+(?:from|since|compared|on)\\b)|lower(?!\\s+limits?\\b)|${NOUN_BEFORE}(?:decrease|fall|drop|decline)|${DID_BEFORE}(?:decrease|fall|drop|decline|go down)`
+const SAME = "unchanged|(?:did not|didn't|has not|hasn't|have not|haven't) changed?|(?:stayed|remained|was|is) the same|no change"
+const CHANGED = `changed|${NOUN_BEFORE}changes?`
+const MOVES = new RegExp(`\\b(?:(${SAME})|(${UP})|(${DOWN})|(${CHANGED}))\\b`, 'giu')
+/** In a question also "what could make my ferritin fall?". */
+const MOVES_ASKED = /(?<=\b(?:to|make|makes|making)\b[^.;,?]{0,40}\s)(?:rise|increase|go up|fall|drop|decrease|go down)\b/giu
+const CHANGE_ANY = 2
+/** The same way at every result. */
+const SUSTAINED = /\b(?:sustained|steady|steadily|consistent|consistently|continued|(?:(?:at|on|with|in)\s+)?(?:every|each)\s+(?:time|test|report|result)|with no (?:fall|rise|drop|increase|decrease) in between|(?:in )?the same (?:way|direction))\b/gi
+
+const VARIATION = /\b(?:(within|inside|smaller than|less than)|(bigger than|larger than|greater than|more than|beyond))\s+(?:(?:the|your)\s+)?(?:usual|normal|typical|expected)\s+day-to-day\s+variation\b/gi
 
 const NOUN = `(?:${N}|results?|reports?|tests?|readings?|values?|measurements?|blood|lab|one\\b|time\\b)`
-const LATEST = new RegExp(`\\b(?:latest|newest|most recent(?:ly)?|current(?:ly)?|now|at present|at the moment|nowadays|today)\\b|\\blast\\s+${NOUN}`, 'iu')
+const SEVERAL = `(?:two|three|four|five|six|\\d+)`
+const LATEST = new RegExp(`\\b(?:latest|newest|most recent(?:ly)?|current(?:ly)?|now|at present|at the moment)\\b|\\blast(?=\\s+(?:${SEVERAL}\\s+)?${NOUN})`, 'iu')
 const FIRST = /\b(?:first|earliest|oldest)\b(?!\s+(?:of|time|half|two|three|four|five|\d))/i
-const PREVIOUS = new RegExp(`\\b(?:previous|prior|preceding|earlier)\\s+(?:(?:lab|blood|confirmed|comparable)\\s+)?${NOUN}`, 'iu')
+const PREVIOUS = new RegExp(`\\b(?:previous|prior|preceding|earlier)(?=\\s+(?:(?:lab|blood|confirmed|comparable|in-range)\\s+)?${NOUN})`, 'iu')
 const PREVIOUS_IN_COMPARISON = /\b(?:previous|prior|preceding|last)\b/i
 /** "Is" and the like just before a value or status: said of today. */
-const PRESENT = /\b(?:is|are|remains?|stays?|sits|stands|still|(?:has|have) been)\s+(?:(?:at|still|also|only|just|about|both|all|again|well|slightly|consistently)\s+){0,3}$/i
-/** "Has risen", "has returned to": up to today as well. */
+const PRESENT = /\b(?:is|are|remains?|stays?|stands|still)\s+(?:(?:at|still|also|about|both|all|again)\s+){0,3}$/i
+/** "Has risen", "is falling": up to today as well. */
 const PERFECT = /\b(?:has|have|is|are|keeps?)\s+(?:\p{L}+\s+){0,2}$/iu
-/** "Always", "none of your results", "on every report": said of every result of the test, not only the cited ones. */
-const EVERY_BEFORE = /\b(?:always|never|none|no|all|every|each|any)\b[^.;,:]{0,50}$/i
-const EVERY_AFTER = /^[^.;,:]{0,20}\b(?:every|each|all)\b/i
-const HIGHEST = /\b(?:highest|peak|maximum|largest)\b/i
-const LOWEST = /\b(?:lowest|minimum|smallest)\b/i
+/** "Has been", "stayed": true of every result. "Still", "remains": of this one and the one before. */
+const STAYED = /\b(?:stayed|kept|(?:has|have|had) been|remained)\s+(?:(?:also|all|both)\s+)?$/i
+const STILL = /\b(still|again|remains?|stays?)\s+(?:(?:also|all|both|at)\s+)?$/i
+const HIGHEST = /\b(?:highest|peak|maximum)\b/i
+const LOWEST = /\b(?:lowest|minimum)\b/i
+const all = (re: RegExp): RegExp => new RegExp(re.source, re.flags.includes('g') ? re.flags : re.flags + 'g')
+
+/** Sentences of caution, and what HealthLine can't say: true whatever the results are. */
+const CAUTION: RegExp[] = [
+  /\b(?:(?:one|two|1|2)\s+(?:results?|reports?)(?:\s+alone)?\s+)?(?:cannot|can't|can not|do not|don't|does not|doesn't|is not|isn't|are not|aren't)\s+(?:(?:show|make)\s+)?(?:a|any)\s+(?:trend|pattern)\b/gi,
+  /\b(?:cannot|can't|can not|do not|don't|does not|doesn't)\s+(?:show|say|tell|explain)(?:\s+you)?\s+why\b/gi,
+  /\bnot a number\b/gi,
+  /\byour\s+(?:earlier|previous|last)\s+question\b/gi,
+  /\bfollowing on from\b/gi,
+  /\bcame back\b/gi
+]
 
 /** main: says something of a result. to: "to X" after a change. The others only give what it is compared with. */
 type ClauseType = 'main' | 'to' | 'from' | 'compare' | 'since' | 'after' | 'before' | 'than' | 'aside' | 'period'
@@ -99,6 +188,7 @@ interface Clause {
   tokens: Token[]
   dates: DayParts[]
   firstDate: number
+  titles: EntryFacts[]
   titled: boolean
   /** A leading "On 2 May 2025, ..." of the same sentence, for a clause without a date of its own. */
   lead: DayParts[]
@@ -115,17 +205,17 @@ const isMain = (c: Clause): boolean => c.type === 'main' || c.type === 'to'
 const BREAKS: { type: ClauseType; re: RegExp }[] = [
   { type: 'from', re: new RegExp(`\\bfrom\\s+(?:[\\p{L}${N}']+\\s+){0,6}${V}`, 'giu') },
   { type: 'from', re: /(?<=\b(?:up|down)\s)from\b/giu },
-  { type: 'compare', re: /\b(?:compared (?:with|to)|relative to|versus|vs|unlike)\b/giu },
-  { type: 'than', re: new RegExp(`\\bthan\\b(?!\\s+${LAB}${RANGE})`, 'giu') },
+  { type: 'compare', re: /\b(?:compared (?:with|to)|relative to|versus|vs)\b/giu },
+  { type: 'than', re: new RegExp(`\\bthan\\b(?!\\s+(?:${LIMITS}|once\\b|(?:(?:the|your)\\s+)?(?:usual|normal|typical|expected)\\s+day))`, 'giu') },
   { type: 'since', re: /\bsince\b/giu },
   { type: 'after', re: /\bafter\b/giu },
-  { type: 'before', re: /\b(?:before|until)\b/giu },
-  { type: 'aside', re: /\bwhile taking\b/giu },
-  { type: 'to', re: new RegExp(`(?<!compared |relative |close )\\bto\\s+(?:[\\p{L}']+\\s+){0,3}${V}`, 'giu') },
-  { type: 'main', re: /\b(?:and|but|while(?! taking)|whereas|then|yet|though|although|however|or)\b/giu },
+  { type: 'before', re: /\bbefore\b/giu },
+  { type: 'aside', re: new RegExp(`\\b(?:while (?:you were )?taking|during(?!\\s+${D}))\\b`, 'giu') },
+  { type: 'to', re: new RegExp(`(?<!compared |relative )\\bto\\s+(?:[\\p{L}']+\\s+){0,3}${V}`, 'giu') },
+  { type: 'main', re: /\b(?:and|but|while(?! (?:you were )?taking)|whereas|then|though|although|however|or)\b/giu },
   { type: 'main', re: new RegExp(`,\\s*${V}`, 'giu') }
 ]
-const PERIOD = new RegExp(`\\b(?:between|from)\\s+${D}\\s*(?:and|to|until|[-\\u2013])\\s*${D}`, 'giu')
+const PERIOD = new RegExp(`\\b(?:between|from)\\s+${D}\\s*(?:and|to|[-\\u2013])\\s*${D}`, 'giu')
 
 /** "[value] and [value]", "[value], [status]": said together, so not cut apart. */
 function joined(shape: string, at: number): boolean {
@@ -134,11 +224,16 @@ function joined(shape: string, at: number): boolean {
   return !!a && !!b && (a === b || (a === V && (b === MARKS.status || b === MARKS.range)))
 }
 
-function split(s: Sentence, solid: number[]): Clause[] {
-  const { shape } = s
-  const out: Clause[] = []
+/** Where each sentence of the text ends. */
+function unitsOf(shape: string): number[] {
   const ends = [...shape.matchAll(/[.;!?](?=\s|$)|\n/g)].map((m) => m.index + 1)
   if (ends.at(-1) !== shape.length) ends.push(shape.length)
+  return ends
+}
+
+function split(s: Sentence, ends: number[], solid: number[]): Clause[] {
+  const { shape } = s
+  const out: Clause[] = []
   let start = 0
   ends.forEach((end, unit) => {
     const text = shape.slice(start, end)
@@ -173,8 +268,8 @@ function split(s: Sentence, solid: number[]): Clause[] {
       const tokens = s.tokens.filter((t) => inside(t.at))
       const typed = s.dates.filter((d) => inside(d.at))
       const own = shape.slice(from, to)
-      const titled = s.titles.some(inside)
-      if (type === 'main' && !tokens.length && !typed.length && !titled && !solid.some(inside)) {
+      const titles = s.titles.filter((t) => inside(t.at)).flatMap((t) => t.entries)
+      if (type === 'main' && !tokens.length && !typed.length && !titles.length && !solid.some(inside)) {
         carried += own
         return
       }
@@ -196,11 +291,18 @@ function split(s: Sentence, solid: number[]): Clause[] {
         tokens,
         dates: [...typed.map((d) => d.parts), ...dateTokens.map((t) => partsOf(t.fact.day!))],
         firstDate: Math.min(Infinity, ...typed.map((d) => d.at), ...dateTokens.map((t) => t.at)),
-        titled,
+        titles,
+        titled: titles.length > 0,
         lead: [],
         carry: new Map()
       })
     })
+    // What is left at the end belongs to the clause before it ("...and are still taking it").
+    const last = out.at(-1)
+    if (carried && last?.unit === unit) {
+      last.said += carried
+      last.to = end
+    }
     start = end
   })
   return out
@@ -210,7 +312,7 @@ const allFit = (dates: DayParts[], day: string | null): boolean => dates.length 
 const pad = (n: number): string => String(n).padStart(2, '0')
 /** Whether a day lies on the side of a date that "after"/"since" or "before" says. */
 function inOrder(type: ClauseType, p: DayParts, day: string | null): boolean {
-  if (p.y === undefined || day === null) return p.y === undefined
+  if (p.y === undefined || day === null) return false
   return type === 'before' ? day <= `${p.y}-${pad(p.m ?? 12)}-${pad(p.d ?? 31)}` : day >= `${p.y}-${pad(p.m ?? 1)}-${pad(p.d ?? 1)}`
 }
 
@@ -220,38 +322,96 @@ export function changeSign(c: FactChange): number {
 }
 
 const numberOf = (f: Fact): number | null => (f.value !== null && /^-?\d+(?:\.\d+)?$/.test(f.value) ? Number(f.value) : null)
+const decimalsOf = (f: Fact): number => f.value?.split('.')[1]?.length ?? 0
+/** When a result was collected, with the time when there is one. */
+const timeOf = (f: Fact): string => f.at ?? f.day ?? ''
 
 /** The part of a sentence that reads as "the lab range is ...": how it ends before a placeholder. */
 function limitBefore(pre: string): { link: string; status: boolean } | null {
-  const m = new RegExp(`\\b(?:range|limits?|interval)(?:\\s+(?:for|on)\\s+[^,.;]{1,60}?)?(?:\\s+(of|is|was|being|at)\\s+|\\s*([:(,])\\s*|\\s+)(?:about\\s+)?$`, 'iu').exec(pre)
+  const m = new RegExp(`\\b(?:ranges?|limits?|intervals?)(?:\\s+(?:for|on)\\s+[^,.;]{1,60}?)?(?:\\s+(of|is|was|being|at)\\s+|\\s*([:(,])\\s*|\\s+)(?:about\\s+)?$`, 'iu').exec(pre)
   if (!m) return null
   const status = new RegExp(`\\b(?:above|below|within|inside|outside|out of|in|over|under|exceed\\w*|than)\\s+${LAB}$`, 'iu').test(pre.slice(0, m.index))
   return { link: (m[1] ?? m[2] ?? '').toLowerCase(), status }
 }
 
+interface Claim {
+  side: Side | null
+  at: number
+  end: number
+  words: string
+  /** The result, when a [status:ID] says it: its side is right by itself, but "always" and "3 times" still need a check. */
+  fact?: Fact
+}
+interface Move {
+  at: number
+  end: number
+  /** 1 up, -1 down, 0 no change, CHANGE_ANY some change. */
+  sign: number
+}
+
 class Binding {
   readonly clauses: Clause[]
-  private readonly claims: { side: Side; m: RegExpExecArray }[]
-  private readonly moves: { at: number; end: number; sign: number }[]
+  private readonly claims: Claim[]
+  private readonly moves: Move[]
+  private readonly ends: number[]
+  private readonly asking: { from: number; to: number }[]
+  /** Which characters belong to something proven. */
+  private readonly used: boolean[]
 
   constructor(private readonly s: Sentence) {
     const { shape } = s
+    this.used = Array.from({ length: shape.length }, () => false)
+    this.ends = unitsOf(shape)
+    this.asking = askSpans(shape)
+    const variation = [...shape.matchAll(VARIATION)].map((m) => ({ at: m.index, end: m.index + m[0].length }))
+    const within = (list: { at: number; end: number }[], x: { at: number; end: number }): boolean => list.some((o) => o !== x && o.at <= x.at && o.end >= x.end)
     const ranged = shape.search(new RegExp(`\\b${RANGE}|[${MARKS.status}${MARKS.range}]`, 'iu'))
-    this.claims = [
+    const said = [
       ...CLAIMS.flatMap(({ side, re }) => [...shape.matchAll(re)].map((m) => ({ side, m }))),
       ...CLAIMS_IT.flatMap(({ side, re }) => [...shape.matchAll(re)].filter((m) => ranged >= 0 && ranged < m.index).map((m) => ({ side, m })))
-    ]
-    this.moves = [...shape.matchAll(MOVES)].map((m) => ({ at: m.index, end: m.index + m[0].length, sign: m[1] ? 1 : m[2] ? -1 : 0 }))
-    this.clauses = split(s, [...this.claims.map((c) => c.m.index), ...this.moves.map((m) => m.at)])
+    ].map(({ side, m }): Claim => ({ side, at: m.index, end: m.index + m[0].length, words: m[0] }))
+    const known = said.filter((c) => !within(said, c) && !within(variation, c))
+    this.claims = [...known, ...s.tokens.filter((t) => t.kind === 'status').map((t): Claim => ({ side: sideOf(t.fact.status), at: t.at, end: t.at + 1, words: '', fact: t.fact }))].sort((a, b) => a.at - b.at)
+    const moves = [...shape.matchAll(MOVES)].map((m): Move => ({ at: m.index, end: m.index + m[0].length, sign: m[1] ? 0 : m[2] ? 1 : m[3] ? -1 : CHANGE_ANY }))
+    // What could happen is asked, not said ("what could make it rise?").
+    const asked = s.question ? [...shape.matchAll(MOVES_ASKED)].map((m) => ({ at: m.index, end: m.index + m[0].length })).filter((m) => /\?/.test(shape.slice(m.end, this.unitAt(m.at).to))) : []
+    for (const m of asked) this.mark(m.at, m.end)
+    this.moves = moves.filter((m) => !within(asked, m) && !within(known, m) && !within(variation, m)).sort((a, b) => a.at - b.at)
+    this.clauses = split(s, this.ends, [...known.map((c) => c.at), ...this.moves.map((m) => m.at)])
   }
 
   holds(): boolean {
-    if (this.s.cited.size === 0 && this.s.names.length === 0) return true
-    return this.subjects() && this.observations() && this.comparisons() && this.directions() && this.statuses()
+    this.cautions()
+    return (
+      this.subjects() && this.observations() && this.anchors() && this.comparisons() && this.statuses() && this.directions() && this.variations() && this.timeline() && this.flags() && this.counts() && this.dates() && this.named() && this.words()
+    )
+  }
+
+  // --- helpers ---
+
+  private mark(from: number, to: number): void {
+    for (let i = from; i < to; i++) this.used[i] = true
+  }
+
+  private markAll(re: RegExp, from: number, to: number): void {
+    for (const m of this.s.shape.slice(from, to).matchAll(all(re))) this.mark(from + m.index, from + m.index + m[0].length)
   }
 
   private clauseAt(at: number): Clause | undefined {
     return this.clauses.find((c) => at >= c.from && at < c.to)
+  }
+
+  private unitAt(at: number): { from: number; to: number; no: number } {
+    const no = this.ends.findIndex((e) => at < e)
+    return { from: this.ends[no - 1] ?? 0, to: this.ends[no] ?? this.s.shape.length, no }
+  }
+
+  private unitOf(no: number): Clause[] {
+    return this.clauses.filter((c) => c.unit === no)
+  }
+
+  private isAsking(at: number): boolean {
+    return this.asking.some((a) => at >= a.from && at < a.to)
   }
 
   /** The tests named just before a place: more than one when they are listed ("LDL and glucose were both..."). */
@@ -259,22 +419,105 @@ class Binding {
     const names = this.s.names.filter((n) => n.at < at)
     const out: Set<string>[] = []
     for (let i = names.length - 1; i >= 0; i--) {
-      if (out.length && !/^[\s,]*(?:(?:and|or|nor|&|your|the|my|both|plus|as well as)[\s,]*)*$/i.test(this.s.shape.slice(names[i].end, names[i + 1].at))) break
+      if (out.length && !/^[\s,]*(?:(?:and|or|nor|&|your|the|my|both|plus)[\s,]*)*$/i.test(this.s.shape.slice(names[i].end, names[i + 1].at))) break
       out.push(names[i].tests)
     }
     return out
   }
 
-  private citedOf(tests: Set<string>[]): Fact[] {
-    const all = [...this.s.cited.values()]
-    return tests.length ? all.filter((f) => tests.some((t) => t.has(f.test))) : all
+  /** ...or, when none is, those named after it in the same sentence ("Within the lab range: LDL and glucose"). */
+  private subjectAround(at: number, end: number): Set<string>[] {
+    const before = this.subject(at)
+    if (before.length) return before
+    const { to } = this.unitAt(at)
+    return this.s.names.filter((n) => n.at >= end && n.at < to).map((n) => n.tests)
   }
 
-  private isLatest = (f: Fact): boolean => f.day !== null && f.day === this.s.rec.latestDay(f.test)
-  private isFirst = (f: Fact): boolean => f.day !== null && f.day === this.s.rec.earliestDay(f.test)
+  private citedOf(tests: Set<string>[]): Fact[] {
+    const facts = [...this.s.cited.values()]
+    return tests.length ? facts.filter((f) => tests.some((t) => t.has(f.test))) : facts
+  }
+
+  private factsOf(test: string): Fact[] {
+    return [...this.s.rec.facts.values()].filter((f) => f.test === test)
+  }
+
+  private testsOf(facts: Fact[]): string[] {
+    return [...new Set(facts.map((f) => f.test))]
+  }
+
+  private isLatest = (f: Fact): boolean => sameTime(timeOf(f), this.s.rec.latestTime(f.test))
+  private isFirst = (f: Fact): boolean => sameTime(timeOf(f), this.s.rec.earliestTime(f.test))
   private isEarlier = (f: Fact): boolean => {
-    const last = this.s.rec.latestDay(f.test)
-    return f.day !== null && (last === null || f.day < last)
+    const last = this.s.rec.latestTime(f.test)
+    return f.day !== null && (last === null || timeOf(f) < last)
+  }
+  /** The result just before another one of the same test. */
+  private isJustBefore(f: Fact, x: Fact): boolean {
+    return timeOf(f) < timeOf(x) && !this.factsOf(f.test).some((o) => timeOf(o) > timeOf(f) && timeOf(o) < timeOf(x))
+  }
+  private before(x: Fact): Fact | undefined {
+    return this.factsOf(x.test).filter((f) => timeOf(f) < timeOf(x)).sort((a, b) => (timeOf(a) < timeOf(b) ? 1 : -1))[0]
+  }
+  /** "Previous": the one before the newest result, before this report's result, or before the newest one cited. */
+  private isPrevious = (f: Fact): boolean => {
+    const { rec } = this.s
+    return [...this.factsOf(f.test).filter((x) => this.isLatest(x) || rec.isAnchor(x)), ...this.citedOf([new Set([f.test])])].some((x) => this.isJustBefore(f, x))
+  }
+
+  /** Marks and reports a negation just before a place, in the same clause. */
+  private negated(from: number, at: number): boolean {
+    const pre = this.s.shape.slice(from, at)
+    const pair = NEITHER.exec(pre)
+    if (pair) {
+      this.mark(from + pair.index, from + pair.index + pair[1].length)
+      const nor = pre.lastIndexOf(pair[2])
+      this.mark(from + nor, from + nor + 3)
+      return true
+    }
+    const m = NEGATION.exec(pre)
+    if (!m) return false
+    this.mark(from + m.index, from + m.index + m[1].length)
+    return true
+  }
+
+  /** The results a period in the sentence leaves ("since 2 May 2025", "between X and Y", "in 2025"), or null for all. */
+  private windowOf(c: Clause): ((f: Fact) => boolean) | null {
+    const parts = this.unitOf(c.unit).filter((x) => (x.type === 'since' || x.type === 'after' || x.type === 'before' || x.type === 'period') && x.dates.length && !x.titled)
+    const own = (c.dates.length ? c.dates : c.lead).filter((p) => p.d === undefined)
+    if (!parts.length && !own.length) return null
+    return (f) =>
+      allFit(own, f.day) &&
+      parts.every((p) => (p.type === 'period' ? inOrder('since', p.dates[0], f.day) && inOrder('before', p.dates[1] ?? p.dates[0], f.day) : p.dates.every((d) => inOrder(p.type, d, f.day))))
+  }
+
+  /** True when HealthLine counts n results (or reports) of the test, all of them or on one side of the range. */
+  private countIs(n: number, test: string, side: Side | null, noun: string, window: ((f: Fact) => boolean) | null): boolean {
+    const { rec } = this.s
+    if (!window) {
+      const c = rec.counts.get(test)
+      return !!c && (side ? c.sides[side] : c.totals).has(n)
+    }
+    if (rec.partial.has(test) || rec.latestTime(test) === null) return false
+    const facts = this.factsOf(test).filter((f) => window(f) && (side === null || claimHolds(side, false, f.status)))
+    const reports = new Set(facts.map(timeOf)).size
+    return /^(?:report|occasion)/i.test(noun) ? reports === n : /^time/i.test(noun) || !noun ? reports === n && facts.length === n : facts.length === n
+  }
+
+  // --- the checks ---
+
+  /** Fixed sentences of caution, and "HealthLine gives no change", which must be so. */
+  private cautions(): void {
+    const { shape, cited } = this.s
+    for (const re of CAUTION) this.markAll(re, 0, shape.length)
+    const newest = this.testsOf([...cited.values()]).map((t) => this.newestCited(t))
+    for (const m of shape.matchAll(/\b(?:healthline|the app)\s+(?:(?:does not|doesn't|cannot|can't)\s+give\s+(?:a|any)|gives\s+no)\s+change\b/gi))
+      if (newest.length && newest.every((f) => !f.change && !f.changeFirst)) this.mark(m.index, m.index + m[0].length)
+    for (const m of shape.matchAll(/\bwithout a range comparison\b/gi)) if ([...cited.values()].every((f) => f.status === null || f.status === 'unknown')) this.mark(m.index, m.index + m[0].length)
+  }
+
+  private newestCited(test: string): Fact {
+    return this.citedOf([new Set([test])]).sort((a, b) => (timeOf(a) < timeOf(b) ? 1 : -1))[0]
   }
 
   /** "LDL and glucose were [status of glucose]" says something of LDL too: each listed test needs its placeholder. */
@@ -328,21 +571,30 @@ class Binding {
       }
       // A date in the clause, or leading the sentence, is the day of everything the clause says.
       if (c.type !== 'period') for (const t of [...values, ...details]) if (!allFit(c.dates.length ? c.dates : c.lead, t.fact.day)) return false
+      // "...and then [value]": later than what was said of the test before.
+      if (isMain(c) && /\bthen\b/i.test(c.said.replace(/\bsince then\b/gi, ''))) {
+        const old = (test: string): Fact[] => [...(carry.get(test) ?? [])].map((id) => this.s.rec.facts.get(id)!)
+        const now = [...values, ...details]
+        if (!now.length || !now.every((v) => old(v.fact.test).length > 0 && old(v.fact.test).every((f) => timeOf(f) < timeOf(v.fact)))) return false
+        this.markAll(/\bthen\b/i, c.from, c.to)
+      }
+      // "Between X and Y": what the sentence gives lies between them.
+      const period = this.unitOf(c.unit).find((x) => x.type === 'period' && x.dates.length === 2)
+      if (period && !c.dates.length && !values.every((v) => inOrder('since', period.dates[0], v.fact.day) && inOrder('before', period.dates[1], v.fact.day))) return false
       if (c.type === 'to') {
         const start = this.clauses[i - 1]
         for (const v of values) {
           // "From X to Y" runs forward in time, and "has returned to Y" is about today.
-          if (start?.type === 'from' && start.tokens.some((t) => t.kind === 'value' && t.fact.test === v.fact.test && !(t.fact.day !== null && v.fact.day !== null && t.fact.day <= v.fact.day))) return false
+          if (start?.type === 'from' && start.tokens.some((t) => t.kind === 'value' && t.fact.test === v.fact.test && !(t.fact.day !== null && v.fact.day !== null && timeOf(t.fact) <= timeOf(v.fact)))) return false
           if (!c.dates.length && !c.lead.length && PERFECT.test(this.s.shape.slice(start?.from ?? 0, c.from)) && !this.isLatest(v.fact)) return false
         }
       }
-      // "...after 3 Feb 2026": the result must lie on that side of the date.
-      if ((c.type === 'after' || c.type === 'since' || c.type === 'before') && c.dates.length) {
-        const [prev, next] = [this.clauses[i - 1], this.clauses[i + 1]]
-        const about = prev?.unit === c.unit && prev.tokens.length ? prev : next?.unit === c.unit ? next : undefined
-        for (const t of about?.tokens ?? []) if (t.kind === 'value' && !c.dates.every((p) => inOrder(c.type, p, t.fact.day))) return false
+      if (!isMain(c)) {
+        // "...higher than the previous result of X": the role of the result it is compared with.
+        const by = PREVIOUS_IN_COMPARISON.test(c.said) ? this.isPrevious : FIRST.test(c.said) ? this.isFirst : null
+        if (by && !values.every((v) => by(v.fact))) return false
+        continue
       }
-      if (!isMain(c)) continue
       if (c.dates.length && !c.titled && !/\byou\b/i.test(c.said) && c.firstDate < (values[0]?.at ?? Infinity)) lead = c.dates
       carry = new Map(carry)
       for (const t of new Set(c.tokens.filter((x) => x.kind !== 'date').map((x) => x.fact.test))) {
@@ -353,60 +605,150 @@ class Binding {
     return true
   }
 
+  /** "Since", "after", "before", "while taking", "compared with": what they point to must be there, and the results
+   *  they are said of must lie on that side of it. */
+  private anchors(): boolean {
+    for (const [i, c] of this.clauses.entries()) {
+      if (isMain(c) || c.type === 'period') continue
+      const own = this.unitOf(c.unit)
+      const claimed = [...this.claims, ...this.moves].filter((x) => x.at >= c.from && x.at < c.to).length > 0
+      const moved = this.moves.some((m) => this.clauseAt(m.at)?.unit === c.unit) || own.some((x) => x.tokens.some((t) => t.kind === 'change' || t.kind === 'change_from_first' || t.kind === 'rate'))
+      if (c.type === 'compare' || c.type === 'than' || c.type === 'from') {
+        if (!moved) return false
+        if (!c.dates.length && !c.tokens.length && !FIRST.test(c.said) && !PREVIOUS_IN_COMPARISON.test(c.said)) return false
+        this.markRoles(c)
+        continue
+      }
+      const [prev, next] = [this.clauses[i - 1], this.clauses[i + 1]]
+      const about = prev?.unit === c.unit && prev.tokens.length ? prev : next?.unit === c.unit ? next : undefined
+      const facts = about?.tokens.some((t) => t.kind !== 'date') ? about.tokens.filter((t) => t.kind !== 'date').map((t) => t.fact) : [...this.s.cited.values()]
+      if (c.type === 'aside') {
+        if (!c.titled || !facts.every((f) => f.day !== null && c.titles.some((e) => e.spans.some((x) => f.day! >= x.from && (x.to === null || f.day! <= x.to))))) return false
+        continue
+      }
+      if (c.dates.length) {
+        for (const t of about?.tokens ?? []) if (t.kind === 'value' && !c.dates.every((p) => inOrder(c.type, p, t.fact.day))) return false
+        continue
+      }
+      if (c.titled) {
+        const days = this.entryDays(c)
+        if (!days.length || !facts.every((f) => f.day !== null && days.every((d) => (c.type === 'before' ? f.day! <= d : f.day! >= d)))) return false
+        continue
+      }
+      const that = /^(?:after|since)\s+(?:that(?:\s+(?:start|change|date|day))?|then)\b/i.exec(this.s.shape.slice(c.from, c.to))
+      if (that) {
+        if (this.s.prior === null || !facts.length || !facts.every((f) => f.day !== null && f.day >= this.s.prior!)) return false
+        this.mark(c.from, c.from + that[0].length)
+        continue
+      }
+      if (c.type === 'since' && (FIRST.test(c.said) || PREVIOUS_IN_COMPARISON.test(c.said))) {
+        if (!moved) return false
+        this.markRoles(c)
+        continue
+      }
+      // "...after earlier in-range results", "the 4 results before it were inside the range": see statuses().
+      if (c.type === 'since' || !claimed || !/\b(?:earlier|previous|prior|it|them)\b/i.test(c.said)) return false
+    }
+    return true
+  }
+
+  /** The days of the timeline entries a clause names: its start, its stop, or whichever is cited. */
+  private entryDays(c: Clause): string[] {
+    const own = this.s.shape.slice(c.from, c.to)
+    const change = /\b(?:started|began)\b/i.test(own) ? 'start' : /\b(?:stopped|ended)\b/i.test(own) ? 'stop' : null
+    return c.titles.filter((e) => !change || e.change === null || e.change === change).flatMap((e) => (change === 'stop' && e.change === null ? e.spans.flatMap((x) => (x.to ? [x.to] : [])) : e.day ? [e.day] : []))
+  }
+
   /** The words of a clause before the first thing it says of a result. */
   private leadIn(c: Clause): string {
-    const first = Math.min(c.firstDate, ...c.tokens.map((t) => t.at), ...this.claims.map((x) => x.m.index).filter((x) => x >= c.from && x < c.to))
+    const first = Math.min(c.firstDate, ...c.tokens.map((t) => t.at), ...this.claims.map((x) => x.at).filter((x) => x >= c.from && x < c.to))
     return Number.isFinite(first) ? c.said.slice(0, c.said.length - (c.to - first)) : c.said
   }
 
   private roleOf(c: Clause): 'latest' | 'first' | 'previous' | null {
     if (!isMain(c)) return null
-    const pre = this.leadIn(c)
-    return LATEST.test(c.said) ? 'latest' : FIRST.test(pre) ? 'first' : PREVIOUS.test(pre) ? 'previous' : null
+    return LATEST.test(c.said) ? 'latest' : FIRST.test(c.said) ? 'first' : PREVIOUS.test(c.said) ? 'previous' : null
+  }
+
+  private markRoles(c: Clause): void {
+    // The words carried over from an empty clause before it are its own too.
+    const from = c.to - c.said.length
+    for (const re of [LATEST, FIRST, PREVIOUS, HIGHEST, LOWEST, ...(isMain(c) ? [] : [PREVIOUS_IN_COMPARISON])]) this.markAll(re, Math.max(from, this.unitAt(c.from).from), c.to)
   }
 
   private rolesHold(c: Clause): boolean {
+    if (!isMain(c)) return true
     const { shape, rec } = this.s
     const role = this.roleOf(c)
     const pre = this.leadIn(c)
     const both = role === 'latest' && FIRST.test(pre)
-    const several = new RegExp(`\\b(?:latest|last|newest|most recent)\\s+(?:two|three|four|five|\\d+)\\b`, 'i').test(c.said)
-    const fits = (f: Fact): boolean => (role === 'latest' ? this.isLatest(f) || (both && this.isFirst(f)) : role === 'first' ? this.isFirst(f) : role === 'previous' ? this.isEarlier(f) : true)
-    if (role && c.tokens.length && !(several ? c.tokens.some((t) => fits(t.fact)) : c.tokens.every((t) => fits(t.fact)))) return false
+    const several = new RegExp(`\\b(?:latest|last|newest|most recent)\\s+(${SEVERAL})\\b`, 'iu').exec(c.said)
+    const earlier = /\bearlier\b/i.test(pre) || /\b(?:previous|prior)\s+(?:\S+\s+)?(?:results|reports|tests|readings)\b/i.test(pre)
+    const fits = (f: Fact): boolean =>
+      role === 'latest' ? this.isLatest(f) || (both && this.isFirst(f)) : role === 'first' ? this.isFirst(f) : role === 'previous' ? (earlier ? this.isEarlier(f) : this.isPrevious(f)) : true
+    const own = c.tokens.map((t) => t.fact)
+    if (several) {
+      // "Your last three results were X, Y and Z": those three, and no newer one left out.
+      const n = numberOfWord(several[1])
+      const values = c.tokens.filter((t) => t.kind === 'value')
+      for (const test of this.testsOf(own)) {
+        const mine = new Set(values.filter((t) => t.fact.test === test).map((t) => t.fact))
+        const newest = this.factsOf(test).sort((a, b) => (timeOf(a) < timeOf(b) ? 1 : -1)).slice(0, n)
+        if (mine.size !== n || !newest.every((f) => mine.has(f)) || !newest.some(this.isLatest)) return false
+      }
+      if (!own.length) return false
+      const at = c.to - c.said.length + several.index
+      this.mark(at, at + several[0].length)
+    } else if (role && c.tokens.length && !own.every(fits)) return false
+    const about = this.citedOf(this.subject(c.to))
     if ((role === 'latest' || role === 'first') && !both && !c.tokens.length && c.dates.length && !c.titled) {
-      const tests = new Set(this.citedOf(this.subject(c.to)).map((f) => f.test))
-      for (const t of tests) {
-        const day = role === 'latest' ? rec.latestDay(t) : rec.earliestDay(t)
-        if (!allFit(c.dates, day)) return false
+      for (const t of this.testsOf(about)) {
+        const at = role === 'latest' ? rec.latestTime(t) : rec.earliestTime(t)
+        if (!allFit(c.dates, at === null ? null : at.slice(0, 10))) return false
       }
     }
+    const claimed = [...this.claims, ...this.moves].some((x) => x.at >= c.from && x.at < c.to)
+    // "This is your latest LDL": the cited result is.
+    if (role && !c.tokens.length && !c.dates.length && !claimed && !c.titled && !(about.length > 0 && about.every(fits))) return false
+    const best = HIGHEST.test(c.said) ? 1 : LOWEST.test(c.said) ? -1 : 0
+    if (best) {
+      const said = own.length ? own : c.dates.length ? about.filter((f) => allFit(c.dates, f.day)) : []
+      if (!said.length || !said.every((f) => this.isExtreme(f, best))) return false
+    }
     for (const t of c.tokens) {
-      const own = shape.slice(c.from, t.at)
-      if (t.kind !== 'date' && NEGATED.test(own)) return false
-      const best = HIGHEST.test(pre) ? 1 : LOWEST.test(pre) ? -1 : 0
-      const limit = limitBefore(own)
-      if (t.kind === 'value') {
-        // "A lab range of [value]": the result is not the limit.
-        if (limit && !limit.status && limit.link !== '(' && limit.link !== ',') return false
-        if (best && !this.isExtreme(t.fact, best)) return false
-      }
+      const from = shape.slice(c.from, t.at)
+      if (t.kind !== 'date' && NEGATION.test(from)) return false
+      const limit = limitBefore(from)
+      // "Rose by [value]", "a fall of [value]", "[value] higher", "over [value]": a result is not an amount or a limit.
+      if (t.kind === 'value' && (/\b(?:by|over|under|above|below)\s+(?:about\s+)?$/i.test(from) || this.moves.some((m) => m.end <= t.at && /^\s+(?:of\s+)?$/i.test(shape.slice(m.end, t.at)) && m.at >= c.from) || /^\s*(?:higher|lower|up|down)\b/i.test(shape.slice(t.at + 1, c.to)))) return false
+      // "The change in your LDL was [value]"
+      if (t.kind === 'value' && this.moves.some((m) => m.at >= c.from && m.end <= t.at && /^(?:increase|rise|decrease|fall|drop|decline|changes?)$/i.test(shape.slice(m.at, m.end)) && !/\b(?:to|from|at)\s+$/i.test(from))) return false
+      // "A lab range of [value]": the result is not the limit.
+      if (t.kind === 'value' && limit && (limit.link === 'of' || (!limit.status && limit.link !== '(' && limit.link !== ','))) return false
       if (t.kind === 'range') {
-        const said = limit ? !(limit.status && /^(?:is|was|being|at)$/.test(limit.link)) : new RegExp(`${MARKS.status}\\s*(?:of|\\(|,)?\\s*$`, 'u').test(own)
+        const said = limit ? !(limit.status && /^(?:is|was|being|at)$/.test(limit.link)) : new RegExp(`${MARKS.status}\\s*(?:of|\\(|,)?\\s*$`, 'u').test(from)
         const after = new RegExp(`^\\s*(?:(?:is|was)\\s+)?${LAB}${RANGE}`, 'iu').test(shape.slice(t.at + 1, c.to))
         if (!said && !after) return false // "Your LDL was [range]": the limit is not the result
       }
-      const now = t.kind === 'rate' || ((t.kind === 'value' || t.kind === 'status') && PRESENT.test(own) && !best)
+      const now = t.kind === 'rate' || ((t.kind === 'value' || t.kind === 'status') && PRESENT.test(from) && !best)
       if (now && !c.dates.length && !c.lead.length && !this.isLatest(t.fact)) return false
+      if (t.kind === 'range') this.markAll(new RegExp(`\\b${LAB}${RANGE}`, 'iu'), c.from, c.to)
     }
+    this.markRoles(c)
     return true
   }
 
+  /** The highest or lowest of every result of the test, all of them comparable. */
   private isExtreme(f: Fact, side: number): boolean {
     const n = numberOf(f)
-    if (n === null || this.s.rec.partial.has(f.test)) return false
-    return [...this.s.rec.facts.values()].filter((x) => x.test === f.test && x.unit === f.unit).every((x) => {
+    if (n === null || this.s.rec.partial.has(f.test) || this.s.rec.latestTime(f.test) === null) return false
+    return this.factsOf(f.test).every((x) => {
+      if (x === f || x.value === null) return true
+      if (x.unit !== f.unit || x.group !== f.group) return false
       const o = numberOf(x)
-      return o === null || (o - n) * side <= 0
+      if (o !== null) return (o - n) * side <= 0
+      const bound = /^([<>\u2264\u2265])=?\s*(\d+(?:\.\d+)?)$/.exec(x.value)
+      return !!bound && /[<\u2264]/.test(bound[1]) === side > 0 && (Number(bound[2]) - n) * side <= 0
     })
   }
 
@@ -442,11 +784,11 @@ class Binding {
       if (!change) continue
       const end = this.endOf(t.at, t.fact.test)
       if (end && end.id !== t.id) return false
-      const fromDay = change.from === undefined ? null : (rec.facts.get(change.from)?.day ?? null)
+      const from = change.from === undefined ? null : (rec.facts.get(change.from) ?? null)
       // Without the id it was compared with, any earlier result of the test may be meant, not a later one.
-      const isFrom = (id: string, f: Fact): boolean => (change.from !== undefined ? id === change.from : f.day !== null && t.fact.day !== null && f.day < t.fact.day)
+      const isFrom = (id: string, f: Fact): boolean => (change.from !== undefined ? id === change.from : f.day !== null && t.fact.day !== null && timeOf(f) < timeOf(t.fact))
       const dayFits = (p: DayParts): boolean =>
-        fromDay !== null ? fitsDay(p, fromDay) : [...rec.facts].some(([id, f]) => f.test === t.fact.test && isFrom(id, f) && f.day !== null && fitsDay(p, f.day))
+        from?.day ? fitsDay(p, from.day) : [...rec.facts].some(([id, f]) => f.test === t.fact.test && isFrom(id, f) && f.day !== null && fitsDay(p, f.day))
       for (const c of this.baselines(t.at)) {
         for (const v of c.tokens) if (v.kind === 'value' && v.fact.test === t.fact.test && !isFrom(v.id, v.fact)) return false
         if (c.type === 'period') {
@@ -454,127 +796,304 @@ class Binding {
         } else if (!c.dates.every(dayFits)) return false
         const other = t.kind === 'change' ? t.fact.changeFirst : t.fact.change
         const sameBase = !!other && (other.from !== undefined && change.from !== undefined ? other.from === change.from : other.by === change.by)
-        if (FIRST.test(c.said) && t.kind === 'change' && !sameBase && !(fromDay !== null && fromDay === rec.earliestDay(t.fact.test))) return false
+        if (FIRST.test(c.said) && t.kind === 'change' && !sameBase && !(from && this.isFirst(from))) return false
         if (!FIRST.test(c.said) && PREVIOUS_IN_COMPARISON.test(c.said) && t.kind === 'change_from_first' && !sameBase) return false
       }
     }
     return true
   }
 
-  /** "Rose", "fell", "higher than", "did not change": true of the two results compared. */
+  /** "Rose", "a fall", "higher than", "did not change": true of the two results compared. */
   private directions(): boolean {
     const { shape, cited, rec } = this.s
-    for (const { at, end, sign } of this.moves) {
-      const c = this.clauseAt(at)
-      const named = this.subject(at)
-      if (!c) continue
-      if (cited.size === 0) {
-        if (named.length) return false // a test named, but none of its results cited
+    const over = (m: Move, unit: { from: number; to: number }): boolean => /\bover\s+(?:the\s+)?(?:last\s+)?(?:\d|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b)/i.test(shape.slice(unit.from, unit.to)) && m.at >= 0
+    for (const m of this.moves) {
+      if (this.used[m.at]) continue // "HealthLine does not give a change" (cautions)
+      const c = this.clauseAt(m.at)
+      if (!c) return false
+      if (!c.tokens.length && c.titled) {
+        if (!this.entryMoved(c, m.sign)) return false
+        this.mark(m.at, m.end)
         continue
       }
-      if (!c.tokens.length && c.titled) continue // the dose or weight of a timeline entry
+      const named = this.subjectAround(m.at, m.end)
       const facts = this.citedOf(named)
-      if (facts.length === 0) return false
-      const negated = sign !== 0 && NEGATED.test(shape.slice(c.from, at))
-      const over = /^[^.;,]{0,30}\bover\s+(?:the\s+)?(?:last\s+)?(?:\d|the\b|time\b)/i.test(shape.slice(end))
-      for (const test of new Set(facts.map((f) => f.test))) {
-        const way = this.signOf(at, c, test, over)
+      if (facts.length === 0 || (cited.size > 0 && !named.every((tests) => facts.some((f) => tests.has(f.test))))) return false
+      const negated = m.sign !== 0 && this.negated(c.from, m.at)
+      for (const test of this.testsOf(facts)) {
+        const whole = over(m, this.unitAt(m.at))
+        const way = this.signOf(m.at, c, test, whole)
         const known = rec.directions.get(test)
-        const ok = way !== null ? way === sign : sign !== 0 && !!known?.has(sign)
-        if (ok === negated) return false
+        // HealthLine's own finding may give the way the test went, when nothing in the sentence says what is compared.
+        const seen = way !== undefined ? way : whole && known?.size === 1 ? [...known][0] : null
+        if (seen === null) return false
+        if ((m.sign === CHANGE_ANY ? seen !== 0 : seen === m.sign) === negated) return false
+        if (!this.steadily(m, test, seen)) return false
       }
+      this.mark(m.at, m.end)
     }
     return true
   }
 
-  private signOf(at: number, c: Clause, test: string, over: boolean): number | null {
+  /** "Steadily", "at every test", "with no fall in between": only what HealthLine found to be a sustained change. */
+  private steadily(m: Move, test: string, way: number): boolean {
+    const { from, to } = this.unitAt(m.at)
+    for (const x of this.s.shape.slice(from, to).matchAll(SUSTAINED)) {
+      const at = from + x.index
+      if (this.used[at]) continue
+      if (this.s.rec.sustained.get(test) !== way) return false
+      const against = /with no (fall|drop|decrease|rise|increase)/i.exec(x[0])
+      if (against && (/^(?:rise|increase)$/i.test(against[1]) ? 1 : -1) === way) return false
+      this.sure.push([at, at + x[0].length])
+    }
+    return true
+  }
+  private readonly sure: [number, number][] = []
+
+  /** A measurement typed on the timeline went up or down, or a dose was changed. */
+  private entryMoved(c: Clause, sign: number): boolean {
+    const own = c.titles
+    if (sign === CHANGE_ANY && own.some((e) => e.change === 'dose')) return true
+    const list = own.filter((e) => e.amount !== null && e.day !== null).sort((a, b) => (a.day! < b.day! ? -1 : 1))
+    if (list.length < 2) return false
+    // "From 82.4 kg to 84 kg": in the order they were measured.
+    const said = this.s.doses.filter((x) => x.at >= c.from && x.at < c.to)
+    if (said.length > 2 || (said.length === 2 && !(said[0].entries.includes(list[0]) && said[1].entries.includes(list.at(-1)!)))) return false
+    const way = Math.sign(list.at(-1)!.amount! - list[0].amount!)
+    return sign === CHANGE_ANY ? way !== 0 : way === sign
+  }
+
+  /** The way a test went between the two results a move is about: null when they can't be compared or are not there,
+   *  undefined when the sentence does not say which they are. */
+  private signOf(at: number, c: Clause, test: string, over: boolean): number | null | undefined {
     const { rec, cited } = this.s
-    const mine = [...cited].filter(([, f]) => f.test === test)
+    const mine = [...cited].filter(([, f]) => f.test === test).sort((a, b) => (timeOf(a[1]) < timeOf(b[1]) ? 1 : -1))
     const own = c.tokens.filter((t) => t.kind === 'value' && t.fact.test === test)
-    const newest = [...mine].sort((a, b) => ((a[1].day ?? '') < (b[1].day ?? '') ? 1 : -1))
     const end = this.endOf(at, test)
-    const uptoNow = PERFECT.test(this.s.shape.slice(c.from, at)) && !c.dates.length && !c.lead.length
-    const dated = c.dates.length && isMain(c) ? newest.find(([, f]) => allFit(c.dates, f.day)) : undefined
-    const [id, x]: [string, Fact] = end ? [end.id, end.fact] : own.length === 1 ? [own[0].id, own[0].fact] : (dated ?? newest[0])
-    if (uptoNow && !this.isLatest(x)) return null
+    const dates = c.dates.length ? c.dates : c.lead
+    const dated = dates.length && isMain(c) ? mine.find(([, f]) => allFit(dates, f.day)) : undefined
+    if (dates.length && isMain(c) && !end && !own.length && !dated) return null
+    const carried = [...(c.carry.get(test) ?? [])]
+    const spoken = !end && !own.length && !dated && carried.length === 1 ? mine.find(([id]) => id === carried[0]) : undefined
+    const [id, x]: [string, Fact] = end ? [end.id, end.fact] : own.length === 1 ? [own[0].id, own[0].fact] : (dated ?? spoken ?? mine[0])
+    const said = !!end || own.length > 0 || !!dated || !!spoken
+    const role = this.roleOf(c)
+    if ((PERFECT.test(this.s.shape.slice(c.from, at)) && !dates.length) || role === 'latest') if (!this.isLatest(x)) return null
     const against = (baseId: string, base: Fact, anyOrder = false): number | null => {
       if (x.change?.from === baseId) return changeSign(x.change)
       if (x.changeFirst?.from === baseId) return changeSign(x.changeFirst)
+      // Only inside one group: History never compares across a known change of method or sample type.
+      if (base.group !== x.group || base.unit !== x.unit) return null
       const [a, b] = [numberOf(base), numberOf(x)]
-      if (a === null || b === null || base.unit !== x.unit || (!anyOrder && base.day !== null && x.day !== null && base.day > x.day)) return null
-      return Math.sign(b - a)
+      if (a === null || b === null || (!anyOrder && base.day !== null && x.day !== null && timeOf(base) > timeOf(x))) return null
+      // Closer than the shown decimals can tell: the true order may be the other way round (audit A16).
+      const step = 10 ** -Math.min(decimalsOf(base), decimalsOf(x))
+      return a !== b && Math.abs(b - a) < step * 0.999 ? null : Math.sign(b - a)
     }
-    const earlier = [...rec.facts].filter(([k, f]) => k !== id && f.test === test && f.day !== null && x.day !== null && f.day <= x.day).sort((a, b) => (a[1].day! < b[1].day! ? 1 : -1))
+    const others = [...rec.facts].filter(([k, f]) => k !== id && f.test === test && f.day !== null)
+    const earlier = others.filter(([, f]) => x.day !== null && timeOf(f) <= timeOf(x)).sort((a, b) => (timeOf(a[1]) < timeOf(b[1]) ? 1 : -1))
     for (const b of this.baselines(at)) {
       const value = b.tokens.find((t) => t.kind === 'value' && t.fact.test === test)
       if (value) return against(value.id, value.fact, b.type === 'than')
       if (b.dates.length) {
-        const base = (b.type === 'than' ? [...rec.facts].filter(([k, f]) => k !== id && f.test === test && f.day !== null) : earlier).find(([, f]) => b.dates.some((p) => fitsDay(p, f.day!)))
+        const base = (b.type === 'than' ? others : earlier).find(([, f]) => b.dates.some((p) => fitsDay(p, f.day!)))
         return base ? against(...base, b.type === 'than') : null
       }
       if (FIRST.test(b.said)) {
         const base = earlier.findLast(([, f]) => this.isFirst(f))
         return base ? against(...base) : null
       }
+      if (PREVIOUS_IN_COMPARISON.test(b.said)) return x.change ? changeSign(x.change) : null
+      return null
     }
-    const change = over ? (x.changeFirst ?? x.change) : (x.change ?? x.changeFirst)
-    if (over && rec.directions.get(test)?.size === 1) return [...rec.directions.get(test)!][0]
-    if (change) return changeSign(change)
-    const oldest = newest.at(-1)!
-    return oldest[0] !== id && oldest[1].day !== x.day ? against(...oldest) : null
+    // Undated, it is said of how things stand: the newest result, or the one of this report.
+    if (!said && !over && mine.length < 2 && !this.isLatest(x) && !rec.isAnchor(x)) return null
+    const oldest = mine.at(-1)!
+    const pair = oldest[0] !== id && timeOf(oldest[1]) !== timeOf(x) ? against(...oldest) : undefined
+    if (pair === null) return null
+    if (over) return x.changeFirst ? changeSign(x.changeFirst) : (pair ?? (x.change ? changeSign(x.change) : undefined))
+    // Two results cited: the sentence is about those two. One: about the one before it.
+    if (pair !== undefined) return pair
+    const change = x.change ?? x.changeFirst
+    return change ? changeSign(change) : undefined
   }
 
-  /** A status in words is true of the result it is said of. */
-  private statuses(): boolean {
-    const { shape, rec } = this.s
-    for (const { side, m } of this.claims) {
-      const at = m.index
-      const pre = shape.slice(0, at)
-      const post = shape.slice(at + m[0].length)
-      // "Below the limit" of an upper limit says inside, not low: only a placeholder can say it safely.
-      const lowerLimit = /lower\s+limit/i.test(m[0])
-      if (/limit/i.test(m[0]) && ((side === 'low' && !lowerLimit) || (side === 'high' && lowerLimit))) return false
-      const named = this.subject(at)
-      const base = this.citedOf(named)
-      if (base.length === 0 || !named.every((tests) => base.some((f) => tests.has(f.test)))) return false
-      const c = this.clauseAt(at)
-      const negated = NEGATED.test(pre)
-      const tests = [...new Set(base.map((f) => f.test))]
-      const latestToo = !!c && isMain(c) && LATEST.test(c.said)
-      const counts = tests.map((t) => rec.counts.get(t)?.sides[side] ?? new Set<number>())
-      const counted = CLAIM_COUNT_AFTER.exec(post) ?? CLAIM_COUNT_BEFORE.exec(pre)
-      const twice = /^\s*more than once\b/i.test(post)
-      if (twice || counted) {
-        if (twice && !counts.every((s) => s.size > 0 && (negated ? Math.max(...s) <= 1 : Math.max(...s) >= 2))) return false
-        if (!twice && counted && (negated || !counts.some((s) => s.has(Number(counted[1]))))) return false
-        // "...on 3 of 5 reports, including the latest": the latest too.
-        if (latestToo && !tests.every((t) => this.latestOf(t).length > 0 && this.latestOf(t).every((f) => claimHolds(side, negated, f.status)))) return false
-        if (!negated && c && c.tokens.some((t) => t.kind === 'value' && tests.includes(t.fact.test) && !claimHolds(side, false, t.fact.status))) return false
-        continue
+  /** "Within usual day-to-day variation": HealthLine's own verdict on that change. */
+  private variations(): boolean {
+    const { shape, rec, tokens, cited } = this.s
+    for (const m of shape.matchAll(VARIATION)) {
+      const beyond = m[2] !== undefined
+      const { from } = this.unitAt(m.index)
+      const negated = this.negated(from, m.index)
+      const base = this.citedOf(this.subject(m.index))
+      if (!base.length) return false
+      for (const test of this.testsOf(base)) {
+        // The two results compared: those of the change stated, else the ones cited, else the newest and the one before.
+        const token = tokens.filter((t) => t.at < m.index && t.fact.test === test && (t.kind === 'change' || t.kind === 'change_from_first')).pop()
+        const mine = [...cited].filter(([, f]) => f.test === test).sort((a, b) => (timeOf(a[1]) < timeOf(b[1]) ? -1 : 1))
+        const [id, x] = token ? [token.id, token.fact] : mine.at(-1)!
+        const from = token ? (token.kind === 'change' ? x.change : x.changeFirst)?.from : mine.length === 2 ? mine[0][0] : mine.length === 1 ? x.change?.from : undefined
+        const change = [x.change, x.changeFirst].find((c) => c?.from !== undefined && c.from === from)
+        const verdict = from === undefined ? undefined : (change?.beyond ?? (rec.beyond.has(`${from}>${id}`) ? true : undefined))
+        if (verdict !== (beyond !== negated)) return false
       }
-      // "...after earlier in-range results": all the earlier ones HealthLine holds.
-      if (new RegExp(`\\b(?:earlier|previous|prior)\\s+(?:(?:\\p{L}+|${N}+)\\s+){0,2}$`, 'iu').test(pre)) {
-        const last = base.map((f) => f.day ?? '').sort().at(-1)!
-        const old = [...rec.facts.values()].filter((f) => tests.includes(f.test) && f.day !== null && f.day < last && f.status !== null)
-        if (!old.length || !old.every((f) => claimHolds(side, negated, f.status))) return false
-        continue
-      }
-      if (EVERY_BEFORE.test(shape.slice(c?.from ?? 0, at)) || EVERY_AFTER.test(post)) {
-        const every = [...rec.facts.values()].filter((f) => tests.includes(f.test))
-        if (tests.some((t) => rec.partial.has(t) || rec.latestDay(t) === null) || !every.every((f) => claimHolds(side, negated, f.status))) return false
-        continue
-      }
-      const about = c ? this.aboutOf(c, base, at) : base
-      if (about.length === 0 || !named.every((n) => about.some((f) => n.has(f.test)))) return false
-      if (/flagged/i.test(m[0]) && !negated && about.every((f) => f.flag)) continue
-      if (/\bpartly\s+$/i.test(pre) && about.every((f) => f.status === `partly ${side}`)) continue
-      if (!about.every((f) => claimHolds(side, negated, f.status))) return false
+      this.mark(m.index, m.index + m[0].length)
     }
     return true
   }
 
+  /** A status in words is true of the result it is said of, and as often as the sentence says. */
+  private statuses(): boolean {
+    const { shape, rec } = this.s
+    for (const claim of this.claims) {
+      const { side, at, end, fact } = claim
+      const c = this.clauseAt(at)
+      if (!c) return false
+      const unit = this.unitAt(at)
+      const post = shape.slice(end, unit.to)
+      // "Below the limit" of an upper limit says inside, not low: only a placeholder can say it safely.
+      const lowerLimit = /lower\s+limit/i.test(claim.words)
+      if (/limit/i.test(claim.words) && ((side === 'low' && !lowerLimit) || (side === 'high' && lowerLimit))) return false
+      const allTests = /\b(?:no|none of (?:your|the|these)|all (?:of )?(?:your|the))\s+(tests?|results?)\b(?![^.;]{0,20}\u00a4)/i.exec(shape.slice(c.from, at))
+      const named = fact ? [new Set([fact.test])] : this.subjectAround(at, end)
+      // "Your results were all normal", with no test named, speaks of every test.
+      const allResults = !named.length && !c.tokens.length && !c.dates.length && /\b(?:results|tests|values|levels|readings|everything)\b/i.test(c.said) && !/\bthese\b/i.test(c.said)
+      const base = fact ? [fact] : (allTests || allResults) && !named.length ? [...rec.facts.values()] : this.citedOf(named)
+      if (base.length === 0 || !named.every((tests) => base.some((f) => tests.has(f.test)))) return false
+      const tests = this.testsOf(base)
+      const holds = (f: Fact, negated: boolean): boolean => (fact && !side ? f.status === fact.status : side !== null && claimHolds(side, negated, f.status))
+      this.mark(at, end)
+
+      const window = this.windowOf(c)
+      const counted = this.countOf(claim, unit, tests, window)
+      if (counted !== null) {
+        if (!counted) return false
+        const negated = this.negated(c.from, at)
+        // "...on 3 of 5 reports, including the latest": the latest too.
+        const latestToo = isMain(c) && LATEST.test(c.said)
+        if (negated && !/^\s*more than once\b/i.test(post)) return false
+        if (latestToo && !negated && !tests.every((t) => this.latestOf(t).length > 0 && this.latestOf(t).every((f) => holds(f, false)))) return false
+        const spoken = [...c.tokens.filter((t) => t.kind === 'value' && tests.includes(t.fact.test)).map((t) => t.fact), ...(!latestToo && c.dates.some((p) => p.d !== undefined) ? base.filter((f) => allFit(c.dates, f.day)) : [])]
+        if (!negated && !spoken.every((f) => holds(f, false))) return false
+        continue
+      }
+
+      const negated = fact ? false : this.negated(c.from, at)
+      const quantified = this.quantifier(claim, c, unit.to, tests.length > 1 || named.length > 1)
+      if (quantified === 'bad') return false
+      // "Has been high since 2 May 2025", "stayed within the range", "above it since...": said of every result there.
+      const pre = shape.slice(c.from, at)
+      const since = this.unitOf(c.unit).some((x) => x.type === 'since' && !this.moves.some((m) => this.clauseAt(m.at)?.unit === c.unit) && !x.titled)
+      const stayed = STAYED.test(pre)
+      const moved = this.moves.some((m) => this.clauseAt(m.at)?.unit === c.unit) || this.unitOf(c.unit).some((x) => x.tokens.some((t) => t.kind === 'change' || t.kind === 'change_from_first'))
+      if (quantified === 'every' || since || (stayed && !moved) || ((allTests || allResults) && !named.length)) {
+        const list = [...rec.facts.values()].filter((f) => tests.includes(f.test) && (!window || window(f)))
+        const whole = (t: string): boolean => (!rec.partial.has(t) || (rec.runs.has(t) && !/\b(?:always|never|none|no|any)\b/i.test(pre))) && rec.latestTime(t) !== null
+        if (!tests.every((t) => whole(t) && list.some((f) => f.test === t)) || !list.every((f) => holds(f, negated))) return false
+        continue
+      }
+      // "...after earlier in-range results": all the earlier ones HealthLine holds.
+      if (!fact && new RegExp(`\\b(?:earlier|previous|prior)\\s+(?:(?:\\p{L}+|${N}+)\\s+){0,2}$`, 'iu').test(pre)) {
+        const last = base.map(timeOf).sort().at(-1)!
+        const old = [...rec.facts.values()].filter((f) => tests.includes(f.test) && f.day !== null && timeOf(f) < last && f.status !== null)
+        if (tests.some((t) => rec.partial.has(t) && !rec.unusual.has(t)) || !old.length || !old.every((f) => holds(f, negated))) return false
+        this.markAll(/\b(?:earlier|previous|prior)\b/i, c.from, at)
+        continue
+      }
+      const about = fact ? base : this.aboutOf(c, base, at)
+      if (about.length === 0 || !named.every((n) => about.some((f) => n.has(f.test)))) return false
+      if (!fact) {
+        const partly = /\bpartly\s+$/i.exec(pre)
+        if (partly && about.every((f) => f.status === `partly ${side}`)) this.mark(c.from + partly.index, at)
+        else if (!(/flagged/i.test(claim.words) && !negated && about.every((f) => f.flag)) && !about.every((f) => holds(f, negated))) return false
+      }
+      // "Is still high", "stayed in range" after a change: the result before it as well.
+      const still = STILL.exec(pre)
+      if (still || stayed) {
+        if (!about.every((f) => {
+          const old = this.before(f)
+          return !!old && holds(old, negated)
+        })) return false
+        if (still) this.mark(c.from + still.index, c.from + still.index + still[1].length)
+      }
+    }
+    return true
+  }
+
+  /** How often a status is said to hold, when the sentence says so: true when HealthLine counted the same. */
+  private countOf(claim: Claim, unit: { from: number; to: number }, tests: string[], window: ((f: Fact) => boolean) | null): boolean | null {
+    const { shape, rec } = this.s
+    const { side, at, end } = claim
+    const post = shape.slice(end, unit.to)
+    const pre = shape.slice(unit.from, at)
+    const often = /^\s*more than once\b/i.exec(post)
+    const c = this.clauseAt(at)!
+    if (often) {
+      this.mark(end, end + often[0].length)
+      const negated = NEGATION.test(shape.slice(c.from, at))
+      if (negated) this.markAll(/\b(?:no|none)\b/i, c.from, at)
+      return side !== null && !window && tests.every((t) => {
+        const n = [...(rec.counts.get(t)?.sides[side] ?? [])]
+        return n.length > 0 && (negated ? Math.max(...n) <= 1 : Math.max(...n) >= 2)
+      })
+    }
+    const once = ONCE_AFTER.exec(post)
+    if (once) {
+      this.mark(end, end + once[0].length)
+      return side !== null && tests.every((t) => this.countIs(/once/i.test(once[1]) ? 1 : 2, t, side, 'times', window))
+    }
+    const before = COUNT_EARLIER.exec(pre)
+    if (before) {
+      this.mark(unit.from + before.index, at)
+      return tests.every((t) => {
+        const x = this.newestCited(t)
+        const old = this.factsOf(t).filter((f) => timeOf(f) < timeOf(x))
+        return side !== null && old.length === numberOfWord(before[1]) && old.every((f) => claimHolds(side, false, f.status))
+      })
+    }
+    const isCount = (m: RegExpExecArray | null): boolean => !!m && !/^one$/i.test(m[2]) && (m[3] !== undefined || m[4] !== undefined || m[5] !== undefined || /\bof them\b/i.test(m[0]))
+    const after = COUNT_AFTER.exec(post)
+    const m = isCount(after) ? after! : COUNT_BEFORE.exec(pre)
+    if (!m || (m !== after && !isCount(m))) return null
+    const from = m === after ? end + m.index : unit.from + m.index
+    this.mark(from, from + m[0].length)
+    const n = numberOfWord(m[2])
+    const noun = m[4] ?? ''
+    const row = m[5] !== undefined || /\bconsecutive\b/i.test(m[0])
+    if (side === null || !tests.length) return false
+    return tests.every((t) => {
+      if (row) return !window && !!rec.streaks.get(t)?.[side].has(n)
+      if (m[3] !== undefined && !this.countIs(numberOfWord(m[3]), t, null, noun, window)) return false
+      if (m[1] !== undefined && m[3] === undefined && !this.countIs(n, t, null, noun, window) && !this.stretchOf(t, (s) => s.results === n)) return false
+      return this.countIs(n, t, side, noun, window)
+    })
+  }
+
+  /** "Always", "none of", "both", "on every report" near a status. every: of all the test's results. list: of the
+   *  tests or results the sentence lists. */
+  private quantifier(claim: Claim, c: Clause, unitEnd: number, listed: boolean): 'every' | 'list' | 'bad' | null {
+    const { shape, names, cited } = this.s
+    const from = c.to - c.said.length < c.from ? Math.max(c.to - c.said.length, this.unitAt(c.from).from) : c.from
+    const pre = shape.slice(from, claim.at)
+    const m = [...pre.matchAll(/\b(always|never|none|no|all|every|each|any|both|neither)\b/gi)].pop()
+    const after = /^[^.;,:]{0,20}?\b(every|each|all|any|both)\b/i.exec(shape.slice(claim.end, unitEnd))
+    if (!m && !after) return null
+    const word = (m ?? after!)[1].toLowerCase()
+    const at = m ? from + m.index : claim.end + after!.index + after![0].length - word.length
+    if (m && /[.;:]/.test(pre.slice(m.index))) return null
+    this.mark(at, at + word.length)
+    const several = c.tokens.filter((t) => t.at < claim.at && t.kind === 'value').length > 1
+    if (word === 'neither') return 'list'
+    if (word === 'both') return listed || several || cited.size === 2 ? 'list' : 'bad'
+    if (word === 'all' && m) {
+      const last = names.filter((x) => x.at >= from && x.at < claim.at).pop()
+      if ((listed && last && last.end <= at) || several || /^all\s+(?:of\s+)?(?:these|them)\b/i.test(shape.slice(at))) return 'list'
+    }
+    return 'every'
+  }
+
   private latestOf(test: string): Fact[] {
-    return [...this.s.rec.facts.values()].filter((f) => f.test === test && this.isLatest(f))
+    return this.factsOf(test).filter(this.isLatest)
   }
 
   /** The cited results a status in words is said of: the clause's own value or date, else its role, else the result
@@ -584,12 +1103,12 @@ class Binding {
     const role = this.roleOf(c)
     const [prev, next] = [this.clauses[this.clauses.indexOf(c) - 1], this.clauses[this.clauses.indexOf(c) + 1]]
     let about = base
-    const carried = [...new Set(base.map((f) => f.test))].flatMap((t) => [...(c.carry.get(t) ?? [])]).map((id) => this.s.rec.facts.get(id)!)
+    const carried = this.testsOf(base).flatMap((t) => [...(c.carry.get(t) ?? [])]).map((id) => this.s.rec.facts.get(id)!)
     if (own.length) about = own
     else if (isMain(c) && c.dates.length && !c.titled) about = base.filter((f) => allFit(c.dates, f.day))
     else if (role === 'latest') about = base.filter(this.isLatest)
     else if (role === 'first') about = base.filter(this.isFirst)
-    else if (role === 'previous') about = base.filter(this.isEarlier)
+    else if (role === 'previous') about = base.filter(this.isPrevious)
     else if (c.lead.length) about = base.filter((f) => allFit(c.lead, f.day))
     else if (carried.length) about = carried
     if (role !== 'latest' && !own.length && !c.dates.length && !c.lead.length && PRESENT.test(this.s.shape.slice(c.from, at)) && !about.every(this.isLatest)) return []
@@ -597,18 +1116,230 @@ class Binding {
       if (side && side.unit === c.unit && !side.titled && (side.type === 'after' || side.type === 'before') && side.dates.length) about = about.filter((f) => side.dates.every((p) => inOrder(side.type, p, f.day)))
     return about
   }
+
+  /** The timeline: "started", "stopped" and "taking" are true of a cited entry, on its own day. */
+  private timeline(): boolean {
+    const { shape, entries, doses } = this.s
+    if (!entries.length) return true
+    for (const c of this.clauses) {
+      const own = shape.slice(c.from, c.to)
+      const about = c.titled ? c.titles : entries
+      const started = /\b(?:started|began)\b/i.test(own)
+      const stopped = /\b(?:stopped|ended)\b/i.test(own)
+      const fits = (e: EntryFacts): boolean => {
+        const days = stopped ? (e.change === null ? e.spans.flatMap((x) => (x.to ? [x.to] : [])) : [e.day]) : [e.day]
+        return days.some((d) => d !== null && allFit(isMain(c) || c.type === 'after' || c.type === 'before' || c.type === 'since' ? c.dates : [], d))
+      }
+      if (started && !about.some((e) => (e.change === 'start' || (e.change === null && !e.medicine)) && fits(e))) return false
+      if (stopped && !about.some((e) => (e.change === 'stop' || (e.change === null && !e.medicine)) && fits(e))) return false
+      // Another date beside an entry: one of its own days.
+      if (c.titled && !started && !stopped && !c.tokens.length && !c.dates.every((p) => c.titles.some((e) => [...e.days].some((d) => fitsDay(p, d))))) return false
+      const taking = /\b(?:are|you're|is|am)\s+((?:(?:still|currently|now|also)\s+){0,2})taking\b/i.exec(own)
+      if (taking) {
+        if (!about.some((e) => e.takingNow)) return false
+        this.mark(c.from + taking.index, c.from + taking.index + taking[0].length)
+      }
+      // A dose or measurement goes with the date after it, or with the only date there is.
+      const said = doses.filter((x) => x.at >= c.from && x.at < c.to)
+      const typed = this.s.dates.filter((d) => d.at >= c.from && d.at < c.to)
+      for (const [i, x] of said.entries()) {
+        const next = typed.filter((d) => d.at > x.at && d.at < (said[i + 1]?.at ?? Infinity))
+        const near = next.length ? next.slice(0, 1) : said.length === 1 ? typed : []
+        if (!x.entries.some((e) => near.every((d) => [...e.days].some((day) => fitsDay(d.parts, day))))) return false
+      }
+    }
+    return true
+  }
+
+  /** The lab's own flag, quoted, belongs to the test it is said of. */
+  private flags(): boolean {
+    for (const { at, flag } of this.s.flags) {
+      const base = this.citedOf(this.subjectAround(at, at))
+      if (!base.length || !this.testsOf(base).every((t) => base.some((f) => f.test === t && f.flag === flag))) return false
+      const { from, to } = this.unitAt(at)
+      this.markAll(/\b(?:marked|flags?)\b/i, from, to)
+    }
+    return true
+  }
+
+  /** Every other count: how many results a test has, how many are cited, how many months apart. */
+  private counts(): boolean {
+    const { shape, names, rec, cited } = this.s
+    for (const [from, to] of this.sure) this.mark(from, to)
+    for (const m of shape.matchAll(/\b(?:(?:just|only)\s+)?(?:one|a single|1)\s+unusual(?=\s+result\b)/gi)) {
+      const tests = this.testsOf(this.citedOf(this.subject(m.index)))
+      if (!tests.length || !tests.every((t) => rec.unusual.has(t))) return false
+      this.mark(m.index, m.index + m[0].length)
+    }
+    for (const m of shape.matchAll(new RegExp(`(?<![\\p{L}\\d.,])(${NUM})`, 'giu'))) {
+      if (this.used[m.index]) continue
+      const n = numberOfWord(m[1])
+      const end = m.index + m[0].length
+      const unit = this.unitAt(m.index)
+      const post = shape.slice(end, unit.to)
+      const pre = shape.slice(unit.from, m.index)
+      const c = this.clauseAt(m.index) ?? this.unitOf(unit.no)[0]
+      if (/^one$/i.test(m[1]) && /\b(?:latest|newest|recent|previous|first|last|this|that|earlier|highest|lowest)\s+$/i.test(pre)) {
+        this.mark(m.index, end)
+        continue
+      }
+      const between = names.filter((x) => x.at >= end && x.at < unit.to && new RegExp(`^\\s+${N}*$`, 'u').test(shape.slice(end, x.end))).map((x) => x.tests)
+      const base = this.citedOf(between.length ? between : this.subjectAround(m.index, end))
+      const tests = this.testsOf(base)
+      if (!tests.length) return false
+      const month = /^[\s-]+months?\b(?:\s+apart)?/i.exec(post)
+      if (month) {
+        if (!tests.every((t) => this.monthsAre(n, t)) || (!/apart/i.test(month[0]) && !this.holdsThroughout(unit.no, tests))) return false
+        this.mark(m.index, end + month[0].length)
+        continue
+      }
+      const noun = new RegExp(`^[\\s-]+(?:(?:${N}+|lab|blood|confirmed|comparable|separate)\\s+){0,3}${COUNTED}`, 'iu').exec(post)
+      if (!noun) return false
+      // "Rose 3 times" is not a number of results.
+      if (/^time/i.test(noun[1]) && !/\b(?:tested|measured|checked|recorded)\b[^.;,]{0,20}$/i.test(pre)) return false
+      const these = /\bthese\s+(?:are\s+)?$/i.test(pre)
+      const window = c ? this.windowOf(c) : null
+      // One report holds its own results, not all of them.
+      if (/^(?:results?|tests?)/i.test(noun[1]) && /\breport\s+(?:\p{L}+\s+)?$/iu.test(pre) && !these) return false
+      const over = /\b(?:over|across|in|based on)\s+(?:the\s+|your\s+|its\s+)?$/i.test(pre)
+      if (!tests.every((t) => (these && base.filter((f) => f.test === t).length === n) || (over && this.stretchOf(t, (s) => s.results === n)) || this.countIs(n, t, null, noun[1], window))) return false
+      if (/\b(?:on|in|over|across|at|for)\s+(?:all\s+)?(?:the\s+|your\s+|its\s+)?$/i.test(pre) && !this.holdsThroughout(unit.no, tests)) return false
+      this.markAll(/\b(?:all|only)\s+(?=(?:(?:of|the|your|its|these)\s+)*$)/i, unit.from, m.index)
+      this.mark(m.index, end + noun[0].length)
+    }
+    return cited.size > 0 || !names.length
+  }
+
+  /** "Over 5 results, your LDL was high", "for 13 months": a status said without its own value, date or role is said of
+   *  every result. */
+  private holdsThroughout(unit: number, tests: string[]): boolean {
+    return this.claims.every((x) => {
+      const c = this.clauseAt(x.at)
+      if (!c || c.unit !== unit || c.tokens.some((t) => t.kind === 'value') || c.dates.length || this.roleOf(c)) return true
+      return tests.every((t) => (!this.s.rec.partial.has(t) || this.s.rec.runs.has(t)) && this.factsOf(t).every((f) => x.side !== null && claimHolds(x.side, false, f.status)))
+    })
+  }
+
+  /** The two ends of what a sentence says of a test: the change it states, else the two values it gives, else the
+   *  results it cites when there are two. */
+  private endsOf(test: string): [Fact, Fact] | null {
+    const { rec, tokens } = this.s
+    const change = tokens.find((t) => t.fact.test === test && (t.kind === 'change' || t.kind === 'change_from_first'))
+    const from = change && rec.facts.get((change.kind === 'change' ? change.fact.change : change.fact.changeFirst)?.from ?? '')
+    if (change) return from ? [from, change.fact] : null
+    const values = [...new Set(tokens.filter((t) => t.kind === 'value' && t.fact.test === test).map((t) => t.fact))]
+    const list = (values.length > 1 ? values : this.citedOf([new Set([test])])).sort((a, b) => (timeOf(a) < timeOf(b) ? -1 : 1))
+    return list.length > 1 ? [list[0], list.at(-1)!] : null
+  }
+
+  /** "Over 5 results and 29 months": a stretch HealthLine gave, or counted between the two results the sentence is
+   *  about, all of them comparable. */
+  private stretchOf(test: string, is: (s: { results: number; months: number }) => boolean): boolean {
+    const { rec } = this.s
+    const ends = this.endsOf(test)
+    const known = (rec.stretches.get(test) ?? []).filter((x) => !ends || !x.from || !x.to || (rec.facts.get(x.from) === ends[0] && rec.facts.get(x.to) === ends[1]))
+    if (known.some(is)) return true
+    if (!ends || !ends[0].day || !ends[1].day) return false
+    const [a, b] = ends
+    const between = this.factsOf(test).filter((f) => timeOf(f) >= timeOf(a) && timeOf(f) <= timeOf(b))
+    return is({ results: !rec.partial.has(test) && between.every((f) => f.group === a.group) ? between.length : NaN, months: monthsBetween(a.day!, b.day!) })
+  }
+
+  /** The months a sentence gives fit what it speaks of. */
+  private monthsAre(n: number, test: string): boolean {
+    return this.stretchOf(test, (s) => s.months === n) || (this.endsOf(test) === null && !!this.s.rec.counts.get(test)?.months.has(n))
+  }
+
+  /** What a clause says of its tests in words is so on these dates too. */
+  private holdsOn(c: Clause, dates: DayParts[]): boolean {
+    if (this.moves.some((m) => m.at >= c.from && m.at < c.to)) return false
+    return this.claims
+      .filter((x) => x.at >= c.from && x.at < c.to)
+      .every((x) => {
+        const names = this.subjectAround(x.at, x.end)
+        if (x.side === null || !names.length || NEGATION.test(this.s.shape.slice(c.from, x.at))) return false
+        return names.every((t) => {
+          const then = [...this.s.rec.facts.values()].filter((f) => t.has(f.test) && dates.every((p) => f.day !== null && fitsDay(p, f.day)))
+          return then.length > 0 && then.every((f) => claimHolds(x.side!, false, f.status))
+        })
+      })
+  }
+
+  /** A date said of a test, without a value beside it, is a day it was tested. */
+  private dates(): boolean {
+    const { shape, rec, cited, entries } = this.s
+    for (const [i, c] of this.clauses.entries()) {
+      // "High in 2025 and 2026": the second date is of the same claim, so it must hold there as well.
+      const prev = this.clauses[i - 1]
+      if (c.type === 'main' && prev?.unit === c.unit && new RegExp(`^(?:and|or|,)\\s*(?:(?:on|in)\\s+)?${D}[\\s.,;!?]*$`, 'iu').test(shape.slice(c.from, c.to)) && (prev.tokens.some((t) => t.kind !== 'date') || !this.holdsOn(prev, c.dates))) return false
+      if (!isMain(c) || !c.dates.length || c.titled || c.tokens.some((t) => t.kind !== 'date')) continue
+      const names = this.subject(c.to).length ? this.subject(c.to) : this.unitOf(c.unit).length ? this.subjectAround(c.from, c.from) : []
+      const day = (list: (string | null)[]): boolean => c.dates.every((p) => list.some((d) => d !== null && fitsDay(p, d)))
+      const facts = [...rec.facts.values()]
+      if (names.length ? !names.every((t) => day(facts.filter((f) => t.has(f.test)).map((f) => f.day))) : !day([...[...cited.values()].map((f) => f.day), ...entries.flatMap((e) => [...e.days])])) return false
+    }
+    return true
+  }
+
+  /** Every test named has a cited result, and is the subject of something that was checked ("...and so was your
+   *  glucose" is not). */
+  private named(): boolean {
+    const { names, tokens, shape } = this.s
+    const about = new Set<Set<string>>()
+    const add = (at: number, end: number): void => this.subjectAround(at, end).forEach((t) => about.add(t))
+    for (const t of tokens) add(t.at, t.at + 1)
+    for (const x of [...this.claims, ...this.moves]) add(x.at, x.end)
+    const taken = new Set(tokens.map((t) => t.fact.test))
+    return names.every((n) => {
+      if (!this.citedOf([n.tests]).length) return false
+      const { from, to } = this.unitAt(n.at)
+      if (this.isAsking(n.at) || /\?\s*$/.test(shape.slice(from, to))) return true
+      const claims = [...this.claims, ...this.moves].some((x) => x.at >= from && x.at < to)
+      return !claims || about.has(n.tests) || [...n.tests].some((t) => taken.has(t))
+    })
+  }
+
+  /** What is left must be plain words. */
+  private words(): boolean {
+    const { shape, entries, question } = this.s
+    // A sign left over ("%", "<", "+") is a claim too.
+    if (/[^\p{L}\p{M}\d\s\uf001-\uf008\u00a4.,;:!?'"()\u2010-\u2015\u201c\u201d-]/u.test(shape)) return false
+    const texts = new Set(entries.flatMap((e) => e.words))
+    for (const m of shape.matchAll(/[\p{L}][\p{L}']*(?:-[\p{L}']+)*|\d+/gu)) {
+      if (this.used.slice(m.index, m.index + m[0].length).every(Boolean)) continue
+      const word = m[0].toLowerCase()
+      const { from, to } = this.unitAt(m.index)
+      const known = (w: string): boolean =>
+        PLAIN.has(w) ||
+        (entries.length > 0 && (PLAIN_ENTRY.has(w) || texts.has(w))) ||
+        (this.isAsking(m.index) && ASKING.has(w)) ||
+        (question && /\?\s*$/.test(shape.slice(from, to)) && QUESTION.has(w))
+      if (known(word)) continue
+      // "in-range": its parts may have been dealt with one by one.
+      let at = m.index
+      const parts = word.split('-').every((w) => {
+        const ok = known(w) || this.used.slice(at, at + w.length).every(Boolean)
+        at += w.length + 1
+        return ok
+      })
+      if (!parts || !word.includes('-')) return false
+    }
+    return true
+  }
 }
+
+const sameTime = (a: string, b: string | null): boolean => a !== '' && b !== null && (a === b || (b.length === 10 && a.slice(0, 10) === b))
 
 const sideOf = (status: string | null): Side | null => (status === 'high' || status === 'low' || status === 'normal' ? status : null)
 
-function claimHolds(side: Side, negated: boolean, status: string | null): boolean {
+export function claimHolds(side: Side, negated: boolean, status: string | null): boolean {
   const s = sideOf(status)
   if (!s) return false
   const is = side === 'out' ? s !== 'normal' : s === side
   return negated ? !is : is
 }
 
-/** True when everything the sentence says of a result is about that one result, in the role the words give it. */
+/** True when everything the sentence says is recognised, proven, and about the result the words give it. */
 export function bindingHolds(s: Sentence): boolean {
   return new Binding(s).holds()
 }

@@ -490,6 +490,28 @@ export function isRealPastDate(value: unknown): value is string {
 }
 
 /** Every test a calculated value is worked out from. */
+/** True when saved AI text names a result or report that no longer exists. */
+function hasGone(saved: string, present: ReadonlySet<string>): boolean {
+  return (saved.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) ?? []).some((id) => !present.has(id))
+}
+
+/** The part of a saved request for doctor questions that belongs to the given questions (finding key: text), without
+ *  the time of the deleted report. Null when it can't be told apart. */
+function partOf(o: Row, questions: Map<string, string>, deletedAt: string): { text: string; input: string; evidence: string } | null {
+  try {
+    type Item = { key?: string; latestResultAt?: string | null }
+    const input = JSON.parse(String(o.input_json)) as { findings?: Item[] } | null
+    const evidence = JSON.parse(String(o.evidence_json)) as Item[]
+    if (!Array.isArray(input?.findings) || !Array.isArray(evidence)) return null
+    const mine = (x: Item): boolean => typeof x.key === 'string' && questions.has(x.key)
+    const findings = input.findings.filter(mine).map((f) => (f.latestResultAt === deletedAt ? { ...f, latestResultAt: null } : f))
+    if (!findings.length) return null
+    return { text: [...questions.values()].join('\n'), input: JSON.stringify({ ...input, findings }), evidence: JSON.stringify(evidence.filter(mine)) }
+  } catch {
+    return null
+  }
+}
+
 const DERIVED_INPUTS = new Set(DERIVED.flatMap((d) => d.variants.flatMap((v) => v.inputs.map((i) => i.testId))))
 
 /** Which of two reports was issued later, by the printed report date and, on one day, the printed time; 0 = can't tell. */
@@ -1230,7 +1252,9 @@ export class Store {
       if (!r) return
       if (r.status === 'confirmed') this.reopenLeftOut([resultId], r.reportId)
       this.calculationsMayChange(r.reportId, r)
-      if (r.status === 'confirmed') this.deleteAiDraftsUsing(r.profileId, [resultId])
+      // Whatever its status now: a row that Retry put back to pending was in the records when the AI wrote about it. A
+      // calculated value is known by its report.
+      this.deleteAiDraftsUsing(r.profileId, [resultId, ...(r.testId && DERIVED_INPUTS.has(r.testId) ? [r.reportId] : [])])
       this.db.prepare('DELETE FROM results WHERE id = ?').run(resultId)
       if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
     })
@@ -1456,27 +1480,45 @@ export class Store {
   }
 
   /** Every saved AI output (summaries of other reports, reviews, questions, Ask answers) that was built on this
-   *  report's results goes with it, so neither HealthLine nor later backups keep the values (audit A60). */
+   *  report's results goes with it, so neither HealthLine nor later backups keep the values (audit A60). Rows of the
+   *  report that were removed before are no longer listed here: outputs without report ids (reviews, questions) that
+   *  hold a result which is gone go too. Doctor questions about other findings keep their part of a shared output. */
   private deleteAiOutputsUsing(report: StoredReport): void {
-    this.deleteAiDraftsUsing(report.profileId, [report.id, ...this.listReportResults(report.id).map((r) => r.id)])
     const ids = [report.id, ...(this.db.prepare('SELECT id FROM results WHERE report_id = ?').all(report.id) as Row[]).map((r) => String(r.id))]
+    const present = this.presentIds(report.profileId)
+    const uses = (saved: string): boolean => ids.some((id) => saved.includes(id)) || (!saved.includes('"reportId"') && hasGone(saved, present))
+    this.deleteAiDraftsUsing(report.profileId, ids)
     const outputs = this.db.prepare('SELECT id, report_id, text, input_json, evidence_json FROM ai_outputs WHERE profile_id = ?').all(report.profileId) as Row[]
     const del = this.db.prepare('DELETE FROM ai_outputs WHERE id = ?')
     for (const o of outputs) {
-      const saved = `${String(o.input_json)}\n${String(o.evidence_json)}\n${String(o.text)}`
-      if (o.report_id === report.id || ids.some((id) => saved.includes(id))) del.run(String(o.id))
+      if (o.report_id !== report.id && !uses(`${String(o.input_json)}\n${String(o.evidence_json)}\n${String(o.text)}`)) continue
+      const left = this.db.prepare("SELECT finding_key, text FROM doctor_questions WHERE ai_output_id = ? AND source = 'ai'").all(String(o.id)) as Row[]
+      const kept = left.length ? partOf(o, new Map(left.map((q) => [String(q.finding_key), String(q.text)])), report.collectedAt) : null
+      if (kept && !uses(`${kept.input}\n${kept.evidence}`)) this.db.prepare('UPDATE ai_outputs SET text = ?, input_json = ?, evidence_json = ? WHERE id = ?').run(kept.text, kept.input, kept.evidence, String(o.id))
+      else del.run(String(o.id))
     }
     const key = `${report.profileId}\u0000deleted reports`
     this.aiVersions.set(key, (this.aiVersions.get(key) ?? 0) + 1)
   }
 
-  /** Doctor questions the AI drafted from these results, or whose AI output is already gone with an earlier deletion,
-   *  still hold their values: they go too. Questions the person wrote or edited stay (audit A60). */
+  /** Doctor questions the AI drafted from these results still hold their values: they go too. Each is matched to its own
+   *  finding (its key names the results), never to the other questions written in the same request. One whose results
+   *  are already gone, or that has neither a finding nor an output to match, goes as well. Questions the person wrote
+   *  or edited stay (audit A60). */
   private deleteAiDraftsUsing(profileId: string, ids: string[]): void {
     const drafts = this.db
-      .prepare("SELECT q.id, o.input_json || o.evidence_json AS saved FROM doctor_questions q LEFT JOIN ai_outputs o ON o.id = q.ai_output_id WHERE q.profile_id = ? AND q.source = 'ai'")
+      .prepare("SELECT q.id, q.finding_key, o.input_json || o.evidence_json AS saved FROM doctor_questions q LEFT JOIN ai_outputs o ON o.id = q.ai_output_id WHERE q.profile_id = ? AND q.source = 'ai'")
       .all(profileId) as Row[]
-    for (const d of drafts) if (d.saved === null || ids.some((id) => String(d.saved).includes(id))) this.removeQuestion(String(d.id))
+    const present = this.presentIds(profileId)
+    for (const d of drafts) {
+      const own = str(d.finding_key) ?? str(d.saved)
+      if (own === null || ids.some((id) => own.includes(id)) || (d.finding_key !== null && hasGone(own, present))) this.removeQuestion(String(d.id))
+    }
+  }
+
+  /** The ids of every result and report the profile has now. */
+  private presentIds(profileId: string): Set<string> {
+    return new Set((this.db.prepare('SELECT id FROM results WHERE profile_id = ? UNION SELECT id FROM reports WHERE profile_id = ?').all(profileId, profileId) as Row[]).map((r) => String(r.id)))
   }
 
   /** Newest outputs of a kind first (Stage 5: Ask my records history). */

@@ -1,8 +1,9 @@
 // The fixed instructions and the answer shape for "Explain this report". Changing either raises PROMPT_VERSION.
 // 4: values, units, ranges, statuses and changes are placeholders that HealthLine fills in (audit A18).
+// 5: the wording HealthLine can check (result-tokens.ts PLACEHOLDER_RULES).
 import { PLACEHOLDER_RULES } from './result-tokens'
 
-export const PROMPT_VERSION = 4
+export const PROMPT_VERSION = 5
 
 export const SUMMARY_SYSTEM_PROMPT = `You write a short plain-language summary of one blood test report for the person it belongs to.
 The user message is JSON prepared by the HealthLine app. It holds only results the person has confirmed, values the app has already calculated, and the person's age and sex.

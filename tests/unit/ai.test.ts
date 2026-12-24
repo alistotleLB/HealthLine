@@ -657,6 +657,8 @@ describe('summary: each fact stays with its own result', () => {
     const input = JSON.parse(store.latestAiOutput(s.profile.id, 'report_summary', s.r2)!.inputJson)
     store.saveAiOutput({ profileId: s.profile.id, reportId: s.r2, kind: 'report_summary', text: 'LDL is normal.', model: 'm', input: { ...input, version: 3 }, evidence: [], createdAt: '2099-01-01T00:00:00Z' })
     expect(await ai.latestSummary(s.profile.id, s.r2)).toMatchObject({ text: 'LDL is normal.', outdated: true })
+    // Latest says the same (third review round, Astra and Sol 21).
+    expect(buildLatest(store, s.profile.id)).toMatchObject({ view: { aiSummary: { text: 'LDL is normal.', outdated: true } } })
   })
 
   it('keeps every ordinary sentence the stand-in model writes, for each demo report', async () => {
