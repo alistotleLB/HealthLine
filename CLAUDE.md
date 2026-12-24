@@ -15,6 +15,7 @@ Read `PROJECT.md` first (state, decisions, design direction). Requirements: `BUI
 - Only confirmed results feed charts, calculations and AI. Reported text is never altered; corrections are stored beside it.
 - The language model never does arithmetic or supplies conversion factors.
 - No better-sqlite3 or other native modules: no C++ tools on this PC.
+- While working, run only the checks a change affects: `npx vitest run <test file or part of its name>` (seconds), and after `npm run build` `npx playwright test <file>` or `-g "<name>"`. Don't use `vitest related` for shared files such as `src/core/sample.ts`: it pulls in the slow import and OCR tests (almost 6 minutes). The full `npm test` runs once at the end of the round.
 - Synthetic data only. Tests set HEALTHLINE_DATA_DIR to a folder under `.test-data/`.
 - No system dialogs (`alert`, `confirm`, `dialog.showMessageBox`); the app's own dialogs only.
 - Version lives only in package.json.
