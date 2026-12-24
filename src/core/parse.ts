@@ -148,6 +148,24 @@ export function rangeMisreadBy140(text: string | null, saved: { low: number | nu
   return now && old && old.low === saved.low && old.high === saved.high && (now.low !== old.low || now.high !== old.high) ? now : null
 }
 
+/**
+ * A saved number and range whose report turns out to write decimals another way (`now`) than it was read with (`was`:
+ * true for commas, false for points, null for unknown): what they are read as now ("1,250" is 1.25, not 1250). Null for
+ * each that stays, or that was not exactly that old reading.
+ */
+export function rereadAs(
+  saved: { reportedText: string; value: number | null; refText: string | null; refLow: number | null; refHigh: number | null },
+  was: boolean | null,
+  now: boolean
+): { value: ParsedNumber | null; ref: ParsedRange | null } {
+  const [before, after] = [parseNumber(saved.reportedText, { decimalComma: was }), parseNumber(saved.reportedText, { decimalComma: now })]
+  const [old, range] = [parseRange(saved.refText ?? '', { decimalComma: was }), parseRange(saved.refText ?? '', { decimalComma: now })]
+  return {
+    value: saved.value !== null && before?.value === saved.value && after !== null && after.value !== saved.value ? after : null,
+    ref: old && range && old.low === saved.refLow && old.high === saved.refHigh && (range.low !== old.low || range.high !== old.high) ? range : null
+  }
+}
+
 /** A printed number that is thousands or a decimal, on a report whose style is unknown: "1,250", "248.000" (audit A5). */
 export function unclearPrintedNumber(text: string | null | undefined, decimalComma: boolean | null | undefined): boolean {
   return (decimalComma ?? null) === null && /(?<![\d.,])[1-9]\d{0,2}[.,]\d{3}(?![\d.,]*\d)/.test(text ?? '')

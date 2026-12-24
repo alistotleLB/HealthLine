@@ -2,6 +2,7 @@
 // Page and table readers are small fakes; everything after them is the real import, Review and store.
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { PNG } from 'pngjs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { decimalStyleOf, parseDate, parseNumber } from '../../src/core/parse'
 import { ocrCheck } from '../../src/main/ai/ocr-check'
@@ -11,7 +12,7 @@ import { CATALOGUE } from '../../src/main/db/catalogue'
 import { Store } from '../../src/main/db/store'
 import { checkReadRows, matchBySample } from '../../src/main/extract'
 import type { PageReading, TextItem } from '../../src/main/extract/page'
-import type { ExtractedReport, ExtractedRow } from '../../src/main/extract/types'
+import { ExtractError, type ExtractedReport, type ExtractedRow } from '../../src/main/extract/types'
 import { aiFirstReport, detailsOf } from '../../src/main/services/airead'
 import { holdReason, isClearRow } from '../../src/main/services/autoadd'
 import { anyImportRunning, dismissBatch, unfinishedBatches } from '../../src/main/services/batch'
@@ -461,7 +462,7 @@ describe('second review: whose report, which day, which version', () => {
     const id = await recovered(mayasPage)
     correctRow(store, { resultId: rowOf(id, 'TSH').resultId, field: 'value', value: '2.2' })
     expect(rowOf(id, 'TSH').issues.map((i) => i.message).join(' ')).toMatch(/printed for Maya Khalil/)
-    expect(() => confirmReport(store, id, {})).toThrow(/needs checking/)
+    expect(() => confirmReport(store, id, {})).toThrow(/needs? checking/)
     acceptRows(store, id, [rowOf(id, 'TSH').resultId])
     expect(confirmReport(store, id, {})).toEqual({ confirmed: 1 })
   })
@@ -880,6 +881,9 @@ describe('third review: samples', () => {
     expect(await get('b.pdf', row({ section: 'Urinalysis' }), 'ferritin', true)).toMatchObject({ testId: null, aiSuggested: null, issues: [asked] })
     expect(await get('c.pdf', row({ specimen: 'Serum', issues: [] }), 'ferritin')).toMatchObject({ testId: 'ferritin', aiSuggested: 'ferritin' })
     expect(await get('d.pdf', row({ reportedName: 'Creat', specimen: 'Urine' }), 'urine-creatinine')).toMatchObject({ testId: 'urine-creatinine' })
+    // A heading that names blood says as much as a printed sample (round 4).
+    expect(await get('e.pdf', row({ reportedName: 'Creat', section: 'Clinical Chemistry' }), 'urine-creatinine')).toMatchObject({ testId: null, aiSuggested: null })
+    expect(await get('f.pdf', row({ reportedName: 'Creat', section: 'Clinical Chemistry' }), 'creatinine')).toMatchObject({ testId: 'creatinine' })
   })
 
   it('R3-14: a waiting row the AI only suggested a test for still counts as every test it may be', async () => {
@@ -1071,5 +1075,215 @@ describe('third review: decimals', () => {
     confirmReport(store, id, {})
     store.seedCatalogue(CATALOGUE)
     expect(store.listReportsWithWaitingRows(rami.id)).toEqual([])
+  })
+})
+
+// ---------- fourth review (24 December 2026) ----------
+
+describe('fourth review: samples and pages', () => {
+  const day = (iso: string, printed = iso) => ({ printed, iso, candidates: [] })
+  const CREATININE: FakeRow = { reportedName: 'Creatinine', reportedText: '1.0', unit: 'mg/dL', testId: 'creatinine' }
+  const add = (id: string): void => {
+    acceptAll(id)
+    confirmReport(store, id, {})
+  }
+  const MAYA = [{ page: 2, name: 'Maya Khalil', dateOfBirth: day('1990-01-01') }]
+
+  it('R4-1: a plain "URINE" heading or sample line found by Retry reopens a creatinine already added', async () => {
+    for (const found of [{ section: 'URINE' }, { section: 'Specimen: Urine' }, { specimen: 'Urine' }] as Partial<ExtractedRow>[]) {
+      const bad = new Set([2])
+      const deps = pagedReader((pages) => report([{ ...CREATININE, ...(pages.includes(2) ? found : {}) }, { ...TSH, page: 2 }], { pageCount: 2 }), 2, bad)
+      const [o] = await importFiles(store, rami.id, [file('plain.pdf')], deps)
+      const id = (o as { reportId: string }).reportId
+      add(id)
+      bad.clear()
+      await retryBatch(store, getReview(store, id).retryBatchId!, deps)
+      expect(rowOf(id, 'Creatinine'), JSON.stringify(found)).toMatchObject({ added: false, accepted: false, testId: 'urine-creatinine' })
+      expect(store.confirmedResults(rami.id, 'creatinine')).toEqual([])
+      deleteReport(store, id)
+    }
+  })
+
+  it('R4-2: a page of another day never lends its sample to a line added by hand', async () => {
+    const lines = (n: number): TextItem[] => (n === 2 ? [item('Urinalysis', 50, 200, 100)] : [item('Creatinine', 50, 250, 900), item('1.0', 400, 450, 900), item('mg/dL', 500, 560, 900)])
+    const deps = pagedReader(() => report([FERRITIN, { ...TSH, page: 2 }], { pageCount: 2, pageCollected: [{ page: 2, collected: day('2024-01-09') }] }), 2, new Set(), undefined, lines)
+    const [o] = await importFiles(store, rami.id, [file('lend.pdf')], deps)
+    const id = (o as { reportId: string }).reportId
+    answerUnread(store, id, getReview(store, id).unreadLines.find((l) => /Creatinine/.test(l.text))!.id, 'add')
+    expect(rowOf(id, 'Creatinine').testId).toBe('creatinine')
+  })
+
+  it("R4-3: on a scan without a table, another person's page says nothing about the report", async () => {
+    const original = await confirmed('first.pdf', report([FERRITIN], { accession: 'N-9' }))
+    const at = (str: string, x: number, y: number) => item(str, x, x + 9 * str.length, y)
+    const lines = (n: number): TextItem[] =>
+      n === 1
+        ? [at('Cedar Test Lab', 50, 40), at('Patient: Rami Haddad', 50, 80), at('Accession: N-9', 50, 110), at('Collected: 2025-03-01', 50, 140), at('Zinc 5.4 mg/L', 50, 900)]
+        : [at('Cedar Test Lab', 50, 40), at('AMENDED REPORT', 50, 60), at('Patient: Maya Khalil', 50, 80), at('Copper 7.4 mg/L', 50, 900)]
+    const deps = pagedReader(() => { throw new ExtractError('no table', 'failed') }, 2, new Set(), undefined, lines)
+    const [o] = await importFiles(store, rami.id, [file('loose.pdf')], deps)
+    const id = (o as { reportId: string }).reportId
+    expect(store.getReport(id)).toMatchObject({ accession: 'N-9', supersedesReportId: null, extract: { amended: false } })
+    expect(store.getReport(original)!.status).toBe('confirmed')
+  })
+
+  it("R4-4: the lab's date order also tells the pages apart", async () => {
+    const either = (printed: string, ...candidates: string[]) => ({ printed, iso: null, candidates })
+    const one = either('02/01/2025', '2025-01-02', '2025-02-01')
+    const two = either('01/02/2025', '2025-02-01', '2025-01-02')
+    const pages = { collected: one, pageCollected: [{ page: 1, collected: one }, { page: 2, collected: two }] }
+    const id = await importText('swap.pdf', report([FERRITIN, { ...TSH, page: 2 }], { pageCount: 2, ...pages }))
+    answerDate(store, id, 'collectedAt', '2025-01-02')
+    expect(rowOf(id, 'TSH').issues.map((i) => i.kind)).toEqual(['other_page'])
+    expect(rowOf(id, 'Ferritin').issues).toEqual([])
+    // Known from an earlier report of the lab: asked at the import too.
+    const again = await importText('swap2.pdf', report([FERRITIN, { ...TSH, page: 2 }], { accession: 'S-2', pageCount: 2, ...pages }))
+    expect(store.getReport(again)!.collectedAt).toMatch(/^2025-01-02/)
+    expect(rowOf(again, 'TSH').issues.map((i) => i.kind)).toEqual(['other_page'])
+    expect(rowOf(again, 'Ferritin').issues).toEqual([])
+  })
+
+  it('R4-5: a date only the AI could read on a later page is compared too', async () => {
+    const at = (str: string, x: number, y: number): TextItem => item(str, x, x + 9 * str.length, y)
+    const page = (n: number, name: string, value: string, date: string | null): PageReading => ({
+      page: n, source: 'ocr', width: 1000, height: 1400,
+      items: [...(date ? [at(`Collected: ${date}`, 50, 100)] : []), at('Test', 100, 300), at('Result', 400, 300), at('Unit', 560, 300), at(name, 100, 360), at(value, 400, 360), at('ng/mL', 560, 360)]
+    })
+    const pages = [page(1, 'Ferritin', '88', '2025-01-01'), page(2, 'Vitamin D', '31', null)]
+    const answers = [['Ferritin', '88', '2025-01-01'], ['Vitamin D', '31', '2025-02-03']]
+    const provider = {
+      kind: 'anthropic', model: 'fake', status: async () => ({ state: 'ready', provider: 'anthropic', model: 'fake' }),
+      generate: async () => {
+        const [label, value, collected] = answers.shift()!
+        return { kind: 'ok', model: 'fake', json: { details: { lab_name: null, collected, reported: null }, rows: [{ section: null, label, label_alt: null, value, unit: 'ng/mL', reference: null, flag: null, column: 'current', previous_date: null, row_box: [100, 250, 700, 280], value_box: [400, 255, 420, 273] }] } }
+      }
+    } as unknown as AiModelProvider
+    const png = PNG.sync.write(new PNG({ width: 1000, height: 1400 }))
+    const doc = { kind: 'scan-pdf' as const, pageCount: 2, pages, images: new Map(pages.map((p) => [p.page, new Uint8Array(png)])), failedPages: [] }
+    const ext = (await aiFirstReport(doc, detailsOf(pages, { catalogue: CATALOGUE }), { catalogue: CATALOGUE }, { provider, identity: { names: [], birthDates: [] } } as unknown as Parameters<typeof aiFirstReport>[3]))!
+    expect(ext.pageCollected?.map((p) => [p.page, p.collected.iso?.slice(0, 10)])).toEqual([[1, '2025-01-01'], [2, '2025-02-03']])
+  })
+})
+
+describe('fourth review: whose report it is', () => {
+  const warning = async (profile: Profile, name: string, dob: string | null = null) => {
+    const patient = { name, dateOfBirth: dob ? { printed: dob, iso: dob, candidates: [] } : null, sex: null }
+    const [o] = await importFiles(store, profile.id, [file(`${profile.id}-${name}-${dob}.pdf`)], { extract: async () => report([FERRITIN], { patient }) })
+    return getReview(store, (o as { reportId: string }).reportId).patientWarning
+  }
+  it("R4-6: a printed middle initial counts for the profile it fits better, never for a relative's", async () => {
+    const alex = store.createProfile({ name: 'Alex Smith', dateOfBirth: '1960-05-01', sex: 'male' })
+    store.createProfile({ name: 'Alex John Smith', dateOfBirth: '1990-05-01', sex: 'male' })
+    store.createProfile({ name: 'Karim Smith', dateOfBirth: '1935-05-01', sex: 'male' })
+    expect(await warning(alex, 'Alex J. Smith')).toMatch(/fits Alex John Smith's profile better/)
+    expect(await warning(alex, 'Alex K. Smith')).toBeNull() // the father's initial, printed on every report
+    expect(await warning(alex, 'Alex J. Smith', '1960-05-01')).toBeNull()
+  })
+  it('R4-7: a report that leaves out "Jr" but prints his birth date is his', async () => {
+    const son = store.createProfile({ name: 'Alex Test Jr', dateOfBirth: '1990-05-01', sex: 'male' })
+    expect(await warning(son, 'Alex Test', '1990-05-01')).toBeNull()
+    expect(await warning(son, 'Alex Test')).toMatch(/may not be/)
+  })
+})
+
+describe('fourth review: numbers', () => {
+  const provider: AiModelProvider = { kind: 'anthropic', model: 'fake', status: async () => ({ state: 'ready', provider: 'anthropic', model: 'fake' }), generate: async () => { throw new Error('not called') } }
+  const page = (n: number, source: 'ocr' | 'text', rows: [string, string, string, string][]): PageReading => ({
+    page: n, source, width: 1000, height: 1400,
+    items: [
+      item('Test', 100, 160, 300), item('Result', 400, 470, 300), item('Unit', 560, 610, 300), item('Reference range', 720, 880, 300),
+      ...rows.flatMap(([a, b, c, d], i) => [item(a, 100, 260, 360 + i * 40), item(b, 400, 460, 360 + i * 40), item(c, 560, 620, 360 + i * 40), item(d, 720, 860, 360 + i * 40)])
+    ]
+  })
+  it('R4-8: the printed-text pages of a mixed PDF count for the decimal style, and are held to it', async () => {
+    const pages = [page(1, 'text', [['Hemoglobin', '13,1', 'g/dL', '12,0 - 16,0'], ['Ferritin', '1,250', 'ng/mL', '']]), page(2, 'ocr', [['Potassium', '4.2', 'mmol/L', '3.5 - 5.1'], ['Zinc', '1,250', 'mg/L', '']])]
+    const doc = { kind: 'scan-pdf' as const, pageCount: 2, pages, images: new Map([[2, new Uint8Array()]]), failedPages: [] }
+    const ext = (await aiFirstReport(doc, { ...detailsOf(pages, { catalogue: CATALOGUE }) }, { catalogue: CATALOGUE }, { provider, standIn: true, identity: { names: [], birthDates: [] } } as unknown as Parameters<typeof aiFirstReport>[3]))!
+    expect(ext.decimalComma).toBeNull()
+    for (const n of ['Zinc', 'Ferritin']) expect(ext.rows.find((r) => r.reportedName === n)!.issues.map((i) => i.kind), n).toContain('missing_decimal')
+  })
+
+  it('R4-9: Retry asks about the value and the range of one row, each on its own', async () => {
+    const rows: FakeRow[] = [{ ...FERRITIN, reportedText: '1,250', value: 1250, decimals: 0, refText: '1,000 - 2,000', refLow: 1000, refHigh: 2000 }, { ...TSH, page: 2, reportedText: '2,1', value: 2.1, refText: null }]
+    for (const was of [false, null]) {
+      const bad = new Set([2])
+      const deps = pagedReader((pages) => report(rows, { pageCount: 2, decimalComma: pages.includes(2) ? (was === null ? true : null) : was }), 2, bad)
+      const [o] = await importFiles(store, rami.id, [file('both.pdf')], deps)
+      const id = (o as { reportId: string }).reportId
+      acceptAll(id)
+      confirmReport(store, id, {})
+      bad.clear()
+      await retryBatch(store, getReview(store, id).retryBatchId!, deps)
+      expect(rowOf(id, 'Ferritin').issues.map((i) => i.field).sort(), String(was)).toEqual(['ref', 'value'])
+      correctRow(store, { resultId: rowOf(id, 'Ferritin').resultId, field: 'value', value: '1.25' })
+      expect(rowOf(id, 'Ferritin').issues.map((i) => i.field)).toEqual(['ref'])
+      expect(() => confirmReport(store, id, {})).toThrow(/needs? checking/)
+      deleteReport(store, id)
+    }
+  })
+
+  const legacyRows: FakeRow[] = [{ ...TSH, reportedText: '0.125', value: 125, decimals: 0 }]
+  it('R4-10: a report that comes back when its amendment is deleted is checked before it counts', async () => {
+    const original = await confirmed('old.pdf', report(legacyRows, { accession: 'L-1', decimalComma: true }))
+    const amended = await confirmed('new.pdf', report([{ ...TSH, reportedText: '0,130', value: 0.13, decimals: 3 }], { accession: 'L-1', amended: true, decimalComma: true }))
+    expect(store.getReport(original)!.status).toBe('superseded')
+    store.seedCatalogue(CATALOGUE)
+    deleteReport(store, amended)
+    expect(store.confirmedResults(rami.id, 'tsh')).toEqual([])
+    expect(rowOf(original, 'TSH')).toMatchObject({ added: false, measure: { value: 0.125 } })
+  })
+
+  it('R4-11: "1,250" that 1.4.0 read as 1250 beside "0,125" is read again, and nothing else is', async () => {
+    const rows: FakeRow[] = [
+      { ...TSH, reportedText: '0,125', value: 0.125, decimals: 3, refText: null },
+      { ...FERRITIN, reportedText: '1,250', value: 1250, decimals: 0 },
+      { ...FERRITIN, reportedName: 'Range', reportedText: '5', value: 5, refText: '1,000 - 2,000', refLow: 1000, refHigh: 2000 }
+    ]
+    const id = await confirmed('three.pdf', report(rows, { decimalComma: null }))
+    const plain = await confirmed('none.pdf', report([{ ...FERRITIN, reportedText: '1,250', value: 1250, decimals: 0 }], { accession: 'P-1', decimalComma: null, collected: { printed: '2024-03-01', iso: '2024-03-01', candidates: [] } }))
+    store.seedCatalogue(CATALOGUE)
+    expect(rowOf(id, 'Ferritin')).toMatchObject({ added: false, measure: { value: 1.25 } })
+    expect(rowOf(id, 'Range')).toMatchObject({ added: false, ref: { low: 1, high: 2 } })
+    expect(rowOf(id, 'TSH').added).toBe(true)
+    expect(rowOf(plain, 'Ferritin').added).toBe(true)
+    acceptAll(id)
+    confirmReport(store, id, {})
+    store.seedCatalogue(CATALOGUE)
+    expect(store.listReportsWithWaitingRows(rami.id)).toEqual([])
+  })
+})
+
+describe('fourth review: the scan check', () => {
+  const line = (...parts: [string, number][]): PageReading => ({ page: 1, source: 'ocr', width: 1000, height: 1000, items: [item('Creatinine', 50, 160), ...parts.map(([t, x]) => item(t, x, x + 9 * t.length))] })
+  const check = (value: string, unit: string, ...parts: [string, number][]) => ocrCheck({ ...vision('Creatinine', value, unit), valueBox: [300, 500, 340, 520] }, line(...parts), { decimalComma: false })
+
+  it("R4-12: the unit of the result before it is not this result's", () => {
+    expect(check('1.0', 'umol/L', ['88', 180], ['umol/L', 210], ['1.0', 310], ['mg/dL', 380]).loose).toBe(true)
+    expect(check('1.0', 'mg/dL', ['88', 180], ['umol/L', 210], ['1.0', 310], ['mg/dL', 380]).loose).toBe(false)
+    // A unit column printed before the results still counts.
+    expect(check('1.0', 'mg/dL', ['mg/dL', 210], ['1.0', 310], ['0.7 - 1.3', 420]).loose).toBe(false)
+    expect(check('1.0', 'mg/dL', ['mg/dL', 210], ['1.0', 310], ['H', 380], ['88', 420], ['umol/L', 460]).loose).toBe(false)
+  })
+  it('R4-13: a flag between the result and its power of ten hides nothing', () => {
+    for (const flag of ['H', 'L', 'HH', '(H)', '*', '\u2191', 'High']) {
+      expect(check('6.1', '/uL', ['6.1', 310], [flag, 360], ['10\u00b3', 420], ['/uL', 480]).loose, flag).toBe(true)
+      expect(check('6.1', '10^3/uL', ['6.1', 310], [flag, 360], ['10^3/uL', 420]).loose, flag).toBe(false)
+    }
+  })
+  it('R4-14: a range of counts read as separate words is not one number', () => {
+    const far = (...parts: [string, number][]) => ocrCheck({ ...vision('Pus cells', '4', '/HPF'), valueBox: [300, 500, 312, 520] }, line(...parts), { decimalComma: false })
+    expect(far(['4', 300], ['\u2013', 330], ['8', 350], ['/HPF', 400]).loose).toBe(true)
+    expect(far(['4', 300], ['-8', 330], ['/HPF', 400]).loose).toBe(true)
+    expect(far(['4', 300], ['/HPF', 340], ['0', 420], ['-', 440], ['5', 460]).loose).toBe(false)
+  })
+  it('R4-15: a doubt about the unit is asked about the unit, not the value', async () => {
+    const pages: PageReading[] = [{ page: 1, source: 'ocr', width: 1000, height: 1400, items: [
+      item('Test', 100, 160, 300), item('Result', 400, 470, 300), item('Unit', 560, 610, 300),
+      item('Creatinine', 100, 260, 360), item('1.0', 400, 430, 360), item('mg/dL', 560, 620, 360), item('88', 720, 740, 360), item('umol/L', 760, 820, 360)
+    ] }]
+    const provider = { kind: 'anthropic', model: 'fake', status: async () => ({ state: 'ready', provider: 'anthropic', model: 'fake' }), generate: async () => ({ kind: 'ok', model: 'fake', json: { details: { lab_name: null, collected: null, reported: null }, rows: [{ section: null, label: 'Creatinine', label_alt: null, value: '1.0', unit: 'umol/L', reference: null, flag: null, column: 'current', previous_date: null, row_box: [100, 358, 900, 382], value_box: [400, 360, 430, 380] }] } }) } as unknown as AiModelProvider
+    const doc = { kind: 'scan-pdf' as const, pageCount: 1, pages, images: new Map([[1, new Uint8Array(PNG.sync.write(new PNG({ width: 1000, height: 1400 })))]]), failedPages: [] }
+    const ext = (await aiFirstReport(doc, detailsOf(pages, { catalogue: CATALOGUE }), { catalogue: CATALOGUE }, { provider, identity: { names: [], birthDates: [] } } as unknown as Parameters<typeof aiFirstReport>[3]))!
+    expect(ext.rows[0].issues.filter((i) => i.kind === 'low_confidence').map((i) => i.field)).toEqual(['unit'])
   })
 })

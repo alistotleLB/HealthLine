@@ -1317,7 +1317,7 @@ export function fastingNoteOf(allText: string): boolean | null {
  * "1,250" or "248.000" on a report where nothing shows whether it writes decimals with a comma or a point: the value may
  * be 1,000 times off either way, so it is always asked about (audit A5).
  */
-function unclearNumberIssues(r: Pick<ExtractedRow, 'reportedText' | 'refText' | 'value'>, decimalComma: boolean | null | undefined): ReviewIssue[] {
+export function unclearNumberIssues(r: Pick<ExtractedRow, 'reportedText' | 'refText' | 'value'>, decimalComma: boolean | null | undefined): ReviewIssue[] {
   const out: ReviewIssue[] = []
   if (r.value !== null && unclearPrintedNumber(r.reportedText, decimalComma))
     out.push(issueFor('value', 'missing_decimal', 'meaning', `"${r.reportedText}" can be read as thousands or as a decimal, and nothing else on the report settles it. Check the value.`))
@@ -1691,7 +1691,7 @@ function headersHaveLine(hs: TableHeader[], li: number): boolean {
   return hs.some((h) => h.lineIndex === li)
 }
 
-function dedupeIssues(issues: ReviewIssue[]): ReviewIssue[] {
+export function dedupeIssues(issues: ReviewIssue[]): ReviewIssue[] {
   const seen = new Set<string>()
   return issues.filter((i) => {
     const k = `${i.field}:${i.kind}`

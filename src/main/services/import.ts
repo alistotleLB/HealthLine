@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { closeLab } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
-import { decimalEvidence, parseNumber, parseRange, readPrintedTime, unclearPrintedNumber } from '../../core/parse'
+import { decimalEvidence, parseNumber, readPrintedTime, rereadAs, unclearPrintedNumber } from '../../core/parse'
 import { samePerson } from '../../core/patient'
 import { reportSamplesOf, type ReportSamples } from '../../core/sample'
 import { normaliseUnit } from '../../core/units'
@@ -26,7 +26,7 @@ import { autoAdd } from './autoadd'
 import { batchProgress, isRunning, markRunning, needsRetry } from './batch'
 import { findDuplicates } from './duplicates'
 import { joinItems, toLines } from '../extract/layout'
-import { otherPeople, otherProfiles, pageQuestions, pagesOfOtherDays, recheckPageDates, refreshNote, rematchSamples, storedPageDates } from './review'
+import { daysInOrder, otherPeople, otherProfiles, pageQuestions, pagesOfOtherDays, recheckPageDates, refreshNote, rematchSamples, storedPageDates } from './review'
 import { refreshUnread, setLinesUnchecked } from './unread'
 
 const NOT_A_REPORT = 'HealthLine reads lab reports saved as PDF, JPG, PNG or HEIC files, and this file is none of these.'
@@ -427,11 +427,14 @@ function noTableMessage(kind: ExtractedReport['kind']): string {
  * the page, so every printed line holding a number is offered as an unread line to add or dismiss (N-014).
  * Null when no such line exists (nothing to offer): the import then fails with a plain sentence.
  */
-async function noTableReport(doc: ReadDocumentResult): Promise<ExtractedReport | null> {
+async function noTableReport(store: Store, doc: ReadDocumentResult): Promise<ExtractedReport | null> {
   if (!doc.pages.some((p) => p.source === 'ocr')) return null
   const { readReportDetails } = await import('../extract')
   const { unreadLines } = await import('../extract/unread')
-  const ext: ExtractedReport = { ...readReportDetails(doc.pages), kind: doc.kind, pageCount: doc.pageCount, noTable: true }
+  // What pages of another person or day print says nothing about this report (audit A9), here too.
+  const { ext: all, foreign } = lookAt(store, null, { ...readReportDetails(doc.pages), kind: doc.kind, pageCount: doc.pageCount, noTable: true }, new Set())
+  const own = doc.pages.filter((p) => !foreign.has(p.page))
+  const ext = foreign.size && own.length ? ownFacts(all, readReportDetails(own), foreign) : all
   return unreadLines(doc.pages, { rows: [], labName: ext.labName, labLocation: ext.labLocation, accession: ext.accession, patient: ext.patient }).length ? ext : null
 }
 
@@ -494,7 +497,7 @@ async function readAndSave(ctx: Ctx, idx: number, bytes: Uint8Array): Promise<Im
       } catch (err) {
         // No results table on a scan or photo: import it with its number-holding lines to add or dismiss.
         if (!(err instanceof ExtractError) || err.kind !== 'failed') throw err
-        const bare = await noTableReport(doc)
+        const bare = await noTableReport(store, doc)
         if (!bare) throw new ExtractError(noTableMessage(doc.kind), 'failed')
         ext = bare
       }
@@ -646,8 +649,10 @@ function foreignPages(store: Store, report: StoredReport | null, ext: ExtractedR
     const profile = report.status === 'confirmed' ? store.getProfile(report.profileId) : null
     if (profile) for (const p of otherPeople(profile, extract, otherProfiles(store, profile.id))) out.add(p.page)
   } else {
-    const own = daysOf(ext.collected)
-    for (const p of storedPageDates(ext)) if (own.length > 0 && p.days.length > 0 && !p.days.some((d) => own.includes(d))) out.add(p.page)
+    // The lab's earlier reports can say which number of "01/02/2025" is the day.
+    const format = ext.layoutKey ? store.getLabLayout(ext.layoutKey)?.dateFormat : null
+    const own = daysInOrder(ext.collected?.printed ?? '', daysOf(ext.collected), format)
+    for (const p of storedPageDates(ext)) if (own.length > 0 && p.days.length > 0 && !daysInOrder(p.printed, p.days, format).some((d) => own.includes(d))) out.add(p.page)
   }
   // Whose the report is: the patient known from its first reading, else the first one printed.
   const known = report?.extract?.printedPatient
@@ -722,12 +727,12 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
   if (!report) throw new Error('That report is no longer in HealthLine.')
   if (report.status === 'superseded') return finishImported(ctx, f.idx, f.fileName, reportId, [], false)
   // What the pages read now say about the report itself: only when one of them is its own.
-  const learn = (ext: ExtractedReport, foreign: Set<number>, merge: () => void, sections?: Map<string, string | null>): void => {
+  const learn = (ext: ExtractedReport, foreign: Set<number>, merge: () => void, printedOf?: Parameters<typeof rematchSamples>[3]): void => {
     const ownText = textOf(all.filter((p) => !foreign.has(p.page)))
     const news = [...fresh].some((n) => !foreign.has(n))
     const changed = savePageFacts(store, reportId, ext)
     if (news) {
-      rematchSamples(store, reportId, ownText, sections)
+      rematchSamples(store, reportId, ownText, printedOf)
       rereadDecimals(store, reportId, ext, foreign)
     }
     merge()
@@ -787,14 +792,14 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
     // (which matches rows by position) lines up. Rows the reading no longer has (e.g. added by the AI) go last.
     const used = new Set<ExtractedRow>()
     let tail = current.reduce((m, r) => Math.max(m, r.position + 1), 0)
-    const sections = new Map<string, string | null>()
+    const printedOf = new Map<string, { section: string | null; specimen: string | null }>()
     for (const r of store.listReportResults(reportId)) {
       const m = current.find(
         (x) => !used.has(x) && x.box !== null && !fresh.has(x.box.page) && x.box.page === r.page && x.reportedName === r.reportedName && x.reportedText === r.reportedText
       )
       if (m) {
         used.add(m)
-        sections.set(r.id, m.section)
+        printedOf.set(r.id, { section: m.section, specimen: m.specimen ?? null })
       }
       const position = m ? m.position : tail++
       if (position !== r.position) store.setResultPosition(r.id, position)
@@ -809,7 +814,7 @@ async function retryPages(ctx: Ctx, f: BatchFileRow, reportId: string, bytes: Ui
         setLinesUnchecked(store, reportId, true, fresh)
         store.updateBatchFile(ctx.batchId, f.idx, { failedPages: still })
       },
-      sections
+      printedOf
     )
   })
   refreshUnread(store, reportId, ext, fresh) // N-014
@@ -852,38 +857,37 @@ function rereadDecimals(store: Store, reportId: string, ext: ExtractedReport, fo
     for (const r of saved) {
       const typed = corrected.get(r.id) ?? new Set<string>()
       const value = r.value !== null && !typed.has('value') && unclearPrintedNumber(r.reportedText, null)
-      if (!value && (typed.has('refText') || !unclearPrintedNumber(r.refText, null))) continue
+      const ref = !typed.has('refText') && unclearPrintedNumber(r.refText, null)
+      if (!value && !ref) continue
       const readings = [false, true].map((c) => parseNumber(r.reportedText, { decimalComma: c })?.value)
-      const message = value
-        ? `Another page writes decimals the other way, so "${r.reportedText}" can be ${Math.max(...readings.map(Number))} or ${Math.min(...readings.map(Number))}. Check it against the page.`
-        : `Another page writes decimals the other way, so the range "${r.refText}" can be read as thousands or as decimals. Check it against the page.`
-      store.rereadNumbers(
-        r.id,
-        { value: r.value, comparator: r.comparator, valueDecimals: r.valueDecimals, refLow: r.refLow, refHigh: r.refHigh },
-        { field: value ? 'value' : 'ref', kind: 'missing_decimal', severity: 'meaning', message }
-      )
+      store.rereadNumbers(r.id, { value: r.value, comparator: r.comparator, valueDecimals: r.valueDecimals, refLow: r.refLow, refHigh: r.refHigh }, [
+        ...(value ? [decimalIssue('value', `Another page writes decimals the other way, so "${r.reportedText}" can be ${Math.max(...readings.map(Number))} or ${Math.min(...readings.map(Number))}.`)] : []),
+        ...(ref ? [decimalIssue('ref', `Another page writes decimals the other way, so the range "${r.refText}" can be read as thousands or as decimals.`)] : [])
+      ])
     }
     return
   }
   if (decimalComma === null) return
   for (const r of saved) {
     const typed = corrected.get(r.id) ?? new Set<string>()
-    const before = parseNumber(r.reportedText, { decimalComma: was })
-    const after = parseNumber(r.reportedText, { decimalComma })
-    const value = r.value !== null && !typed.has('value') && before?.value === r.value && after !== null && after.value !== r.value ? after : null
-    const [low, high] = [parseRange(r.refText ?? '', { decimalComma: was }), parseRange(r.refText ?? '', { decimalComma })]
-    const ref = !typed.has('refText') && low && high && low.low === r.refLow && low.high === r.refHigh && (high.low !== r.refLow || high.high !== r.refHigh) ? high : null
+    const now = rereadAs(r, was, decimalComma)
+    const value = typed.has('value') ? null : now.value
+    const ref = typed.has('refText') ? null : now.ref
     if (!value && !ref) continue
-    const message = value
-      ? `Another page shows this report writes decimals with a ${decimalComma ? 'comma' : 'point'}, so "${r.reportedText}" is now read as ${value.value}, not ${r.value}. Check it against the page.`
-      : `Another page shows this report writes decimals with a ${decimalComma ? 'comma' : 'point'}, so the range "${r.refText}" is now read differently. Check it against the page.`
+    const why = `Another page shows this report writes decimals with a ${decimalComma ? 'comma' : 'point'}, so`
     store.rereadNumbers(
       r.id,
       { value: value ? value.value : r.value, comparator: r.comparator, valueDecimals: value ? value.decimals : r.valueDecimals, refLow: ref ? ref.low : r.refLow, refHigh: ref ? ref.high : r.refHigh },
-      { field: value ? 'value' : 'ref', kind: 'missing_decimal', severity: 'meaning', message }
+      [
+        ...(value ? [decimalIssue('value', `${why} "${r.reportedText}" is now read as ${value.value}, not ${r.value}.`)] : []),
+        ...(ref ? [decimalIssue('ref', `${why} the range "${r.refText}" is now read differently.`)] : [])
+      ]
     )
   }
 }
+
+/** A question about how the decimals of a row's value, or of its range, are read. */
+const decimalIssue = (field: 'value' | 'ref', why: string): ReviewIssue => ({ field, kind: 'missing_decimal', severity: 'meaning', message: `${why} Check it against the page.` })
 
 /**
  * A header page recovered by Retry: report facts the first reading lacked (patient, lab, accession, dates) are

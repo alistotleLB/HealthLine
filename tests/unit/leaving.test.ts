@@ -133,6 +133,21 @@ describe('closing the window (audit A22)', () => {
     expect(win.force).toHaveBeenCalledOnce()
   })
 
+  it('a page loaded again is asked afresh, never closed for what the old one did not answer (round 4)', () => {
+    const { win, guard } = setup()
+    guard.unsaved(true)
+    guard.closing()
+    vi.advanceTimersByTime(STUCK_MS + 1000)
+    guard.listen(false) // the page loads again
+    guard.unsaved(false)
+    guard.listen(true)
+    guard.unsaved(true)
+    expect(guard.closing()).toBe(false)
+    vi.advanceTimersByTime(100)
+    expect(win.force).not.toHaveBeenCalled()
+    expect(win.ask).toHaveBeenCalledTimes(2)
+  })
+
   it('a page whose work was saved or that is gone closes as before (round 3)', () => {
     const { win, guard } = setup()
     guard.unsaved(true)

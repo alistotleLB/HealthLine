@@ -13,7 +13,7 @@ import { joinItems, toLines } from '../extract/layout'
 import type { ExtractedReport } from '../extract/types'
 import { unreadLines, type Cover } from '../extract/unread'
 import { pageReadings } from './pages'
-import { getReview, missingUnitIssue, pageQuestions, recheckPageDates, refreshNote } from './review'
+import { getReview, missingUnitIssue, pageQuestions, pagesOfOthers, recheckPageDates, refreshNote } from './review'
 
 /** Lines found again keep their id and answer: same page and the same text, or a box over the same place. */
 function sameLine(a: Pick<StoredUnreadLine, 'page' | 'box' | 'text'>, b: Pick<StoredUnreadLine, 'page' | 'box' | 'text'>): boolean {
@@ -136,10 +136,13 @@ function unitOnLine(rest: string): string | null {
 /**
  * Which test an unread line names, by the same rules as a row that was read: the heading above it, the samples the
  * whole report names and the unit on the line. A report that names urine, semen or stool beside blood, with no
- * heading above the line to say which, is always asked about: never filed as a blood test on a guess.
+ * heading above the line to say which, is always asked about: never filed as a blood test on a guess. Pages of another
+ * person or day say nothing about it; a line on such a page goes by that page alone.
  */
 function matchLine(store: Store, report: StoredReport, line: StoredUnreadLine, name: string, rest: string, tests: TestDef[]): Pick<MatchResult, 'testId' | 'candidates'> {
-  const printed = pageReadings(store, report.id).flatMap((p) => toLines(p).map((l) => ({ page: p.page, y: l.yc / p.height, text: joinItems(l.items) })))
+  const others = pagesOfOthers(store, report)
+  const mine = (page: number): boolean => (others.has(line.page) ? page === line.page : !others.has(page))
+  const printed = pageReadings(store, report.id).filter((p) => mine(p.page)).flatMap((p) => toLines(p).map((l) => ({ page: p.page, y: l.yc / p.height, text: joinItems(l.items) })))
   const samples = reportSamplesOf(printed.map((l) => l.text).join('\n'))
   const heading = printed
     .filter((l) => (l.page < line.page || (l.page === line.page && l.y < line.box.y)) && !/\d/.test(l.text) && !isQualitativeWord(l.text.split(/\s+/).pop() ?? ''))

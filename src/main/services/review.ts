@@ -6,7 +6,7 @@ import { fmtValue } from '../../core/format'
 import { isQualitativeWord, readTypedNumber, readTypedRange } from '../../core/parse'
 import { isPerFieldUnit, readInterval } from '../../core/interval'
 import { canLearnLabAlias, matchTest, unitContradictsTwin } from '../../core/match'
-import { reportSamplesOf, sampleContradicts, sampleKindOf, sampleOfTest, sampleQuestion } from '../../core/sample'
+import { reportSamplesOf, sampleContradicts, sampleKindOf, sampleNamedBy, sampleOfTest, sampleQuestion } from '../../core/sample'
 import { nameFits, namesMatch, nameTokens, rivalProfile, samePerson, type PrintedPerson } from '../../core/patient'
 import { checkPlausibility } from '../../core/plausibility'
 import { aiTestOpen, hasNoValue, needsChecking, waitingNote, waitingRows } from '../../core/review-rules'
@@ -35,7 +35,7 @@ import { deleteWithFiles } from './documents'
 import { supersedesView, amendQuestionOf, dropWrongLinks, recheckAmendLinks } from './amend'
 import { retryBatchOf, stillReading } from './batch'
 import { duplicateBlocker, findDuplicates } from './duplicates'
-import { formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
+import { dateWithFormat, formatOfAnswer, langOf, pendingNote, withPrintedTime } from './import'
 import { detailsOf } from './airead'
 import { listPages, pageImagePaths, pageReadings } from './pages'
 import { printedDecimals } from './latest'
@@ -210,7 +210,7 @@ export function patientWarning(profile: Profile, extract: ReportExtract | null, 
 // Pages of another person or another day (audit A9)
 // ---------------------------------------------------------------------------
 
-type PageFacts = Pick<StoredReport, 'id' | 'profileId' | 'status' | 'collectedAt' | 'extract'>
+type PageFacts = Pick<StoredReport, 'id' | 'profileId' | 'status' | 'collectedAt' | 'layoutKey' | 'extract'>
 
 const PAGE_DATE = /^Page \d+ prints another collection date \(/
 
@@ -226,6 +226,12 @@ export function storedPageDates(ext: Pick<ExtractedReport, 'pageCollected'>): No
   return (ext.pageCollected ?? []).map((p) => ({ page: p.page, printed: p.collected.printed, days: [...new Set((p.collected.iso ? [p.collected.iso] : p.collected.candidates).map((d) => d.slice(0, 10)))] }))
 }
 
+/** The days a printed date can be, once it is known whether its report writes the day or the month first. */
+export function daysInOrder(printed: string, days: string[], format: 'dmy' | 'mdy' | null | undefined): string[] {
+  const day = format && days.length > 1 ? dateWithFormat(printed, format) : null
+  return day && days.includes(day) ? [day] : days
+}
+
 /** Pages that print a collection date which can't be this report's, with the date as printed. */
 export function pagesOfOtherDays(store: Store, report: PageFacts): Map<number, string> {
   const q = store.listDateQuestions(report.id).find((x) => x.field === 'collectedAt')
@@ -235,7 +241,17 @@ export function pagesOfOtherDays(store: Store, report: PageFacts): Map<number, s
   // The date he was asked about (of two readings, the page reader's comes first): whatever he answered, a page that
   // prints the same text is no other day's.
   const asked = (printed: string): boolean => !!q && (q.printed === printed || q.printed.startsWith(`${printed} / `))
-  return new Map(pageDatesOf(store, report).filter((p) => p.days.length > 0 && !p.days.some((d) => own.includes(d)) && !asked(p.printed)).map((p) => [p.page, p.printed]))
+  // "01/02/2025" on a page is one day once his answer, or the lab's earlier reports, say which number is the day.
+  const format = (q?.answer && !q.options.some((o) => o.printed) ? formatOfAnswer(q.printed, q.answer) : null) ?? (report.layoutKey ? store.getLabLayout(report.layoutKey)?.dateFormat : null)
+  const others = pageDatesOf(store, report).filter((p) => p.days.length > 0 && !daysInOrder(p.printed, p.days, format).some((d) => own.includes(d)) && !asked(p.printed))
+  return new Map(others.map((p) => [p.page, p.printed]))
+}
+
+/** Every page of a report that is another day's or another person's: what it prints says nothing about this report. */
+export function pagesOfOthers(store: Store, report: PageFacts): Set<number> {
+  const profile = store.getProfile(report.profileId)
+  const people = profile ? otherPeople(profile, report.extract, otherProfiles(store, profile.id)) : []
+  return new Set([...pagesOfOtherDays(store, report).keys(), ...people.map((p) => p.page)])
 }
 
 /**
@@ -682,28 +698,36 @@ export function correctRow(store: Store, input: unknown): ReviewView {
 
 /**
  * After Retry read a missing page: rows saved before it were matched without what that page prints. When the whole
- * report names a urine, semen or stool sample, their blood tests are matched again as if every page had been read at
- * once, so a urine creatinine never stays a blood one. Tests Ali chose himself, and rows that print a blood sample of
+ * report names a urine, semen or stool sample, or a row turns out to stand under a heading or beside a sample that does
+ * ("URINE"), their blood tests are matched again as if every page had been read at once, so a urine creatinine never stays a blood one. Tests Ali chose himself, and rows that print a blood sample of
  * their own, are left alone. A row that changes is no longer accepted, and one already in the records leaves them until
- * it is checked. `sectionOf` gives a row's heading from a new reading of the whole report, when there is one.
+ * it is checked. `printedOf` gives a row's heading and sample from a new reading of the whole report, when there is one.
  */
-export function rematchSamples(store: Store, reportId: string, pageText: string, sectionOf: Map<string, string | null> = new Map()): void {
+export function rematchSamples(store: Store, reportId: string, pageText: string, printedOf: Map<string, { section: string | null; specimen: string | null }> = new Map()): void {
   const report = store.getReport(reportId)
   const samples = reportSamplesOf(pageText)
-  if (!report || samples.named.length === 0) return
+  if (!report) return
   const tests = store.listTests()
   for (const r of store.listReportResults(reportId)) {
     const test = tests.find((t) => t.id === r.testId)
-    if (!test || sampleOfTest(test.specimen) !== 'blood' || sampleKindOf(r.specimen) === 'blood') continue
-    if (store.listCorrections(r.id).some((c) => c.field === 'testId')) continue
-    const section = sectionOf.get(r.id) ?? r.review?.section ?? null
+    const corrected = store.listCorrections(r.id).map((c) => c.field)
+    const now = printedOf.get(r.id)
+    const newSpecimen = r.specimen === null && !corrected.includes('specimen') ? (now?.specimen ?? null) : null
+    if (newSpecimen) store.setPrintedSpecimen(r.id, newSpecimen)
+    const specimen = r.specimen ?? newSpecimen
+    if (!test || sampleOfTest(test.specimen) !== 'blood' || sampleKindOf(specimen) === 'blood') continue
+    if (corrected.includes('testId')) continue
+    // The row's own new sign: a sample printed for it, else a heading that names one.
+    const section = sampleNamedBy(newSpecimen) ? newSpecimen : (now?.section ?? r.review?.section ?? null)
+    const sample = samples.named[0] ?? (section !== (r.review?.section ?? null) ? sampleNamedBy(section) : null)
+    if (!sample) continue
     const found = matchTest(r.reportedName, tests, store.listLabAliases(), { labName: report.labName, unit: r.review?.printedUnit ?? r.unit, fasting: report.fasting, section, report: samples })
     if (found.testId === r.testId) continue
     const settled = r.accepted || r.status === 'confirmed'
     store.reopenResult(r.id)
     if (settled && r.review?.aiSuggested === r.testId) {
       // Ali accepted the AI's suggestion: his choice stays, but this page was not there when he made it, so he is asked.
-      const ask: ReviewIssue = { field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${samples.named[0]} test. Check that ${test.name} is right.` }
+      const ask: ReviewIssue = { field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${sample} test. Check that ${test.name} is right.` }
       store.setReviewIssues(r.id, [...(r.review.issues ?? []), ask])
       store.setAccepted(reportId, [r.id], false)
       continue
@@ -717,7 +741,7 @@ export function rematchSamples(store: Store, reportId: string, pageText: string,
     // A row already accepted is never changed without asking (audit A31).
     const asked: ReviewIssue[] =
       settled && ![...kept, ...fresh].some((i) => i.field === 'test')
-        ? [{ field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${samples.named[0]} test, so this row is no longer read as ${test.name}. Check the test.` }]
+        ? [{ field: 'test', kind: 'unknown_test', severity: 'check', message: `Another page says this report is a ${sample} test, so this row is no longer read as ${test.name}. Check the test.` }]
         : []
     store.setReviewIssues(r.id, [...kept, ...fresh, ...asked])
   }

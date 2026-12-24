@@ -646,6 +646,56 @@ describe('amended reports, unusual orders (audit of 1.4.0)', () => {
     expect(status(older)).toBe('pending_review')
   })
 
+  it('round 4: a link 1.4.0 made to a report whose lab nobody could read is asked about', () => {
+    const o = make()
+    store.confirmReport(o)
+    const a = make({ labName: 'Unknown lab', amended: true, supersedes: o, value: 81 })
+    settle(a)
+    expect(() => confirmReport(store, a, {})).toThrow(/another version/)
+    expect(link(a)).toBeNull()
+    expect(getReview(store, a).amendQuestion).toMatchObject({ reportId: o })
+    answerAmendQuestion(store, a, true)
+    confirmReport(store, a, {})
+    expect([o, a].map(status)).toEqual(['superseded', 'confirmed'])
+  })
+
+  it('round 4: a question about an amendment that is deleted goes on about the version that comes back', () => {
+    const o = make()
+    store.confirmReport(o)
+    const b = make({ amended: true, supersedes: o, value: 81 })
+    store.confirmReport(b)
+    const c = make({ labName: 'Unknown lab', amended: true, value: 82 })
+    store.updateReportHeader(c, { extract: { ...store.getReport(c)!.extract!, amendQuestion: { reportId: b } } })
+    settle(c)
+    deleteReport(store, b)
+    expect(getReview(store, c).amendQuestion).toMatchObject({ reportId: o })
+    expect(() => confirmReport(store, c, {})).toThrow(/another version/)
+  })
+
+  it('round 4: of two reports he called different, an amendment never picks one by itself', async () => {
+    const first = await bring('one', { amended: false })
+    const second = make({ accession: store.getReport(first)!.accession!, labName: store.getReport(first)!.labName, value: 44 })
+    store.saveAmendAnswer(second, first, false)
+    confirmNow(first)
+    store.confirmReport(second)
+    const a = await bring('a', { amended: true, ferritin: '82' })
+    expect(link(a)).toBeNull()
+    const asked = getReview(store, a).amendQuestion!.reportId
+    expect([first, second]).toContain(asked)
+    // Not that one: the other is the only one left, so it is the one amended.
+    answerAmendQuestion(store, a, false)
+    expect(link(a) ?? getReview(store, a).amendQuestion?.reportId).toBe([first, second].find((x) => x !== asked))
+  })
+
+  it('round 4: a report is not refused as a repeat of one whose own date is still open', async () => {
+    await bring('o', { amended: false, ext: { layoutKey: null, collected: open('01/02/2025', '2025-02-01', '2025-01-02') } })
+    const clear = await importRaw(file('n.pdf', fake('n')), () => reading({ amended: false, collected: '2025-01-02', ext: { layoutKey: null } }))
+    expect(clear.kind).toBe('imported')
+    // A photo of the same page prints the same date: still a repeat.
+    const photo = await importRaw(file('p.pdf', fake('p')), () => reading({ amended: false, ext: { layoutKey: null, collected: open('01/02/2025', '2025-02-01', '2025-01-02') } }))
+    expect(photo.kind).toBe('duplicate_file')
+  })
+
   it('A11: "leave out the new one" is forgotten when the report it was about is replaced', () => {
     const o = make({ reportDate: '2025-11-05' })
     store.confirmReport(o)

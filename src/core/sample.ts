@@ -42,6 +42,12 @@ export function nonBloodNamed(words: string[]): Exclude<SampleKind, 'blood' | 'o
   return (Object.keys(WORDS) as (keyof typeof WORDS)[]).filter((k) => words.some((w) => WORDS[k].test(w)))
 }
 
+/** The one urine, semen or stool sample a heading or a printed sample names ("URINE", "Specimen: Urine"), or null. */
+export function sampleNamedBy(text: string | null | undefined): Exclude<SampleKind, 'blood' | 'other'> | null {
+  const named = nonBloodNamed(toks(text))
+  return named.length === 1 ? named[0] : null
+}
+
 /** Whether a word is a sample word (stripped when comparing "Urine protein" with a printed "Protein"). */
 export function isSampleWord(w: string): boolean {
   return Object.values(WORDS).some((re) => re.test(w))
@@ -131,7 +137,9 @@ export function suggestionFits(row: { label: string; section: string | null; spe
   const kind = sampleOfTest(specimen)
   if (sampleKindOf(row.specimen) !== null) return !sampleContradicts(row.specimen, specimen)
   const named = rowSampleOf(row.label, row.section, report)
-  if (named === null || kind === 'other') return true
+  if (kind === 'other') return true
+  // No other sample applies: a heading that names blood says so, no heading at all says nothing.
+  if (named === null) return kind === 'blood' || !toks(row.section).some((w) => BLOOD.test(w))
   return named === 'unsure' ? kind !== 'blood' : kind === named
 }
 

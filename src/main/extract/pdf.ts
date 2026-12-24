@@ -420,7 +420,8 @@ const SHORT_TABLE = { lines: 2, area: 0.04 }
 function holdsResults(reading: PageReading): boolean {
   return toLines(reading).some((l) => {
     const text = joinItems(l.items).trim()
-    // Dates, times, phone and report numbers are no results.
+    // Dates, times, phone and report numbers are no results ("Phone: 01 234-567" is not a range).
+    if (/^\W*(?:tel|t[ée]l[ée]?phone|phone|fax|mobile|mob|gsm|whatsapp|hotline|p\.?\s?o\.?\s?box)(?!\p{L})/iu.test(text)) return false
     const after = /^.*?\p{L}.*?(?:\s|(?<!\d):)[<>≤≥]?\s*\d+(?:[.,]\d+)*(?=\s|\p{L}|%|$)\s*(.*)$/u.exec(text)?.[1] ?? ''
     if (/(?<![\p{L}\d/-])\d+(?:[.,]\d+)?\s*[-–]\s*\d+(?:[.,]\d+)?(?![\d/-])/u.test(after) || after.split(/\s+/).some((w) => normaliseUnit(w) !== null)) return true
     return isQualitativeWord(/^\p{L}.*[\s:](\p{L}+)$/u.exec(text)?.[1] ?? '')

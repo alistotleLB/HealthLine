@@ -86,7 +86,8 @@ function unitPlaces(unit: string | null, words: string[]): [number, number][] {
   // A power of ten: with its sign, spaced or not ("10^3", "10 ^ 3", "x10*3"), or as plain digits after the result ("5.2 103").
   // Plain "103" with no number before it is the result itself.
   const signed = '[\\^*]-?\\d{1,2}|(?:\\^|10 ?\\*) ?-?\\d{1,2}'
-  const plain = `[\\d${RESULT}] [x×]? ?10 ?-?\\d{1,2}`
+  // The lab's flag can stand between the two ("6.1 H 10^3 /uL").
+  const plain = `[\\d${RESULT}] (?:[([]?(?:h{1,2}|l{1,2}|high|low|[*+↑↓▲▼-]{1,2})[)\\]]? )?[x×]? ?10 ?-?\\d{1,2}`
   // Before it: no letter of a longer unit, and no prefix read as a word of its own ("m g/L").
   const before = /^\p{L}/u.test(u)
     ? `(?<![\\p{L}/%^*]|(?:^| )[munpkdf] |(?:${signed}|${plain}) ?)`
@@ -137,7 +138,11 @@ function unitOfResult(row: VisionRow, line: TextItem[], atValue: TextItem[]): bo
     if (from === undefined) return unitOnLine(row.unit, line)
     words[from] = RESULT + words[from].replace(/^[<>]*[\d.]+/, '')
   }
-  return unitPlaces(row.unit, words).some(([a, b]) => !(a > from ? words.slice(from, a) : words.slice(b + 1, from)).some(isUnitWord))
+  // A unit printed right after the result is its own: then one before it belongs to the result before it.
+  const after = words.slice(from + 1)
+  const next = after.findIndex((w) => /\d/.test(w) || isUnitWord(w))
+  const own = isUnitWord(words[from].slice(RESULT.length)) || (next >= 0 && isUnitWord(after[next]))
+  return unitPlaces(row.unit, words).some(([a, b]) => (a >= from ? !words.slice(from, a).some(isUnitWord) : !own && !words.slice(b + 1, from).some(isUnitWord)))
 }
 
 /** Compares one AI row with the OCR reading of its page (same straightened picture, so the same coordinates). */
@@ -157,7 +162,10 @@ export function ocrCheck(row: VisionRow, p: PageReading, opts: NumberOptions): O
   const ocrCounts = counts ? readInterval(/\d+(?:\.\d+)?\s*[-–—]\s*\d+(?:\.\d+)?/.exec(ocrText)?.[0].replace('—', '-')) : null
   const sameCounts = !!counts && ocrCounts?.low === counts.low && ocrCounts.high === counts.high
   // The other way round: OCR reads a range there and the AI gives a single number, one end of it.
-  const [, low, high] = (!counts && /^\D*(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)/.exec(ocrText)) || []
+  // Its dash and second end can be words of their own, beside the box the AI gave.
+  const last = line.indexOf(atValue[atValue.length - 1])
+  const beside = [ocrText, ...(atValue.length ? line.slice(last + 1, last + 3).map((i) => i.str) : [])].join(' ')
+  const [, low, high] = (!counts && /^\D*(\d+(?:[.,]\d+)?)\s*[-–—]\s*(\d+(?:[.,]\d+)?)/.exec(beside)) || []
   const oneEnd = high !== undefined && Number(low.replace(',', '.')) < Number(high.replace(',', '.'))
   const valueOnLine = counts ? sameCounts : onLine(row.value, line)
   const clear = atValue.length > 0 && atValue.every((i) => (i.conf ?? 0) >= CLEAR)

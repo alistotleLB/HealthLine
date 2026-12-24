@@ -224,7 +224,8 @@ another page never clears the mark without them.
 
 A line Ali adds is matched like a read row (`matchLine`): the nearest heading above it (`core/sample.ts`
 `headingSample`), the samples the whole report names and the unit on the line. When the report names urine, semen or
-stool and no heading says which sample the line is, a blood test is offered, never decided. It also gets its page's
+stool and no heading says which sample the line is, a blood test is offered, never decided. Pages of another person or day
+are left out (`pagesOfOthers`); a line on such a page goes by that page alone. It also gets its page's
 questions (`pageQuestions`).
 
 ### Pages of one file (whose they are, and which sample)
@@ -237,7 +238,8 @@ questions (`pageQuestions`).
   added automatically.
 - **One name, two people** (`core/patient.ts`): "Jr", "Sr", "II" on one side only is another person (`nameFits`), and a
   name another profile fits at least as well is asked about (`rivalProfile`). A printed birth date that is this
-  profile's settles both. A middle name or a missing family name nobody else here has asks nothing.
+  profile's settles both. A printed initial ("Alex J. Smith") counts for the profile whose name it makes fit better, never
+  against a relative's. A middle name or a missing family name nobody else here has asks nothing.
 - **What a page prints about itself** is stored (`ReportExtract.pagePatients`, `pageDates`) and turned into questions in
   one place, `services/review.ts` `pageQuestions`: for rows of an import, of a Retry, from the AI check and from unread
   lines. `recheckPageDates` asks again once the collection date is answered or found. The date he was asked about never
@@ -374,19 +376,25 @@ value is painted over.
 - **Units (A4):** `ocr-check.ts` `unitOnLine` compares whole units, so "g/L" is not found inside "mg/L",
   and "/uL" not after "10^3", "10 ^ 3" or "K", joined or a word of its own; the result itself ("103") is never the
   power. The unit must be the one beside the result (`unitOfResult`): with another unit between them, "g/L" farther
-  along the line does not vouch for "mg/L" at the result.
+  along the line does not vouch for "mg/L" at the result. When a unit stands right after the result, one before it belongs
+  to the result before it. A lab flag may stand between a result and its power of ten ("6.1 H 10^3 /uL").
 - **Ranges of counts (A28):** `ocrCheck` compares both ends of "4-8" /HPF at the result's own place, and doubts a single
   number the AI gives where a range is printed; the lab range beside
-  it proves nothing. Any other number read at the value's place is a doubt too.
+  it proves nothing. The dash and second end may be read as words of their own. Any other number read at the value's place
+  is a doubt too.
 - **Decimal style (A5):** `core/parse.ts` `decimalStyleOf` decides once per report. A separator before exactly three digits
   is no evidence ("248.000", "1,250"). With no evidence, or with both styles on one report, `unclearPrintedNumber` rows
   wait on Review. "0.125" is always a decimal. Retry weighs the style already settled with what the new pages print
   (`decimalEvidence`): both styles leave none, and saved numbers that can be read two ways wait again. When a recovered
   page settles the style, `import.ts` `rereadDecimals` reads the earlier rows again. A number that means something else
-  now waits with the question, also when it was already added (`store.rereadNumbers`); typed values are left alone.
+  now waits with the question, also when it was already added (`store.rereadNumbers`); typed values are left alone. Value
+  and range are asked about separately (`parse.ts` `rereadAs`), so correcting one never settles the other. In a mixed PDF
+  the printed-text pages count for the style too, and their unclear numbers are asked about when it turns out otherwise.
 - **Saved by 1.4.0 (`store.recheckSavedRows`, at every start):** a "0.125" stored as 125, or a range read that way
   (`core/parse.ts` `valueMisreadBy140`, `rangeMisreadBy140`: only when the stored number is exactly that misreading and
-  was not typed), is read again and waits with a question; so does a result whose sample contradicts its test.
+  was not typed), is read again and waits with a question; so does a result whose sample contradicts its test. A report
+  saved without a style whose "0,125" shows it writes commas gets that style, once, and its "1,250" read as 1250 is asked
+  about (`recheckSavedStyle`). The same check runs when deleting a report brings a replaced one back.
 - **Whose report (A6):** automatic adding needs `core/patient.ts` `printedForPerson` (a birth date
   that can mean only one day, or two whole words of the name; a family name alone is no proof). A
   page naming someone who can't be compared (another alphabet, no birth date) also waits (V3).
@@ -398,23 +406,28 @@ value is painted over.
 - **Retry (A9, A30, A38):** `batch.ts` `stillReading` blocks confirming while pages are read. An added report can still be
   retried (from Review: `retryBatchId`); its new rows wait on it. `withPageChecks` compares each page's own date
   (`ExtractedReport.pageCollected`, on import too) and, on an added report, the page's patient. Its question (issue kind
-  `other_page`) is answered only by accepting the row, never by correcting its value. Unread lines are looked for on the
+  `other_page`) is answered only by accepting the row, never by correcting its value. "01/02/2025" on a page is one day once
+  an answer, or the lab's earlier reports, say which number is the day (`daysInOrder`). A date only the AI could read on a
+  page counts too, and a scan without a results table is compared in the same way (`noTableReport`). Unread lines are looked for on the
   recovered pages of an added report as well (`refreshUnread` `pages`), and such a report is listed as waiting while a line
   is unanswered. "Clear from list" forgets the import but keeps what a report misses (`dismissBatch`, setting
   `import-cleared.<id>`), also when the last Retry was cut off or failed, so Review still offers Retry. A report whose printed
   lines were never checked is checked then. A fasting note found late is filled in.
-- **Test changed by a later page (A31):** an accepted row that `rematchSamples` moves to another test asks about it.
+- **Test changed by a later page (A31):** an accepted row that `rematchSamples` moves to another test asks about it. It
+  looks at rows again when the report names a urine, semen or stool sample, and when a row's own heading or sample, read
+  now, does ("URINE", "Specimen: Urine").
 - **Duplicates (A32, A36):** rows waiting on an added report are compared again. When the first copy is deleted, replaced
   or changed, the row left out because of it waits again and says why (`store.reopenLeftOut`, A11).
 - **Reprints (A37):** the lab flag counts when deciding whether a report is the same one again; the list of changes names a
   changed range or flag. A critical mark (`H*`, `HH`) is never a plain H, and a known other method or sample makes it a new
-  reading; one that prints neither says nothing.
+  reading; one that prints neither says nothing. While the saved report's date is open, only the same printed date (or the
+  same possible days) makes it a repeat (`identicalReport`).
 - **Sample against test (A26):** a row whose own printed sample contradicts its test ("Creatinine", Sample: Urine) is
   matched again as if the sample stood over it, else asked (`extract/index.ts` `matchBySample`, `core/sample.ts`
   `sampleContradicts`); doubts about the printed number itself stay. Typing the sample on Review asks the same and takes an
   added result out of the records. Accepting is not enough for such a row (`ReviewRow.wrongSample`): the test or the
   sample must change ("Keep as its own test" always works). An AI suggestion from another sample is dropped
-  (`suggestionFits`).
+  (`suggestionFits`), also a urine, semen or stool one under a heading that names blood.
 - **Tests not settled yet (A55):** `core/review-rules.ts` `possibleTests` decides which calculations a waiting row holds up;
   a test the AI only suggested counts with every other candidate.
 - **Method and sample (A26, `core/method.ts`, `extract/row-details.ts`, `tests/unit/row-details.test.ts`):** read from the
@@ -773,7 +786,7 @@ A new screen that isn't remounted by a `key` with the profile id must load the s
   (`app:closeAsked`) and closes on its answer. The page also tells main whenever something typed starts or stops being unsaved (`watchUnsavedWork`,
   `app:unsavedWork`). No answer within 3 s with nothing typed, a crashed page, quitting ("Restart to
   update") and a Windows shutdown close without asking. With something typed a slow page is waited for; if it has not
-  answered 30 s after the first try, closing the window again closes it. The Alt menu (`setMenu` in `main/index.ts`) holds text size and
+  answered 30 s after the first try, closing the window again closes it; a page loaded again is asked afresh. The Alt menu (`setMenu` in `main/index.ts`) holds text size and
   full screen only: Electron's default one could reload or quit past the question.
   Review's "Is this report yours?" shows the printed birth date as a date when it was read unambiguously
   (`dobIso`), otherwise exactly as printed (it used to format the printed text as if it were ISO: "1 Jan 0").
@@ -854,21 +867,22 @@ A new screen that isn't remounted by a `key` with the profile id must load the s
   duplicate answers other waiting reports gave about its rows (A11).
 - **The report number alone replaces nothing (A2):** labs reuse numbers, so `planAmendment` links two reports only when
   both name the same lab and both have one and the same settled collection day (`settledDay`: none while its question is
-  open). An unread lab or an open date only asks: `ReportExtract.amendQuestion` is saved and Review asks "Same report /
+  open). Two fitting reports the person called different leave it to them as well. An unread lab or an open date only asks: `ReportExtract.amendQuestion` is saved and Review asks "Same report /
   Different reports" (`answerAmendQuestion`); it blocks confirming and automatic adding until answered.
   `store.openAmendQuestion` is the one test of whether it is still open, for Review and the waiting list.
 - **An answer holds for good:** it is kept in `ReportExtract.amendAnswers` and read from either report. "Different reports"
   covers the other versions of both (`store.keptApart`) and passes to the heir when a report is deleted; the app never
   links them. `planAgain` is the one way a saved report is planned again (a date answered, Retry, a dropped link).
 - **Links from 1.4.0:** that version linked by number and lab alone. `dropWrongLinks` runs before Review, confirming,
-  answering, discarding and deleting: a waiting amendment linked to a report of another or an open day is unlinked and
-  asked about, unless the person said they are one report.
+  answering, discarding and deleting: a waiting amendment linked to a report of another or an open day, or of a lab that
+  is another or was not read, is unlinked and asked about, unless the person said they are one report.
 - **Retry plans amendments again (A10):** `mergeHeader` runs `planAgain` whenever recovered pages change the
   report's facts, also when the number was already known, and stores an original superseded when its amendment is confirmed. On a
   report already added it does the same (`store.settleAmendment` keeps one version), unless the recovered page is someone
   else's or another day's.
 - **Deleting or discarding a report in the middle (A3):** `keepFamilyLinked` links the reports that amended it to what
-  it amended (or to the first of them), so the family still keeps exactly one confirmed report. An
+  it amended (or to the first of them), so the family still keeps exactly one confirmed report. A question still open about
+  the deleted report goes on about the one that takes its place. An
   original imported after its amendments goes under the first of them, so deleting them all brings it back.
   `restoreAfterDelete` serves deleting and discarding, and never leaves a family with replaced versions only.
 - **Amendment families (1.1.1, Codex review):** an amendment imported after another was confirmed points at that amendment, so links can chain (original <- A, original <- B, B <- C). `store.amendmentFamily` follows the links both ways; `applyAmendment` keeps one confirmed report per family (an amendment beats the original; then the later report date; with no dates, the one confirmed now), and `findDuplicates` leaves the whole family out. `deleteConfirmedReport` (`restoreAfterDelete`) brings back the best report that had been confirmed: another amendment first (later report date, then last confirmed), else the original; with none, the replaced report waits for review again. Deleting a report also deletes its saved AI explanations (`ai_outputs.report_id`), so later backups don't carry its values.

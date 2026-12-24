@@ -50,6 +50,7 @@ export class CloseGuard {
    *  being asked can't answer any more: the wait runs out and the window closes. */
   listen(on: boolean): void {
     this.listening = on
+    if (!on) this.askedAt = null // the next page is asked afresh
   }
 
   /** The page says that something typed on it isn't saved, or no longer. */

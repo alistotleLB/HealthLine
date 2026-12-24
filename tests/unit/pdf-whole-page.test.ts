@@ -120,7 +120,7 @@ describe('a page without usable text is read whole (audit A25)', () => {
   })
 
   /** A typed heading: patient, dates and numbers, but no result. */
-  const heading = ['Cedar Test Lab', 'Patient: Rami Haddad   Born: 12/03/1984', 'Collected: 04/11/2025 08:00   No. QR-25-04418', 'Tel: 961 1 234567']
+  const heading = ['Cedar Test Lab', 'Patient: Rami Haddad   Born: 12/03/1984', 'Collected: 04/11/2025 08:00   No. QR-25-04418', 'Tel: 961 1 234567', 'Phone: 01 234-567   Fax 01 234-568']
   const lines = (list: string[]): string => `BT /F1 10 Tf ${list.map((t, i) => `1 0 0 1 60 ${760 - i * 14} Tm (${t.replace(/[()]/g, '\\$&')}) Tj`).join(' ')} ET`
 
   it('reads a short scanned table under a typed heading (audit of 1.4.0, round 3)', async () => {

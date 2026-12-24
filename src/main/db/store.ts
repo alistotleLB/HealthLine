@@ -34,7 +34,7 @@ import type {
 import { labKey } from '../../core/labs'
 import { normalizeLabel } from '../../core/match'
 import { normaliseUnit } from '../../core/units'
-import { rangeMisreadBy140, valueMisreadBy140 } from '../../core/parse'
+import { decimalEvidence, rangeMisreadBy140, rereadAs, styleOfEvidence, valueMisreadBy140 } from '../../core/parse'
 import { reportSampleKinds, sampleContradicts, sampleQuestion } from '../../core/sample'
 import { possibleTests, waitingNote } from '../../core/review-rules'
 import { currentSchemaVersion, openDatabase } from './database'
@@ -699,9 +699,11 @@ export class Store {
   /**
    * Rows an earlier version saved wrongly wait on Review with a question (every start; a row asked about once no longer
    * fits the condition): a result whose printed sample cannot be its test's, in the records as a blood test, and a
-   * decimal 1.4.0 read 1,000 times too high ("0.125" as 125). Numbers and ranges Ali typed himself are left alone.
+   * decimal 1.4.0 read 1,000 times too high ("0.125" as 125). Numbers and ranges Ali typed himself are left alone. Also
+   * when a deleted amendment brings a replaced report back, which was left out here until then.
    */
   private recheckSavedRows(): void {
+    this.recheckSavedStyle()
     const rows = this.db
       .prepare(
         `SELECT r.* FROM results r JOIN reports p ON p.id = r.report_id WHERE p.status IN ('confirmed', 'pending_review')
@@ -731,11 +733,51 @@ export class Store {
       this.rereadNumbers(
         r.id,
         { value: value ? value.value : r.value, comparator: r.comparator, valueDecimals: value ? value.decimals : r.valueDecimals, refLow: ref ? ref.low : r.refLow, refHigh: ref ? ref.high : r.refHigh },
-        { field: value ? 'value' : 'ref', kind: 'missing_decimal', severity: 'meaning', message }
+        [{ field: value ? 'value' : 'ref', kind: 'missing_decimal', severity: 'meaning', message }]
       )
       reports.add(r.reportId)
     }
     for (const id of reports) if (this.getReport(id)?.status === 'confirmed') this.noteWaitingRows(id)
+  }
+
+  /**
+   * 1.4.0 did not see that "0,125" shows a report writes decimals with commas, so it read "1,250" on the same report as
+   * 1250. Such a report gets its style now (so this happens once), and the numbers that change wait with a question.
+   */
+  private recheckSavedStyle(): void {
+    const ids = this.db
+      .prepare(
+        `SELECT DISTINCT r.report_id AS id FROM results r JOIN reports p ON p.id = r.report_id WHERE p.status IN ('confirmed', 'pending_review')
+           AND (r.reported_text LIKE '%0,___%' OR r.ref_text LIKE '%0,___%')`
+      )
+      .all() as Row[]
+    for (const { id } of ids) {
+      const report = this.getReport(String(id))
+      if (!report?.extract || (report.extract.decimalComma ?? null) !== null) continue
+      const rows = this.listReportResults(report.id)
+      if (styleOfEvidence(decimalEvidence(rows.flatMap((r) => [r.reportedText, r.refText]))) !== true) continue
+      this.updateReportHeader(report.id, { extract: { ...report.extract, decimalComma: true } })
+      let asked = false
+      for (const r of rows) {
+        const typed = new Set(this.listCorrections(r.id).map((c) => c.field))
+        const now = rereadAs(r, null, true)
+        const value = typed.has('value') ? null : now.value
+        const ref = typed.has('refText') ? null : now.ref
+        if (!value && !ref) continue
+        const why = 'This report writes decimals with a comma, which an earlier version of HealthLine missed:'
+        const issue = (field: 'value' | 'ref', message: string): ReviewIssue => ({ field, kind: 'missing_decimal', severity: 'meaning', message })
+        this.rereadNumbers(
+          r.id,
+          { value: value ? value.value : r.value, comparator: r.comparator, valueDecimals: value ? value.decimals : r.valueDecimals, refLow: ref ? ref.low : r.refLow, refHigh: ref ? ref.high : r.refHigh },
+          [
+            ...(value ? [issue('value', `${why} "${r.reportedText}" is now read as ${value.value}, not ${r.value}. Check it against the page.`)] : []),
+            ...(ref ? [issue('ref', `${why} the range "${r.refText}" is now read differently. Check it against the page.`)] : [])
+          ]
+        )
+        asked = true
+      }
+      if (asked && report.status === 'confirmed') this.noteWaitingRows(report.id)
+    }
   }
 
   /** The note of an added report counts its rows that wait. */
@@ -1101,13 +1143,17 @@ export class Store {
   }
 
   /** Before a report is deleted: the reports amending it stay one family (audit A3). They now amend what it amended;
-   *  when it amended nothing, the first of them takes its place. What Ali answered about the deleted one goes on holding. */
+   *  when it amended nothing, the first of them takes its place. What Ali answered about the deleted one goes on holding,
+   *  and a question still open about it goes on about the report that takes its place. */
   private keepFamilyLinked(report: StoredReport): void {
     const children = (this.db.prepare('SELECT id FROM reports WHERE supersedes_report_id = ? ORDER BY created_at, rowid').all(report.id) as Row[]).map((r) => String(r.id))
     const parent = report.supersedesReportId ?? children[0]
     if (!parent) return
-    for (const r of report.accession ? this.reportsByAccession(report.profileId, report.accession) : [])
+    for (const r of report.accession ? this.reportsByAccession(report.profileId, report.accession) : []) {
       if (this.amendAnswer(report.id, r.id) === false) this.saveAmendAnswer(parent, r.id, false)
+      else if (r.id !== parent && r.extract?.amendQuestion?.reportId === report.id)
+        this.updateReportHeader(r.id, { extract: { ...r.extract, amendQuestion: { reportId: parent } } })
+    }
     for (const id of children) {
       if (id !== parent && (this.amendAnswer(id, report.id) || this.amendAnswer(parent, report.id))) this.saveAmendAnswer(id, parent, true)
       this.setSupersedes(id, id === parent ? null : parent)
@@ -1319,9 +1365,10 @@ export class Store {
 
   /**
    * The numbers of a row read again, once a later page showed how the report writes decimals ("1,250" is 1.25, not 1250:
-   * audit A5). The printed text stays. The row waits with the question, also when it was already in the records.
+   * audit A5). The printed text stays. The row waits with its questions (its value and its range each have their own),
+   * also when it was already in the records.
    */
-  rereadNumbers(resultId: string, now: Pick<StoredResult, 'value' | 'comparator' | 'valueDecimals' | 'refLow' | 'refHigh'>, issue: ReviewIssue): void {
+  rereadNumbers(resultId: string, now: Pick<StoredResult, 'value' | 'comparator' | 'valueDecimals' | 'refLow' | 'refHigh'>, issues: ReviewIssue[]): void {
     this.transaction(() => {
       const r = this.getResult(resultId)
       if (!r) return
@@ -1329,9 +1376,14 @@ export class Store {
       this.db
         .prepare("UPDATE results SET value = ?, comparator = ?, value_decimals = ?, ref_low = ?, ref_high = ?, accepted = 0, status = 'pending' WHERE id = ?")
         .run(now.value, now.comparator, now.valueDecimals, now.refLow, now.refHigh, resultId)
-      this.setReviewIssues(resultId, [issue, ...(r.review?.issues ?? []).filter((i) => i.kind !== 'missing_decimal')], r)
+      this.setReviewIssues(resultId, [...issues, ...(r.review?.issues ?? []).filter((i) => i.kind !== 'missing_decimal')], r)
       if (r.status === 'confirmed') this.markAiOutdated(r.profileId)
     })
+  }
+
+  /** The sample a later reading of the same page found printed for a row that had none. */
+  setPrintedSpecimen(resultId: string, specimen: string): void {
+    this.db.prepare('UPDATE results SET specimen = ? WHERE id = ? AND specimen IS NULL').run(specimen, resultId)
   }
 
   /** A result in the records whose test is in doubt leaves them and waits on Review until it is settled. */
@@ -1693,7 +1745,9 @@ export class Store {
          AND NOT EXISTS (SELECT 1 FROM results WHERE report_id = ? AND status = 'confirmed')`
       )
       .run(reportId, reportId)
-    return Number(res.changes) === 1
+    if (Number(res.changes) !== 1) return false
+    this.recheckSavedRows()
+    return true
   }
 
   /** Report-level facts read again (a header page recovered by Retry). Only the given fields change. */
@@ -1766,6 +1820,7 @@ export class Store {
       this.keepFamilyLinked(report)
       this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
       this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)
+      this.recheckSavedRows()
       let storedPath: string | null = null
       if (report.sourceFileId) {
         const used = this.db.prepare('SELECT COUNT(*) AS n FROM reports WHERE source_file_id = ?').get(report.sourceFileId) as Row
@@ -1829,6 +1884,7 @@ export class Store {
       this.db.prepare("DELETE FROM document_links WHERE target_type = 'report' AND target_id = ?").run(reportId)
       this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
       this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)
+      this.recheckSavedRows()
       let storedPath: string | null = null
       if (report.sourceFileId) {
         const used = this.db.prepare('SELECT COUNT(*) AS n FROM reports WHERE source_file_id = ?').get(report.sourceFileId) as Row

@@ -35,14 +35,15 @@ const printedDays = (p: PrintedPerson): string[] => p.days.map((d) => d.slice(0,
  */
 export function nameFits(profile: { name: string; dateOfBirth: string }, printed: PrintedPerson): boolean {
   if (!printed.name) return true
-  if (!namesMatch(profile.name, printed.name)) return false
-  return generationOf(nameTokens(profile.name)) === generationOf(nameTokens(printed.name)) || printedDays(printed).includes(profile.dateOfBirth)
+  if (printedDays(printed).includes(profile.dateOfBirth)) return namesMatch(nameTokens(profile.name).filter((t, i) => i === 0 || !GENERATIONS[t]).join(' '), printed.name)
+  return namesMatch(profile.name, printed.name) && generationOf(nameTokens(profile.name)) === generationOf(nameTokens(printed.name))
 }
 
 /**
  * Another profile the printed name fits at least as well ("Alex John Test" on a report added to Alex Test, while Alex
  * John Test has a profile too), or null. A printed birth date that is not the other person's settles it. A middle name
- * nobody else here has says nothing.
+ * nobody else here has says nothing. A printed initial ("Alex J. Test") counts for him only where that makes the name fit
+ * him better: alone it is as often the father's, printed on every report.
  */
 export function rivalProfile<P extends { name: string; dateOfBirth: string }>(profile: P, others: P[], printed: PrintedPerson): { profile: P; better: boolean } | null {
   if (!printed.name || !nameFits(profile, printed)) return null
@@ -51,10 +52,20 @@ export function rivalProfile<P extends { name: string; dateOfBirth: string }>(pr
   const same = (o: P): boolean => o.dateOfBirth === profile.dateOfBirth && nameTokens(o.name).sort().join(' ') === nameTokens(profile.name).sort().join(' ')
   const days = printedDays(printed)
   const own = words(profile.name)
+  const initials = have.filter((w) => w.length === 1)
+  /** The printed name with each initial written out as this person's name has it. */
+  const spelled = (name: string): string => have.map((h) => (h.length === 1 ? (nameTokens(name).find((w) => w.length > 1 && w.startsWith(h) && !have.includes(w)) ?? h) : h)).join(' ')
+  const score = (o: P): number => {
+    if (words(o.name) === 0) return 0
+    if (nameFits(o, printed)) return words(o.name)
+    const full = initials.length ? spelled(o.name) : printed.name!
+    const all = new Set(nameTokens(o.name).filter((w) => w.length > 1 && nameTokens(full).includes(w))).size
+    return all > own && nameFits(o, { ...printed, name: full }) ? all : 0
+  }
   const [best] = others
-    .filter((o) => !same(o) && (days.length === 0 || days.includes(o.dateOfBirth)) && words(o.name) > 0 && words(o.name) >= own && nameFits(o, printed))
-    .sort((a, b) => words(b.name) - words(a.name))
-  return best ? { profile: best, better: words(best.name) > own } : null
+    .filter((o) => !same(o) && (days.length === 0 || days.includes(o.dateOfBirth)) && score(o) > 0 && score(o) >= own)
+    .sort((a, b) => score(b) - score(a))
+  return best ? { profile: best, better: score(best) > own } : null
 }
 
 /**
