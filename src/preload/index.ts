@@ -1,7 +1,16 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC, type HealthlineApi } from '../shared/api'
 
 const call = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
+
+/** A dropped file's path; '' when it has none. The page itself never sees the path. */
+const pathOf = (f: File): string => {
+  try {
+    return webUtils.getPathForFile(f)
+  } catch {
+    return ''
+  }
+}
 
 const api: HealthlineApi = {
   app: {
@@ -67,6 +76,7 @@ const api: HealthlineApi = {
     answerUnread: (reportId, id, answer) => call(IPC.reviewAnswerUnread, reportId, id, answer)
   },
   files: {
+    dropped: (files) => call(IPC.filesDropped, files.map(pathOf)),
     original: (sourceFileId) => call(IPC.filesOriginal, sourceFileId),
     pageImage: (imageId) => call(IPC.filesPageImage, imageId)
   },

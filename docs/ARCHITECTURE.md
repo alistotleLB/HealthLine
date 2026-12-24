@@ -18,7 +18,12 @@ file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or 
   reads each picked file only when the import (or the documents library) reaches it. The import stores each
   original as it registers it and reads the stored copy back when that file's turn comes, so a batch holds one
   file at a time. PNGs larger than 80 million pixels are refused from their header (`pngSize`) before decoding;
-  JPEGs are limited by jpeg-js and HEIC by libheif's size before the picture is drawn. In the renderer, report
+  JPEGs are limited by jpeg-js and HEIC by libheif's size before the picture is drawn; libheif's
+  pictures and file are freed after each photo (the file's main picture is the one read, A44), and a scan reader that
+  fails while loading releases the part it had loaded (A45). Dropped files are handed over by path like picked ones
+  (`files.dropped`; one without a path is loaded in the window), and `core/file-limits.ts` checks count (50) and size
+  (100 MB) first, with the words for what was left out (A40, A42). `renderer/src/lib/drop.ts` keeps the person and
+  the screen of the moment of the drop (A7). In the renderer, report
   PDFs (`lib/pdf.ts`, 4) and page pictures (`SourcePage.tsx`, 24: a whole 20-page report) sit in small LRU caches (`lib/lru.ts`); an
   evicted PDF is destroyed and an evicted picture's object URL revoked.
 - Page viewer (`components/SourcePage.tsx`, Review, History's source page, Documents' drawer and full view; the
@@ -40,7 +45,12 @@ file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or 
 - `src/main/extract/scan.ts` `readDocument(bytes, mime)` turns any supported file into page readings
   (`PageReading`, `src/main/extract/page.ts`): one per page, positioned text items in the page's own units.
   - Text PDFs (`pdf.ts`, pdf.js): the PDF's own text, coordinates in PDF points, no confidence (printed text is certain).
-  - Scanned PDF pages (the page's picture is taken from pdf.js's operator list) and photos (JPG, PNG, HEIC via
+  - PDF pages without usable text are read from a picture of the page (audit A25). A page that is one plain picture
+    gives that picture's own pixels; anything more (halves or strips, a one-colour mask, text drawn as shapes, a typed
+    line over a scan) is drawn whole by pdf.js at the pictures' sharpness (300 dpi for text and shapes, 3200 px at
+    most). It draws with `@napi-rs/canvas`, the ready-made canvas that comes with pdfjs-dist. A page is empty only when nothing
+    can be seen on it; one with a picture that cannot be decoded, or with writing in which no word is found, is failed.
+  - Scanned PDF pages and photos (JPG, PNG, HEIC via
     jpeg-js, pngjs, libheif-js): straightened, then read by local OCR. Coordinates are pixels of the straightened
     page picture, which is stored as a PNG and shown on Review (boxes are fractions of it).
     libheif-js is loaded as `libheif-js/wasm-bundle.js` with the extension: the built app's dynamic `import()` uses
@@ -542,10 +552,12 @@ input, and is marked outdated when confirmed data changes (`store.markAiOutdated
   main reads the text with the same reader and `src/core/docdate.ts` picks the date: a date after a word such as
   Date/Dated/Le first, otherwise the first one; birthdays, expiry and next-appointment dates, future dates and
   either-way dates (04/05/2025) are skipped unless another date on the page shows the order. The reading is kept
-  (by SHA-256, newest 20) so adding the file doesn't read it twice. A date the person chose is never replaced.
+  (by SHA-256, newest 50) so a file is read once, whether it is suggested or added first; suggestions and documents
+  share one queue, suggestions first (A43). A date the person chose is never replaced.
 - Text for search only (BUILD.md s2: no structured rows): `readDocumentText` runs the import's `readDocument`
   (pdf.js text for text pages, straightening + PaddleOCR for scans and photos) and joins each page's lines into
-  `document_pages` (one row per page, source 'text' or 'ocr'). Reading runs in the background, one document at a
+  `document_pages` (one row per page, source 'text' or 'ocr'). The first 100 pages are read; later ones are listed as
+  not read (A42). Reading runs in the background, one document at a
   time (a promise queue); `text_state` is reading / read / no_text / failed, with failed pages kept.
   `saveDocumentText` writes nothing for a document removed meanwhile. Documents still 'reading' when the app
   closed are read again at start (`recoverDocuments`). If saving the text fails, the document is marked failed (and if
@@ -788,8 +800,8 @@ threads cannot load scripts from inside it.
 The packaged app ignores every test-only `HEALTHLINE_*` switch (stand-in AI, fixed today, update stand-in, OCR tuning,
 no relaunch...): `main/packaged-env.ts`, imported first by index.ts, removes them when `app.isPackaged`; only
 `HEALTHLINE_DATA_DIR` (where the data lives) is kept. The main window runs sandboxed (`sandbox: true`,
-context isolation, no Node): the preload is one bundled CommonJS file that needs only `electron`'s contextBridge
-and ipcRenderer. The renderer's development fixture (`renderer/src/dev/DEV_ONLY_fixtureApi.ts`) is used only in a
+context isolation, no Node): the preload is one bundled CommonJS file that needs only `electron`'s contextBridge,
+ipcRenderer and webUtils. The renderer's development fixture (`renderer/src/dev/DEV_ONLY_fixtureApi.ts`) is used only in a
 development build and is not in a release build; a release build without `window.healthline` shows a plain
 "HealthLine couldn't start" screen (`main.tsx`).
 

@@ -312,3 +312,65 @@ describe('suggesting the date (Ali, 2026-12-13)', () => {
     await expect(suggestDate({ name: 'a.pdf', bytes: new ArrayBuffer(0) })).rejects.toThrow(/empty/)
   })
 })
+
+describe('reading one file at a time (audit A42, A43)', () => {
+  const page = (text: string) => ({ pageCount: 1, pages: [{ page: 1, source: 'text' as const, text }], failedPages: [] })
+  /** A reader that records how many readings ran at once and how often each file was read. */
+  const watched = () => {
+    let now = 0
+    const seen = { most: 0, reads: 0 }
+    const deps: DocumentDeps = {
+      readText: async () => {
+        seen.reads++
+        seen.most = Math.max(seen.most, ++now)
+        await new Promise((r) => setTimeout(r, 5))
+        now--
+        return page('Date: 18/11/2026')
+      }
+    }
+    return { seen, deps }
+  }
+  const lots = (n: number, tag: string) => Array.from({ length: n }, (_, i) => ({ name: `${tag}${i}.pdf`, bytes: pdf([`${tag} ${i}`]) }))
+
+  it('reads files for date suggestions one after another, and loads each only when its turn comes', async () => {
+    const { seen, deps } = watched()
+    let loaded = 0
+    const lazy = lots(4, 'turn').map((f) => ({ name: f.name, get bytes() { loaded++; return f.bytes } }))
+    const all = lazy.map((f) => suggestDate(f, deps))
+    await all[0]
+    expect(loaded).toBeLessThan(4)
+    expect((await Promise.all(all)).every((s) => s?.day === '2026-11-18')).toBe(true)
+    expect(seen).toEqual({ most: 1, reads: 4 })
+  })
+
+  it('reads each of 50 files once, whether its suggestion came before or after it was added', async () => {
+    const { seen, deps } = watched()
+    const batch = lots(50, 'once')
+    const suggestions = batch.map((f) => suggestDate(f, deps))
+    await suggestions[30]
+    addDocuments(store, pid, batch.map((file) => ({ ...details, file })), deps)
+    await Promise.all([...suggestions, documentsIdle()])
+    // A file added first and asked about afterwards is not read again either.
+    const [late] = lots(1, 'late')
+    addDocuments(store, pid, [{ ...details, file: late }], deps)
+    await documentsIdle()
+    expect(await suggestDate(late, deps)).toMatchObject({ day: '2026-11-18' })
+    expect(seen).toEqual({ most: 1, reads: 51 })
+  })
+
+  it('reads the file again when asked to', async () => {
+    const { seen, deps } = watched()
+    const { outcomes } = addDocuments(store, pid, [{ ...details, file: lots(1, 'again')[0] }], deps)
+    await documentsIdle()
+    readTextAgain(store, (outcomes[0] as { documentId: string }).documentId, deps)
+    await documentsIdle()
+    expect(seen.reads).toBe(2)
+  })
+
+  it('reads the first 100 pages of a long document and says which were left', async () => {
+    const b = textPdf(Array.from({ length: 103 }, (_, i) => [`Sheet number ${i + 1}`]))
+    const read = await readDocumentText(new Uint8Array(b), 'application/pdf')
+    expect(read.pages).toHaveLength(100)
+    expect(read).toMatchObject({ pageCount: 103, failedPages: [101, 102, 103] })
+  })
+})

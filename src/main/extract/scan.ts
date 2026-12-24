@@ -8,7 +8,7 @@ import { charHeight } from './image/prepare'
 import { paddleOcrPage, paddleReadCells, type CellBox } from './paddle'
 import type { CellReread, PageReading } from './page'
 import { readReport } from './index'
-import { abortError, readPdfPages } from './pdf'
+import { abortError, MAX_PAGE_SIDE, readPdfPages } from './pdf'
 import type { ExtractedReport } from './types'
 
 export type DocumentMime = 'application/pdf' | ImageMime
@@ -41,15 +41,14 @@ export interface FailedPage {
 export interface ReadDocumentOptions {
   /** Read only these pages (from 1), e.g. to retry failed ones. Default: all. */
   pages?: number[]
+  /** Read only the first pages of a longer PDF; pageCount still tells how many it has. */
+  maxPages?: number
   /** Called after each page: pages done so far and pages to read. */
   onPage?: (done: number, total: number) => void
   signal?: AbortSignal
 }
 
 const ARABIC_SCRIPT = /[\u0600-\u06FF\u0750-\u077F]/
-
-/** Photos are worked at most this size (long side, pixels): plenty for print, and bounded memory and time. */
-const MAX_SIDE = 3200
 
 export async function readDocument(bytes: Uint8Array, mime: DocumentMime, opts: ReadDocumentOptions = {}): Promise<ReadDocumentResult> {
   const pages: PageReading[] = []
@@ -67,7 +66,7 @@ export async function readDocument(bytes: Uint8Array, mime: DocumentMime, opts: 
       const read = await readImagePage(raster, 1, opts.signal)
       pages.push(read.reading)
       images.set(1, read.png)
-      grays.set(1, read.gray)
+      if (rereadOn()) grays.set(1, read.gray)
       if (read.second) second.push(read.second)
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') throw err
@@ -83,6 +82,7 @@ export async function readDocument(bytes: Uint8Array, mime: DocumentMime, opts: 
   let total = 0
   const { pageCount } = await readPdfPages(bytes, {
     pages: opts.pages,
+    maxPages: opts.maxPages,
     signal: opts.signal,
     onStart: (n) => {
       total = n
@@ -96,16 +96,17 @@ export async function readDocument(bytes: Uint8Array, mime: DocumentMime, opts: 
         kinds.add('image')
         try {
           const read = await readImagePage(content.image, content.page, opts.signal)
+          if (content.writing && read.reading.items.length === 0) throw new Error('No words were found on a page that has writing.')
           pages.push(read.reading)
           images.set(content.page, read.png)
-          grays.set(content.page, read.gray)
+          if (rereadOn()) grays.set(content.page, read.gray) // kept only when a second look needs it
           if (read.second) second.push(read.second)
         } catch (err) {
           if ((err as Error)?.name === 'AbortError') throw err
           failedPages.push({ page: content.page, message: `Page ${content.page} could not be read.`, retryable: true })
         }
       } else if (content.kind === 'failed') failedPages.push({ page: content.page, message: content.message, retryable: true })
-      // An empty page (no text, no picture) has no results: nothing failed and nothing to retry.
+      // An empty page (nothing to see on it) has no results: nothing failed and nothing to retry.
       done++
       opts.onPage?.(done, total)
     }
@@ -167,7 +168,7 @@ export async function readImagePage(
   page: number,
   signal?: AbortSignal
 ): Promise<{ reading: PageReading; png: Uint8Array; gray: Raster; second?: PageReading }> {
-  const { img } = fitWithin(input, MAX_SIDE)
+  const { img } = fitWithin(input, MAX_PAGE_SIDE)
   const first = straighten(img)
   // The engine reading this page: tesseract from the moment PaddleOCR fails on it.
   let engine = ocrEngine()

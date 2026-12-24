@@ -100,10 +100,18 @@ async function loadEngine(): Promise<Engine> {
   const set = modelSet()
   const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' } as const
   const det = await o.InferenceSession.create(new Uint8Array(readFileSync(join(dir, set.det))), opts)
-  const rec = await o.InferenceSession.create(new Uint8Array(readFileSync(join(dir, set.rec))), opts)
-  const dict = readFileSync(join(dir, set.dict), 'utf8').replace(/\r/g, '').split('\n')
-  if (dict[dict.length - 1] === '') dict.pop()
-  return { ort: o, det, rec, chars: ['', ...dict, ' '] }
+  let rec: Session | null = null
+  try {
+    rec = await o.InferenceSession.create(new Uint8Array(readFileSync(join(dir, set.rec))), opts)
+    const dict = readFileSync(join(dir, set.dict), 'utf8').replace(/\r/g, '').split('\n')
+    if (dict[dict.length - 1] === '') dict.pop()
+    return { ort: o, det, rec, chars: ['', ...dict, ' '] }
+  } catch (err) {
+    // Failed halfway: what was loaded is released, or every later try would leave another copy behind (audit A45).
+    await det.release().catch(() => undefined)
+    await rec?.release().catch(() => undefined)
+    throw err
+  }
 }
 
 function getEngine(): Promise<Engine> {

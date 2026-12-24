@@ -28,6 +28,7 @@ import type {
   ManualResultOutcome,
   CorrectionInput,
   ImportFile,
+  PickedList,
   ImportOutcome,
   LatestResponse,
   ReminderRule,
@@ -93,7 +94,7 @@ export interface HealthlineApi {
   compare: { get(profileId: string, reportA?: string | null, reportB?: string | null): Promise<CompareView | null> }
   import: {
     /** Native open-file picker (the one allowed system dialog). Empty list when cancelled. */
-    pickFiles(): Promise<ImportFile[]>
+    pickFiles(): Promise<PickedList>
     /** Imports into the profile as pending reports. One outcome per file, in order; a failure never undoes the others. */
     files(profileId: string, files: ImportFile[]): Promise<ImportOutcome[]>
     /** Live progress of running batches (per file and per page). Returns an unsubscribe function. */
@@ -136,6 +137,11 @@ export interface HealthlineApi {
     answerUnread(reportId: string, id: string, answer: 'dismissed' | 'add'): Promise<ReviewView>
   }
   files: {
+    /**
+     * Files dropped on the window, handed over by their place on disk so none is loaded in the window. One entry per
+     * file, in order; null when it has no place on disk or is not a file (the window then reads it itself).
+     */
+    dropped(files: File[]): Promise<(ImportFile | null)[]>
     /** The stored original, unchanged, for the page viewer. */
     original(sourceFileId: string): Promise<{ mime: string; name: string; bytes: ArrayBuffer }>
     /** A straightened page image (PNG) made from a scan or photo, as the readers saw it. */
@@ -213,7 +219,7 @@ export interface HealthlineApi {
   documents: {
     list(profileId: string): Promise<DocumentsView>
     /** Native open-file picker for documents (PDFs and photos). Empty list when cancelled. */
-    pickFiles(): Promise<ImportFile[]>
+    pickFiles(): Promise<PickedList>
     /** One outcome per file, in order. Text is read afterwards in the background (see onChanged). */
     add(profileId: string, items: DocumentAddInput[]): Promise<{ outcomes: DocumentAddOutcome[]; view: DocumentsView }>
     update(id: string, input: DocumentInput): Promise<DocumentsView>
@@ -310,6 +316,7 @@ export const IPC = {
   reviewAnswerAmendment: 'review:answerAmendment',
   reviewAnswerUnread: 'review:answerUnread',
   filesPageImage: 'files:pageImage',
+  filesDropped: 'files:dropped',
   reviewGet: 'review:get',
   reviewAccept: 'review:accept',
   reviewCorrect: 'review:correct',

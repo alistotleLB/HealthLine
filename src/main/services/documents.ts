@@ -17,6 +17,7 @@ import type {
 import { dayOf, fmtDay, isDay } from '../../core/days'
 import { suggestDocumentDate } from '../../core/docdate'
 import { MEASUREMENTS, measurementText } from '../../core/measurements'
+import { MAX_FILE_BYTES, MAX_FILES } from '../../core/file-limits'
 import { findExcerpt, matchesAll, queryWords, dayWords } from '../../core/search'
 import type { Store, StoredDocument } from '../db/store'
 import { readOriginalBytes, removeOriginal, sha256, sniffMime, writeOriginal } from '../files'
@@ -30,8 +31,8 @@ export const DOCUMENT_KINDS: { kind: DocumentKind; label: string }[] = [
   { kind: 'other', label: 'Other' }
 ]
 
-const MAX_BYTES = 100 * 1024 * 1024
-const MAX_FILES = 50
+/** Pages of one document read for search (a scanned page takes seconds). The rest are listed as not read. */
+const MAX_PAGES_READ = 100
 const ACCEPTED = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/heic'])
 
 // ---------- reading the view ----------
@@ -154,11 +155,11 @@ export interface ReadText {
   failedPages: number[]
 }
 
-/** Text of every readable page, line by line. Text pages keep the PDF's own text; scans and photos go through OCR. */
+/** Text of the readable pages (the first MAX_PAGES_READ), line by line. Text pages keep the PDF's own text; scans and photos go through OCR. */
 export async function readDocumentText(bytes: Uint8Array, mime: string): Promise<ReadText> {
   const { readDocument } = await import('../extract/scan')
   const { toLines, joinItems } = await import('../extract/layout')
-  const read = await readDocument(bytes, mime as Parameters<typeof readDocument>[1])
+  const read = await readDocument(bytes, mime as Parameters<typeof readDocument>[1], { maxPages: MAX_PAGES_READ })
   const pages = read.pages.map((p) => ({
     page: p.page,
     source: p.source === 'text' ? ('text' as const) : ('ocr' as const),
@@ -167,40 +168,55 @@ export async function readDocumentText(bytes: Uint8Array, mime: string): Promise
       .filter(Boolean)
       .join('\n')
   }))
-  return { pageCount: read.pageCount, pages, failedPages: read.failedPages.map((f) => f.page).sort((a, b) => a - b) }
+  const notRead = Array.from({ length: Math.max(0, read.pageCount - MAX_PAGES_READ) }, (_, i) => MAX_PAGES_READ + 1 + i)
+  return { pageCount: read.pageCount, pages, failedPages: [...read.failedPages.map((f) => f.page).sort((a, b) => a - b), ...notRead] }
 }
 
-// Text read for a date suggestion, kept briefly so adding the same file doesn't read (OCR) it twice.
-const readEarly = new Map<string, Promise<ReadText>>()
-const READ_EARLY_MAX = 20
+// Files are read one at a time (OCR is heavy), whether for a date suggestion or for a document already added
+// (audit A43). Suggestions go first: someone is waiting for them.
+const waiting: Record<'suggestion' | 'document', (() => Promise<void>)[]> = { suggestion: [], document: [] }
+let reading = false
 
-function readKept(bytes: Uint8Array, mime: string, deps: DocumentDeps, hash = sha256(bytes)): Promise<ReadText> {
-  const kept = readEarly.get(hash)
-  if (kept) {
-    readEarly.delete(hash)
-    return kept
-  }
-  return (deps.readText ?? readDocumentText)(bytes, mime)
+function inTurn<T>(lane: 'suggestion' | 'document', job: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    waiting[lane].push(() => job().then(resolve, reject))
+    if (!reading) void readWaiting()
+  })
+}
+
+async function readWaiting(): Promise<void> {
+  reading = true
+  await Promise.resolve() // never start inside the caller's own change
+  for (let job; (job = waiting.suggestion.shift() ?? waiting.document.shift()); ) await job()
+  reading = false
+}
+
+// The newest readings (text only), so suggesting a date for a file and adding it read it once, in either order.
+const readings = new Map<string, ReadText>()
+
+/** Called in turn only, so the same file is never read twice at once. */
+async function readOnce(bytes: Uint8Array, mime: string, deps: DocumentDeps, hash = sha256(bytes)): Promise<ReadText> {
+  const kept = readings.get(hash)
+  if (kept) return kept
+  const read = await (deps.readText ?? readDocumentText)(bytes, mime)
+  readings.set(hash, read)
+  while (readings.size > MAX_FILES) readings.delete(readings.keys().next().value as string)
+  return read
 }
 
 /** Reads a file before it is added and suggests the date printed on it (a suggestion the person checks). */
-export async function suggestDate(file: unknown, deps: DocumentDeps = {}): Promise<DocumentDateSuggestion | null> {
-  const bytes = fileBytes((file as { bytes?: unknown } | null)?.bytes)
-  const mime = sniffMime(bytes)
-  if (!mime || !ACCEPTED.has(mime)) return null
-  const hash = sha256(bytes)
-  let read = readEarly.get(hash)
-  if (!read) {
-    read = (deps.readText ?? readDocumentText)(bytes, mime)
-    readEarly.set(hash, read)
-    read.catch(() => readEarly.delete(hash))
-    while (readEarly.size > READ_EARLY_MAX) readEarly.delete(readEarly.keys().next().value as string)
-  }
-  try {
-    return suggestDocumentDate((await read).pages, today())
-  } catch {
-    return null
-  }
+export function suggestDate(file: unknown, deps: DocumentDeps = {}): Promise<DocumentDateSuggestion | null> {
+  return inTurn('suggestion', async () => {
+    // A picked file is loaded from disk here, when its turn comes.
+    const bytes = fileBytes((file as { bytes?: unknown } | null)?.bytes)
+    const mime = sniffMime(bytes)
+    if (!mime || !ACCEPTED.has(mime)) return null
+    try {
+      return suggestDocumentDate((await readOnce(bytes, mime, deps)).pages, today())
+    } catch {
+      return null
+    }
+  })
 }
 
 function fileBytes(bytesIn: unknown): Uint8Array {
@@ -209,18 +225,18 @@ function fileBytes(bytesIn: unknown): Uint8Array {
   else if (ArrayBuffer.isView(bytesIn)) bytes = new Uint8Array(bytesIn.buffer, bytesIn.byteOffset, bytesIn.byteLength)
   else throw new Error('This file could not be read.')
   if (bytes.byteLength === 0) throw new Error('This file is empty or too large (100 MB at most).')
-  if (bytes.byteLength > MAX_BYTES) throw new Error('This file is too large (100 MB at most).')
+  if (bytes.byteLength > MAX_FILE_BYTES) throw new Error('This file is too large (100 MB at most).')
   return bytes
 }
 
-let queue: Promise<void> = Promise.resolve()
+let last: Promise<void> = Promise.resolve()
 let pending = 0
 
 /** Reads documents one after another (OCR is heavy). Resolves when this one is done. */
 function enqueue(store: Store, id: string, deps: DocumentDeps): Promise<void> {
   pending++
-  const run = queue.then(() => readOne(store, id, deps)).finally(() => pending--)
-  queue = run.catch(() => undefined)
+  const run = inTurn('document', () => readOne(store, id, deps)).finally(() => pending--)
+  last = run.catch(() => undefined)
   return run
 }
 
@@ -231,7 +247,7 @@ export function documentsBeingRead(): boolean {
 
 /** For tests: resolves once every queued reading has finished. */
 export async function documentsIdle(): Promise<void> {
-  while (pending > 0) await queue
+  while (pending > 0) await last
 }
 
 async function readOne(store: Store, id: string, deps: DocumentDeps): Promise<void> {
@@ -240,7 +256,7 @@ async function readOne(store: Store, id: string, deps: DocumentDeps): Promise<vo
   let result: ReadText | null = null
   try {
     const bytes = readOriginalBytes(store, d.storedPath)
-    result = await readKept(bytes, d.mime, deps)
+    result = await readOnce(bytes, d.mime, deps, d.sha256)
   } catch {
     result = null
   }
@@ -337,6 +353,7 @@ export function removeDocument(store: Store, id: unknown): DocumentsView {
     throw new Error(`HealthLine couldn\u2019t delete its copy of \u201c${d.title}\u201d. Close any program that has it open and try again.`)
   }
   store.deleteDocument(d.id)
+  readings.delete(d.sha256)
   store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)
 }
@@ -345,6 +362,7 @@ export function readTextAgain(store: Store, id: unknown, deps: DocumentDeps = {}
   const d = documentOf(store, id)
   if (d.textState === 'reading') throw new Error('HealthLine is still reading this document.')
   store.restartDocumentText(d.id)
+  readings.delete(d.sha256) // a fresh reading, not the kept one
   enqueue(store, d.id, deps).catch(() => undefined)
   return buildDocuments(store, d.profileId)
 }

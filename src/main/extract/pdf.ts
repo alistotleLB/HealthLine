@@ -3,7 +3,7 @@
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import type { PageReading, TextItem } from './page'
-import { mirror, rotateQuarter, type Raster } from './image/raster'
+import { mirror, rotateQuarter, toGray, type Raster } from './image/raster'
 import { ExtractError } from './types'
 
 export type { PdfPage, TextItem } from './page'
@@ -18,11 +18,14 @@ function loadPdfJs(): Promise<PdfJs> {
   return pdfjsPromise
 }
 
-/** pdf.js's WASM decoders (JPEG 2000, JBIG2 images in scans) load from its own folder, offline. */
-function wasmDir(): string | undefined {
+/**
+ * A folder pdf.js ships and loads from offline: its WASM decoders (JPEG 2000, JBIG2 images in scans) and the
+ * standard fonts (Helvetica and the like, for drawing pages whose file does not carry them).
+ */
+function pdfjsDir(sub: 'wasm' | 'standard_fonts'): string | undefined {
   try {
     const req = createRequire(typeof __filename !== 'undefined' ? __filename : join(process.cwd(), 'index.js'))
-    return join(dirname(req.resolve('pdfjs-dist/package.json')), 'wasm') + '/'
+    return join(dirname(req.resolve('pdfjs-dist/package.json')), sub) + '/'
   } catch {
     return undefined
   }
@@ -52,7 +55,8 @@ async function openPdf(bytes: Uint8Array): Promise<{ pdfjs: PdfJs; doc: PdfDoc; 
       useSystemFonts: false,
       isOffscreenCanvasSupported: false,
       isImageDecoderSupported: false,
-      wasmUrl: wasmDir(),
+      wasmUrl: pdfjsDir('wasm'),
+      standardFontDataUrl: pdfjsDir('standard_fonts'),
       verbosity: 0
     } as never)
     const doc = await task.promise
@@ -144,9 +148,10 @@ export async function readPdf(bytes: Uint8Array): Promise<PageReading[]> {
 
 export type PdfPageContent =
   | { page: number; kind: 'text'; reading: PageReading }
-  | { page: number; kind: 'image'; image: Raster }
+  /** writing: the page draws text or letter shapes, so a reading without a single word is a failure, not a blank page. */
+  | { page: number; kind: 'image'; image: Raster; writing: boolean }
   | { page: number; kind: 'failed'; message: string }
-  /** A page with no text and no picture: nothing to read, and nothing a retry would change. */
+  /** A blank page: nothing drawn, or nothing that can be seen. Nothing to read, and nothing a retry would change. */
   | { page: number; kind: 'empty' }
 
 type Matrix = [number, number, number, number, number, number]
@@ -192,62 +197,184 @@ function toRaster(img: PdfImageData): Raster {
   return { width: w, height: h, channels: 4, data: out }
 }
 
+interface Picture {
+  /** pdf.js's id of the picture's pixels; null when they are written into the page itself. */
+  name: string | null
+  m: Matrix
+  area: number
+  /** The picture's own size in pixels (0 when not told). */
+  width: number
+  height: number
+  /** A plain picture whose pixels can be read directly (not a one-colour mask or a group of small ones). */
+  plain: boolean
+}
+
 interface PageOps {
-  /** The largest picture painted on the page, and the share of the page it covers (0-1). */
-  best: { name: string; m: Matrix; area: number } | null
+  /** Every picture painted on the page. */
+  pictures: Picture[]
+  /** The share of the page the pictures cover together (0-1; overlaps count twice). */
   coverage: number
   /** Text-drawing operations painted invisibly (render mode 3, a scan's hidden OCR layer) and visibly. */
   hiddenText: number
   visibleText: number
+  /** Shapes the size of printed characters that are not plain boxes or lines: text drawn as outlines. */
+  letterShapes: number
+  /** Any drawing at all, boxes and lines included. */
+  painted: boolean
 }
 
-/** One pass over the page's drawing operations: its largest picture and whether its text is a hidden layer. */
+/** How many letter-sized outlines are in a pdf.js path ([op, x, y, ...] with its DrawOPS codes). */
+function letterShapesIn(path: ArrayLike<number>, m: Matrix): number {
+  let count = 0
+  let segments = 0
+  let curved = false
+  let top = Infinity
+  let bottom = -Infinity
+  const end = () => {
+    const h = bottom - top
+    // A box has four sides; a letter has curves or more corners. Printed text is about 3 to 40 points tall.
+    if ((curved || segments >= 6) && h >= 3 && h <= 40) count++
+    segments = 0
+    curved = false
+    top = Infinity
+    bottom = -Infinity
+  }
+  for (let i = 0; i < path.length; ) {
+    const op = path[i++]
+    const coords = op === 0 || op === 1 ? 2 : op === 2 ? 6 : op === 3 ? 4 : 0 // move, line, curve, quadratic, close
+    if (op === 0) end()
+    else if (coords) segments++
+    if (op === 2 || op === 3) curved = true
+    for (let k = 0; k < coords; k += 2) {
+      const y = apply(m, path[i + k], path[i + k + 1])[1]
+      top = Math.min(top, y)
+      bottom = Math.max(bottom, y)
+    }
+    i += coords
+  }
+  end()
+  return count
+}
+
+/** One pass over the page's drawing operations: its pictures, its shapes and whether its text is a hidden layer. */
 async function pageOps(pdfjs: PdfJs, page: PdfPageProxy): Promise<PageOps> {
   const viewport = page.getViewport({ scale: 1 })
+  const base = viewport.transform as Matrix
   const ops = await page.getOperatorList()
+  const O = pdfjs.OPS
   let ctm: Matrix = [1, 0, 0, 1, 0, 0]
   let mode = 0
   const stack: { ctm: Matrix; mode: number }[] = []
-  let best: PageOps['best'] = null
+  const pictures: Picture[] = []
   let hiddenText = 0
   let visibleText = 0
-  const SHOW = new Set([pdfjs.OPS.showText, pdfjs.OPS.showSpacedText, pdfjs.OPS.nextLineShowText, pdfjs.OPS.nextLineSetSpacingShowText])
+  let letterShapes = 0
+  let painted = false
+  const SHOW = new Set<number>([O.showText, O.showSpacedText, O.nextLineShowText, O.nextLineSetSpacingShowText])
+  const PAINT = new Set<number>([O.stroke, O.closeStroke, O.fill, O.eoFill, O.fillStroke, O.eoFillStroke, O.closeFillStroke, O.closeEOFillStroke])
+  const picture = (img: unknown, own: Matrix, plain: boolean, w?: unknown, h?: unknown) => {
+    const m = mul(base, own)
+    const o = (img && typeof img === 'object' ? img : {}) as { data?: unknown; width?: number; height?: number }
+    const name = typeof img === 'string' ? img : typeof o.data === 'string' ? o.data : null
+    pictures.push({ name, m, area: Math.abs(m[0] * m[3] - m[1] * m[2]), width: Number(w ?? o.width) || 0, height: Number(h ?? o.height) || 0, plain })
+  }
   for (let i = 0; i < ops.fnArray.length; i++) {
     const fn = ops.fnArray[i]
-    const args = ops.argsArray[i] as unknown[]
-    if (fn === pdfjs.OPS.save) stack.push({ ctm, mode })
-    else if (fn === pdfjs.OPS.restore) {
+    const args = (ops.argsArray[i] ?? []) as unknown[]
+    if (fn === O.save) stack.push({ ctm, mode })
+    else if (fn === O.restore || fn === O.paintFormXObjectEnd) {
       const top = stack.pop()
       if (top) ({ ctm, mode } = top)
-    } else if (fn === pdfjs.OPS.transform) ctm = mul(ctm, args as Matrix)
-    else if (fn === pdfjs.OPS.setTextRenderingMode) mode = Number(args?.[0]) || 0
+    } else if (fn === O.paintFormXObjectBegin) {
+      stack.push({ ctm, mode })
+      if (args[0]) ctm = mul(ctm, args[0] as Matrix)
+    } else if (fn === O.transform) ctm = mul(ctm, args as unknown as Matrix)
+    else if (fn === O.setTextRenderingMode) mode = Number(args[0]) || 0
     else if (SHOW.has(fn)) {
       if (mode === 3 || mode === 7) hiddenText++
-      else visibleText++
-    } else if (fn === pdfjs.OPS.paintImageXObject || fn === pdfjs.OPS.paintInlineImageXObject) {
-      const m = mul(viewport.transform as Matrix, ctm)
-      const area = Math.abs(m[0] * m[3] - m[1] * m[2])
-      const name = typeof args[0] === 'string' ? args[0] : ''
-      if (name && (!best || area > best.area)) best = { name, m, area }
+      else if (!Array.isArray(args[0]) || args[0].some((g) => g && typeof g === 'object' && !(g as { isSpace?: boolean }).isSpace)) visibleText++
+    } else if (fn === O.paintImageXObject) picture(args[0], ctm, true, args[1], args[2])
+    else if (fn === O.paintInlineImageXObject || fn === O.paintImageMaskXObject) picture(args[0], ctm, false)
+    else if (fn === O.paintImageXObjectRepeat || fn === O.paintImageMaskXObjectRepeat) {
+      // The same picture several times: [picture, scale x, (skew x, skew y,) scale y, positions].
+      const [sx, kx, ky, sy, at] = (fn === O.paintImageMaskXObjectRepeat ? args.slice(1) : [args[1], 0, 0, args[2], args[3]]) as [number, number, number, number, ArrayLike<number>]
+      for (let k = 0; k + 1 < (at?.length ?? 0); k += 2) picture(args[0], mul(ctm, [sx, kx || 0, ky || 0, sy, at[k], at[k + 1]]), false)
+    } else if (fn === O.paintImageMaskXObjectGroup) {
+      for (const img of (args[0] ?? []) as { transform: Matrix }[]) picture(img, mul(ctm, img.transform), false)
+    } else if (fn === O.paintInlineImageXObjectGroup) {
+      for (const part of (args[1] ?? []) as { transform: Matrix; w: number; h: number }[]) picture(null, mul(ctm, part.transform), false, part.w, part.h)
+    } else if (fn === O.paintSolidColorImageMask || fn === O.shadingFill || fn === O.rawFillPath) painted = true
+    else if (fn === O.constructPath && PAINT.has(Number(args[0]))) {
+      painted = true
+      const path = (args[1] as unknown[] | undefined)?.[0]
+      if (path && typeof path === 'object' && 'length' in path) letterShapes += letterShapesIn(path as ArrayLike<number>, mul(base, ctm))
     }
   }
   const pageArea = viewport.width * viewport.height
-  return { best, coverage: best && pageArea > 0 ? best.area / pageArea : 0, hiddenText, visibleText }
+  const area = pictures.reduce((n, p) => n + p.area, 0)
+  return { pictures, coverage: pageArea > 0 ? Math.min(1, area / pageArea) : 0, hiddenText, visibleText, letterShapes, painted: painted || pictures.length > 0 || visibleText > 0 }
 }
 
-/** The largest picture painted on a page, turned the way it appears on the page. Null when there is none. */
-async function pageImage(page: PdfPageProxy, found: PageOps): Promise<{ image: Raster; coverage: number } | null> {
-  if (!found.best) return null
-  const b = found.best
-  const data = await new Promise<PdfImageData | null>((resolve) => {
-    const objs = (b.name.startsWith('g_') ? page.commonObjs : page.objs) as { get(name: string, cb: (v: unknown) => void): void }
+/** A picture's pixels from pdf.js; null when it could not be decoded. */
+function pictureData(page: PdfPageProxy, name: string): Promise<PdfImageData | null> {
+  return new Promise((resolve) => {
+    const objs = (name.startsWith('g_') ? page.commonObjs : page.objs) as { get(name: string, cb: (v: unknown) => void): void }
     try {
-      objs.get(b.name, (v) => resolve((v as PdfImageData) ?? null))
+      objs.get(name, (v) => resolve((v as PdfImageData) ?? null))
     } catch {
       resolve(null)
     }
   })
-  if (!data || !data.data || !data.width || !data.height) return null
+}
+
+/** The long side, in pixels, page pictures are read at: plenty for print, and bounded memory and time. */
+export const MAX_PAGE_SIDE = 3200
+
+/** The whole page drawn as one picture, everything on it included (audit A25). Null when nothing can be seen on it. */
+async function drawPage(doc: PdfDoc, page: PdfPageProxy, found: PageOps): Promise<Raster | null> {
+  // pdf.js skips a picture it cannot decode without a word: such a page must fail, not lose a part.
+  for (const name of new Set(found.pictures.map((p) => p.name))) {
+    if (name && !(await pictureData(page, name))) throw new Error('A picture on this page could not be decoded.')
+  }
+  const base = page.getViewport({ scale: 1 })
+  // Pictures at their own sharpness (150 dpi at least); text and shapes at 300 dpi.
+  let scale = found.visibleText || found.letterShapes ? 300 / 72 : 150 / 72
+  for (const p of found.pictures) {
+    const w = Math.hypot(p.m[0], p.m[1])
+    const h = Math.hypot(p.m[2], p.m[3])
+    if (w > 0 && h > 0) scale = Math.max(scale, p.width / w, p.height / h)
+  }
+  scale = Math.min(scale, MAX_PAGE_SIDE / Math.max(base.width, base.height))
+  const viewport = page.getViewport({ scale })
+  const W = Math.max(1, Math.ceil(viewport.width))
+  const H = Math.max(1, Math.ceil(viewport.height))
+  const factory = doc.canvasFactory as { create(w: number, h: number): { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D }; destroy(c: unknown): void }
+  const drawn = factory.create(W, H)
+  try {
+    await page.render({ canvas: drawn.canvas, viewport, background: '#ffffff' }).promise
+    const px = drawn.context.getImageData(0, 0, W, H).data
+    const image: Raster = { width: W, height: H, channels: 4, data: new Uint8Array(px.buffer, px.byteOffset, px.byteLength) }
+    return isBlank(image) ? null : image
+  } finally {
+    factory.destroy(drawn)
+  }
+}
+
+/** One even colour all over (a few stray pixels aside). */
+function isBlank(img: Raster): boolean {
+  const d = toGray(img).data
+  const counts = new Uint32Array(256)
+  for (let i = 0; i < d.length; i++) counts[d[i]]++
+  const paper = counts.indexOf(Math.max(...counts))
+  let ink = 0
+  for (let v = 0; v < 256; v++) if (Math.abs(v - paper) > 24) ink += counts[v]
+  return ink < 20
+}
+
+/** One picture's own pixels, turned the way it appears on the page. */
+async function pageImage(page: PdfPageProxy, b: Picture): Promise<Raster> {
+  const data = await pictureData(page, b.name!)
+  if (!data || !data.data || !data.width || !data.height) throw new Error('The picture on this page could not be decoded.')
   let image = toRaster(data)
   // Image space: data row 0 is the top (y = 1). Where do the data's x and y axes point on the page?
   const [ox, oy] = apply(b.m, 0, 1)
@@ -270,40 +397,59 @@ async function pageImage(page: PdfPageProxy, found: PageOps): Promise<{ image: R
   const [q, flip] = turns[key] ?? [0, false]
   if (flip) image = mirror(image)
   image = rotateQuarter(image, q)
-  return { image, coverage: found.coverage }
+  return image
 }
 
 /**
- * Read a PDF page by page: pages with text keep the PDF's own text; pages that are pictures (scans) give their
- * picture for OCR. A page that cannot be read is reported on its own and never fails the whole file.
+ * With fewer letter shapes than this, a page's few printed words are its text and the shapes a logo; from here on
+ * the page is text drawn as outlines.
+ */
+const OUTLINED_TEXT = 40
+
+/** What one page holds, for the readers (see PdfPageContent). Throws when the page cannot be read. */
+async function pageContent(pdfjs: PdfJs, doc: PdfDoc, page: PdfPageProxy, p: number): Promise<PdfPageContent> {
+  const { items, width, height } = await textItemsOf(page)
+  const letters = items.filter((i) => /[\p{L}\p{N}]/u.test(i.str)).length
+  const found = await pageOps(pdfjs, page)
+  // A scan that comes with its own hidden text layer (scanner apps, office copiers): the pictures cover the
+  // page and the text is painted invisibly. That text is the scanner's OCR, so the pictures are read instead.
+  const hiddenLayer = found.coverage >= 0.8 && found.hiddenText > 0 && found.hiddenText >= 4 * found.visibleText
+  const text: PdfPageContent = { page: p, kind: 'text', reading: { page: p, source: 'text', width, height, items } }
+  if (!hiddenLayer && (letters >= 12 || (letters > 0 && found.coverage < 0.4 && found.letterShapes < OUTLINED_TEXT))) return text
+  const nothing: PdfPageContent = letters > 0 ? text : { page: p, kind: 'empty' }
+  if (!found.painted) return nothing
+  // The usual scan, one picture and nothing else to read: its own pixels, untouched. Anything more (a page in
+  // two halves or strips, a one-colour mask, text drawn as shapes, a typed line over a scan) is read whole (A25).
+  const [only] = found.pictures
+  const direct = found.pictures.length === 1 && only.plain && only.name && !found.visibleText && !found.letterShapes
+  const image = direct ? await pageImage(page, only) : await drawPage(doc, page, found)
+  return image ? { page: p, kind: 'image', image, writing: found.visibleText > 0 || found.letterShapes >= OUTLINED_TEXT } : nothing
+}
+
+/**
+ * Read a PDF page by page: pages with text keep the PDF's own text; pages that are pictures (scans) or shapes give
+ * one picture of the page for OCR. maxPages reads only the first pages of a long file. A page that cannot be read is
+ * reported on its own and never fails the whole file.
  */
 export async function readPdfPages(
   bytes: Uint8Array,
-  opts: { pages?: number[]; onStart?: (total: number) => void; onPage?: (page: PdfPageContent) => Promise<void> | void; signal?: AbortSignal } = {}
+  opts: { pages?: number[]; maxPages?: number; onStart?: (total: number) => void; onPage?: (page: PdfPageContent) => Promise<void> | void; signal?: AbortSignal } = {}
 ): Promise<{ pageCount: number }> {
   const { pdfjs, doc, destroy } = await openPdf(bytes)
   try {
-    const wanted = [...new Set(opts.pages?.length ? opts.pages : Array.from({ length: doc.numPages }, (_, i) => i + 1))].filter((p) => p >= 1 && p <= doc.numPages).sort((a, b) => a - b)
+    const wanted = [...new Set(opts.pages?.length ? opts.pages : Array.from({ length: doc.numPages }, (_, i) => i + 1))].filter((p) => p >= 1 && p <= Math.min(doc.numPages, opts.maxPages ?? Infinity)).sort((a, b) => a - b)
     opts.onStart?.(wanted.length)
     for (const p of wanted) {
       if (opts.signal?.aborted) throw abortError()
       let content: PdfPageContent
+      let page: PdfPageProxy | null = null
       try {
-        const page = await doc.getPage(p)
-        const { items, width, height } = await textItemsOf(page)
-        const letters = items.filter((i) => /[\p{L}\p{N}]/u.test(i.str)).length
-        const found = await pageOps(pdfjs, page)
-        // A scan that comes with its own hidden text layer (scanner apps, office copiers): the picture covers the
-        // page and the text is painted invisibly. That text is the scanner's OCR, so the picture is read instead.
-        const hiddenLayer = found.coverage >= 0.8 && found.hiddenText > 0 && found.hiddenText >= 4 * found.visibleText
-        const textPage = !hiddenLayer && (letters >= 12 || (letters > 0 && found.coverage < 0.4))
-        const img = textPage ? null : await pageImage(page, found)
-        if (textPage || (letters > 0 && !img)) content = { page: p, kind: 'text', reading: { page: p, source: 'text', width, height, items } }
-        else if (img) content = { page: p, kind: 'image', image: img.image }
-        else content = { page: p, kind: 'empty' }
-        page.cleanup()
+        page = await doc.getPage(p)
+        content = await pageContent(pdfjs, doc, page, p)
       } catch {
         content = { page: p, kind: 'failed', message: `Page ${p} could not be read; it may be damaged.` }
+      } finally {
+        page?.cleanup() // its pictures leave memory before the reading starts
       }
       await opts.onPage?.(content)
     }
