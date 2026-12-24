@@ -21,7 +21,7 @@ import { Store } from '../../src/main/db/store'
 
 const REAL = process.env.HEALTHLINE_REAL_AI === '1' && process.env.HEALTHLINE_AI_STANDIN !== '1'
 const OUT = join(process.cwd(), '.test-data', 'stage5-real')
-const PRICE = { in: 4, out: 20 } // Claude Opus 5.5, $ per MTok
+const PRICE = { in: 4, out: 20 } // Claude Opus 5.6, $ per MTok
 const BUDGET = Number(process.env.HEALTHLINE_AI_BUDGET_USD ?? 1.5)
 
 let spent = 0

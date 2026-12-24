@@ -59,7 +59,7 @@ function seed(store: Store) {
   return { profile, r1, r2, r3, g1, g1b, g2, k2, c2, p3 }
 }
 
-function okFetch(json: unknown, model = 'claude-opus-5-5'): FetchLike {
+function okFetch(json: unknown, model = 'claude-opus-5-6'): FetchLike {
   return vi.fn(async () => ({
     ok: true,
     status: 200,
@@ -165,21 +165,42 @@ describe('summary input', () => {
 })
 
 describe('AI service', () => {
-  it('defaults to Anthropic and claude-opus-5-5, and never returns the key', async () => {
+  it('defaults to Anthropic and claude-opus-5-6, and never returns the key', async () => {
     const store = freshStore()
     const creds = new MemoryCredentialStore()
     const ai = createAiService(store, { credentials: creds, standIn: false })
-    expect(await ai.settings()).toEqual({ provider: 'anthropic', model: 'claude-opus-5-5', hasKey: false })
+    expect(await ai.settings()).toEqual({ provider: 'anthropic', model: 'claude-opus-5-6', hasKey: false })
     const after = await ai.setKey('  sk-ant-api03-test-not-real  ')
-    expect(after).toEqual({ provider: 'anthropic', model: 'claude-opus-5-5', hasKey: true })
+    expect(after).toEqual({ provider: 'anthropic', model: 'claude-opus-5-6', hasKey: true })
     expect(JSON.stringify(after)).not.toContain('sk-ant')
     expect(await creds.get()).toBe('sk-ant-api03-test-not-real')
     await expect(ai.setKey('short')).rejects.toThrow()
     expect((await ai.clearKey()).hasKey).toBe(false)
-    expect(await ai.setSettings({ provider: 'none', model: 'claude-opus-5-5' })).toMatchObject({ provider: 'none' })
+    expect(await ai.setSettings({ provider: 'none', model: 'claude-opus-5-6' })).toMatchObject({ provider: 'none' })
     expect(await ai.status()).toMatchObject({ state: 'off', reason: 'disabled' })
     await ai.setSettings({ provider: 'local', model: '' })
     expect(await ai.status()).toMatchObject({ state: 'off', reason: 'local_not_set_up' })
+  })
+
+  it('moves a stored earlier default to the current one, and keeps a model the person typed', async () => {
+    const store = freshStore()
+    const ai = createAiService(store, { credentials: new MemoryCredentialStore(), standIn: false })
+    store.setSetting('ai.model', 'claude-opus-5-5')
+    expect((await ai.settings()).model).toBe('claude-opus-5-6')
+    store.setSetting('ai.model', 'claude-sonnet-5-6')
+    expect((await ai.settings()).model).toBe('claude-sonnet-5-6')
+  })
+
+  it('does not use an answer that stopped because it could not keep to the schema', async () => {
+    const fetch: FetchLike = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ stop_reason: 'schema_enforcement_failed', content: [{ type: 'text', text: '{"sentences":[]}' }] })
+    })
+    const p = new AnthropicProvider(async () => 'sk-ant-api03-test-not-real', 'claude-opus-5-6', { fetch })
+    const res = await p.generate({ system: '', user: '', input: {}, schema: {} })
+    expect(res).toMatchObject({ kind: 'failed', status: { state: 'unavailable' } })
   })
 
   // Audit A16 (2026-12-13): the key is read from Credential Manager once, not on every status check and call.
@@ -242,7 +263,7 @@ describe('AI service', () => {
     const s = seed(store)
     const fetch = okFetch({ sentences: [{ text: 'Glucose was 6.2 mmol/L.', evidence: [s.g2] }] })
     const ai = createAiService(store, { credentials: new MemoryCredentialStore('sk-ant-api03-test-not-real'), fetch, standIn: false })
-    expect(await ai.status()).toEqual({ state: 'ready', provider: 'anthropic', model: 'claude-opus-5-5' })
+    expect(await ai.status()).toEqual({ state: 'ready', provider: 'anthropic', model: 'claude-opus-5-6' })
     const res = await ai.summarize(s.profile.id, s.r2)
     expect(res.kind).toBe('ok')
     const [url, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string, { headers: Record<string, string>; body: string }]
@@ -250,7 +271,7 @@ describe('AI service', () => {
     expect(init.headers['x-api-key']).toBe('sk-ant-api03-test-not-real')
     expect(init.headers['anthropic-version']).toBeTruthy()
     const body = JSON.parse(init.body)
-    expect(body.model).toBe('claude-opus-5-5')
+    expect(body.model).toBe('claude-opus-5-6')
     expect(body.output_config.format.type).toBe('json_schema')
     expect(body.thinking).toBeUndefined()
     expect(body.temperature).toBeUndefined()
@@ -353,7 +374,7 @@ describe('AI service', () => {
         })
     )
     // A short timeout, through the provider directly.
-    const p = new AnthropicProvider(async () => 'sk-ant-api03-test-not-real', 'claude-opus-5-5', { fetch: aborting, timeoutMs: 10 })
+    const p = new AnthropicProvider(async () => 'sk-ant-api03-test-not-real', 'claude-opus-5-6', { fetch: aborting, timeoutMs: 10 })
     expect(await p.generate({ system: '', user: '{}', input: {}, schema: {} })).toEqual({ kind: 'failed', status: { state: 'unavailable', message: MESSAGES.timeout } })
   })
 

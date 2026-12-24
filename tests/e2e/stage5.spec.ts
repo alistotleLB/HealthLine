@@ -146,7 +146,7 @@ test('Stage 5: with AI off, the chat says so and findings keep HealthLine wordin
   const { app, page, errors } = L
   await setContentSize(app, 1440, 1000)
   await openDemo(page)
-  await page.evaluate(() => window.healthline.ai.setSettings({ provider: 'none', model: 'claude-opus-5-5' }))
+  await page.evaluate(() => window.healthline.ai.setSettings({ provider: 'none', model: 'claude-opus-5-6' }))
 
   await page.getByRole('link', { name: 'Ask my records' }).click()
   await expect(page.getByRole('heading', { name: 'Ask my records' })).toBeVisible()

@@ -7,7 +7,9 @@ import type { InputResult, InputTestHistory, SummaryInput } from './input'
 import { ASK_SCHEMA, QUESTIONS_SCHEMA, REVIEW_SCHEMA } from './stage5'
 import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
 
-export const DEFAULT_MODEL = 'claude-opus-5-5'
+export const DEFAULT_MODEL = 'claude-opus-5-6'
+/** Earlier defaults. Settings' Save stored the default, so a stored one means "no choice made". */
+export const OLD_DEFAULT_MODELS = ['claude-opus-5-5']
 export const STANDIN_MODEL = 'stand-in'
 export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages'
 export const ANTHROPIC_VERSION = '2026-10-21'
@@ -86,7 +88,7 @@ export class AnthropicProvider implements AiModelProvider {
       model: this.model,
       max_tokens: req.maxTokens ?? 16000,
       system: req.system,
-      // Thinking is always on for Opus 5.5 (adaptive); effort is the depth control.
+      // Thinking is always on for Opus 5.6 (adaptive); effort is the depth control.
       output_config: { effort: 'high', format: { type: 'json_schema', schema: req.schema } },
       messages: [
         {
@@ -128,7 +130,8 @@ export class AnthropicProvider implements AiModelProvider {
       return { kind: 'failed', status: unavailable(MESSAGES.badAnswer) }
     }
     if (msg.stop_reason === 'refusal') return { kind: 'failed', status: unavailable(MESSAGES.refused) }
-    if (msg.stop_reason === 'max_tokens') return { kind: 'failed', status: unavailable(MESSAGES.badAnswer) }
+    // Opus 5.6 can stop because it could not keep to the schema: that answer must not be used.
+    if (msg.stop_reason === 'max_tokens' || msg.stop_reason === 'schema_enforcement_failed') return { kind: 'failed', status: unavailable(MESSAGES.badAnswer) }
     const out = (msg.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('')
     try {
       return { kind: 'ok', json: JSON.parse(out), model: msg.model ?? this.model }

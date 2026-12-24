@@ -40,8 +40,8 @@ const ROOT = join(__dirname, '..', '..', 'samples')
 const OUT = process.env.HEALTHLINE_AI_MEASURE_OUT || join(__dirname, '..', '..', '.test-data', 'ai-measure')
 const BUDGET = Number(process.env.HEALTHLINE_AI_BUDGET_USD ?? 10)
 const RUNS = Number(process.env.HEALTHLINE_AI_RUNS ?? 2)
-// Claude Opus 5.5 list prices (claude-api skill, 2026-11): $4 / MTok input, $20 / MTok output (thinking included).
-const PRICE: Record<string, { in: number; out: number }> = { 'claude-opus-5-5': { in: 4, out: 20 } }
+// Claude Opus 5.6 list prices (models overview, 2026-12-24): $4 / MTok input, $20 / MTok output (thinking included).
+const PRICE: Record<string, { in: number; out: number }> = { 'claude-opus-5-6': { in: 4, out: 20 } }
 
 const TUNE = ['t03-qadisha-en-scan-si', 't08-zeitoun-fr-photo', 't11-qadisha-en-mixed', 't12-hillside-en-photo-heic', 't13-zeitoun-fr-photo-tilted', 't15-qadisha-en-photo-amended']
 const HOLDOUT = ['h02-corniche-en-photo', 'h03-pins-fr-scan', 'h07-arz-en-photo-prevfirst', 'h08-mimosa-fr-scan-twocol', 'h10-cedarvale-en-scan-unitcell', 'h11-glycines-fr-photo-cumul', 'h12-northgate-en-scan-panels']
@@ -67,7 +67,7 @@ const calls: Call[] = []
 let lastUsage: { status: number; input: number; output: number; model: string | null; error?: string } | null = null
 const usage = () => lastUsage
 const spent = () => calls.reduce((n, c) => n + c.cost, 0)
-const priceOf = (model: string | null) => PRICE[model ?? DEFAULT_MODEL] ?? PRICE['claude-opus-5-5']
+const priceOf = (model: string | null) => PRICE[model ?? DEFAULT_MODEL] ?? PRICE['claude-opus-5-6']
 
 const recordingFetch: FetchLike = async (url, init) => {
   const res = await (globalThis.fetch as unknown as FetchLike)(url, init)

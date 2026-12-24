@@ -28,7 +28,7 @@ const REAL = process.env.HEALTHLINE_REAL_AI === '1' && process.env.HEALTHLINE_AI
 const SAMPLES = join(__dirname, '..', '..', 'samples')
 const OUT = process.env.HEALTHLINE_AI_MEASURE_OUT || join(__dirname, '..', '..', '.test-data', 'ai-first-measure')
 const BUDGET = Number(process.env.HEALTHLINE_AI_BUDGET_USD ?? 3)
-const PRICE = { in: 4, out: 20 } // Claude Opus 5.5, $ per MTok (thinking included in output)
+const PRICE = { in: 4, out: 20 } // Claude Opus 5.6, $ per MTok (thinking included in output)
 const IDS = [
   'tune/t03-qadisha-en-scan-si.pdf',
   'tune/t08-zeitoun-fr-photo.png',

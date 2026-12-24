@@ -6,7 +6,7 @@ import type { Store } from '../db/store'
 import { CachedCredentialStore, type CredentialStore, MemoryCredentialStore, WindowsCredentialStore } from './credentials'
 import { buildSummaryInput } from './input'
 import { SUMMARY_OUTPUT_SCHEMA, SUMMARY_SYSTEM_PROMPT } from './prompt'
-import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, StandInProvider } from './providers'
+import { AnthropicProvider, DEFAULT_MODEL, type FetchLike, LocalProvider, NoneProvider, OLD_DEFAULT_MODELS, StandInProvider } from './providers'
 import type { AiModelProvider, ModelRequest, ModelResponse } from './types'
 import { numbersAllowed, recordNumbers } from './guard'
 import { createStage5 } from './stage5-service'
@@ -104,7 +104,7 @@ export function createAiService(store: Store, opts: AiServiceOptions = {}): AiSe
   function readSettings(): { provider: AiProvider; model: string } {
     const p = store.getSetting(PROVIDER_KEY) as AiProvider | null
     const m = store.getSetting(MODEL_KEY)
-    return { provider: p && PROVIDERS.includes(p) ? p : 'anthropic', model: m && m.trim() ? m : DEFAULT_MODEL }
+    return { provider: p && PROVIDERS.includes(p) ? p : 'anthropic', model: m && m.trim() && !OLD_DEFAULT_MODELS.includes(m) ? m : DEFAULT_MODEL }
   }
 
   async function hasKey(): Promise<boolean> {

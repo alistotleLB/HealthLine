@@ -604,7 +604,7 @@ export type AiProvider = 'anthropic' | 'local' | 'none'
 
 export interface AiSettings {
   provider: AiProvider
-  model: string // e.g. "claude-opus-5-5"
+  model: string // e.g. "claude-opus-5-6"
   hasKey: boolean // never the key itself
 }
 

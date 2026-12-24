@@ -9,7 +9,7 @@ import { BackupSettings } from './BackupSettings'
 import { UpdateStatus } from '../components/Release'
 import { useUpdateState } from '../lib/updates'
 
-export const DEFAULT_MODEL = 'claude-opus-5-5'
+export const DEFAULT_MODEL = 'claude-opus-5-6'
 
 const PROVIDERS: { value: AiProvider; label: string; help: string }[] = [
   { value: 'anthropic', label: 'Anthropic Claude', help: 'Sends only your confirmed results, age and sex to Anthropic; Ask my records also sends your timeline (medicines, measurements, symptoms, illnesses, doctor\u2019s notes and document titles). Never your name. Needs an API key.' },

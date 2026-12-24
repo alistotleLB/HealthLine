@@ -252,7 +252,7 @@ export function createDevFixtureApi(): HealthlineApi {
   let manualCount = 0
   const handResults: HandResult[] = []
   let reportSeq = 0
-  let ai: AiSettings = { provider: 'anthropic', model: 'claude-opus-5-5', hasKey: mode === 'ai-on' || mode === 'ai-down' }
+  let ai: AiSettings = { provider: 'anthropic', model: 'claude-opus-5-6', hasKey: mode === 'ai-on' || mode === 'ai-down' }
   let summary: AiSummary | null = null
 
   // Sample (already confirmed) reports: one invented PDF per date, built on first use.
