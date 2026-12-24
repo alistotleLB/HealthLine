@@ -19,6 +19,8 @@ export interface NumberOptions {
    * Numbers that could still be read two ways are caught first by ambiguousTypedNumber (readTypedNumber does both).
    */
   typed?: boolean
+  /** Reads as versions up to 1.4.0 did: on a decimal-comma report "0.125" was 125 (valueMisreadBy140). */
+  loneZeroGroups?: boolean
 }
 
 const SPACES = /[\s    ]+/g
@@ -85,7 +87,7 @@ export function parseNumber(text: string, opts: NumberOptions = {}): ParsedNumbe
   if (hasDot) {
     // On a decimal-comma report a dot only groups thousands: "248.000" = 248000, "150.000 - 400.000".
     // Nothing groups thousands after a lone 0: "0.125" is always a decimal (audit A5).
-    if (opts.decimalComma === true && !opts.typed && !s.startsWith('0.') && /^\d{1,3}(?:\.\d{3})+$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
+    if (opts.decimalComma === true && !opts.typed && (opts.loneZeroGroups || !s.startsWith('0.')) && /^\d{1,3}(?:\.\d{3})+$/.test(s)) return { value: sign * Number(s.replace(/\./g, '')), comparator, decimals: 0 }
     const m = /^(\d+)\.(\d+)$/.exec(s)
     if (m) return { value: sign * Number(s), comparator, decimals: m[2].length }
     // "1.234.567" dot thousands.
@@ -102,8 +104,13 @@ export function parseNumber(text: string, opts: NumberOptions = {}): ParsedNumbe
  * its "1,250" is asked about, never settled by counting.
  */
 export function decimalStyleOf(texts: (string | null | undefined)[]): boolean | null {
-  let comma = 0
-  let point = 0
+  return styleOfEvidence(decimalEvidence(texts))
+}
+
+/** Which decimal signs these printed numbers prove; both on one report means it has no one style (audit A5). */
+export function decimalEvidence(texts: (string | null | undefined)[]): { comma: boolean; point: boolean } {
+  let comma = false
+  let point = false
   for (const t of texts) {
     for (const [n] of (t ?? '').matchAll(/\d[\d.,]*\d/g)) {
       const at = Math.max(n.lastIndexOf('.'), n.lastIndexOf(','))
@@ -111,11 +118,34 @@ export function decimalStyleOf(texts: (string | null | undefined)[]): boolean | 
       const whole = n.slice(0, at)
       // One kind of separator before three digits: thousands or a decimal. Both kinds ("1.234,5"): the last is the decimal.
       if (!/[.,]/.test(whole.replaceAll(n[at], '')) && (n.length - at === 4 && Number(whole) !== 0 || whole.includes(n[at]))) continue
-      if (n[at] === ',') comma++
-      else point++
+      if (n[at] === ',') comma = true
+      else point = true
     }
   }
-  return comma > 0 === point > 0 ? null : comma > 0
+  return { comma, point }
+}
+
+/** One style from what is proven: true for commas, false for points, null when nothing is, or both are. */
+export const styleOfEvidence = (e: { comma: boolean; point: boolean }): boolean | null => (e.comma === e.point ? null : e.comma)
+
+const LONE_ZERO = /(?<![\d.,])0\.\d{3}(?![\d.,])/
+
+/**
+ * Versions up to 1.4.0 read a printed "0.125" as 125 on a report that writes decimals with commas. The number as it is
+ * read now, when the saved one is exactly that old misreading; else null.
+ */
+export function valueMisreadBy140(text: string, saved: number | null): ParsedNumber | null {
+  if (saved === null || !LONE_ZERO.test(text)) return null
+  const now = parseNumber(text)
+  return now && now.value !== saved && parseNumber(text, { decimalComma: true, loneZeroGroups: true })?.value === saved ? now : null
+}
+
+/** valueMisreadBy140 for a printed range ("0.100 - 0.400" saved as 100 to 400). */
+export function rangeMisreadBy140(text: string | null, saved: { low: number | null; high: number | null }): ParsedRange | null {
+  if (!text || !LONE_ZERO.test(text)) return null
+  const now = parseRange(text)
+  const old = parseRange(text, { decimalComma: true, loneZeroGroups: true })
+  return now && old && old.low === saved.low && old.high === saved.high && (now.low !== old.low || now.high !== old.high) ? now : null
 }
 
 /** A printed number that is thousands or a decimal, on a report whose style is unknown: "1,250", "248.000" (audit A5). */

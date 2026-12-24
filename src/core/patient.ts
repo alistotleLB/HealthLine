@@ -22,6 +22,41 @@ export function namesMatch(profileName: string, printed: string): boolean {
   return want.every((w) => have.some((h) => h === w || (w.length === 1 && h.startsWith(w))))
 }
 
+/** Jr, Sr, II… tell a father from a son of the same name. Never the first word ("Sr. Juan Test"). */
+const GENERATIONS: Record<string, string> = { jr: 'jr', junior: 'jr', sr: 'sr', senior: 'sr', ii: 'ii', iii: 'iii', iv: 'iv' }
+
+const generationOf = (tokens: string[]): string | null => tokens.slice(1).map((t) => GENERATIONS[t]).find((g) => g !== undefined) ?? null
+
+const printedDays = (p: PrintedPerson): string[] => p.days.map((d) => d.slice(0, 10))
+
+/**
+ * namesMatch, and nothing printed tells the person from a parent or child with the same name: a "Jr" on one side only
+ * is another person, unless the printed birth date is this profile's.
+ */
+export function nameFits(profile: { name: string; dateOfBirth: string }, printed: PrintedPerson): boolean {
+  if (!printed.name) return true
+  if (!namesMatch(profile.name, printed.name)) return false
+  return generationOf(nameTokens(profile.name)) === generationOf(nameTokens(printed.name)) || printedDays(printed).includes(profile.dateOfBirth)
+}
+
+/**
+ * Another profile the printed name fits at least as well ("Alex John Test" on a report added to Alex Test, while Alex
+ * John Test has a profile too), or null. A printed birth date that is not the other person's settles it. A middle name
+ * nobody else here has says nothing.
+ */
+export function rivalProfile<P extends { name: string; dateOfBirth: string }>(profile: P, others: P[], printed: PrintedPerson): { profile: P; better: boolean } | null {
+  if (!printed.name || !nameFits(profile, printed)) return null
+  const have = nameTokens(printed.name)
+  const words = (name: string): number => new Set(nameTokens(name).filter((w) => w.length > 1 && have.includes(w))).size
+  const same = (o: P): boolean => o.dateOfBirth === profile.dateOfBirth && nameTokens(o.name).sort().join(' ') === nameTokens(profile.name).sort().join(' ')
+  const days = printedDays(printed)
+  const own = words(profile.name)
+  const [best] = others
+    .filter((o) => !same(o) && (days.length === 0 || days.includes(o.dateOfBirth)) && words(o.name) > 0 && words(o.name) >= own && nameFits(o, printed))
+    .sort((a, b) => words(b.name) - words(a.name))
+  return best ? { profile: best, better: words(best.name) > own } : null
+}
+
 /**
  * Whether something printed really shows the report is this person's: their birth date, read one way only, or their name
  * with at least two whole words in common. Unlike namesMatch, nothing readable, a birth date that can mean two days, a
@@ -32,7 +67,7 @@ export function printedForPerson(profile: { name: string; dateOfBirth: string },
   if (days.size === 1 && days.has(profile.dateOfBirth)) return true
   const want = nameTokens(profile.name)
   const have = nameTokens(printed.name ?? '')
-  return new Set(want.filter((w) => w.length > 1 && have.includes(w))).size >= 2 && namesMatch(profile.name, printed.name ?? '')
+  return new Set(want.filter((w) => w.length > 1 && have.includes(w))).size >= 2 && nameFits(profile, printed)
 }
 
 /** A person as printed on a page. `days` are the possible birth dates (yyyy-mm-dd; two when day and month are unclear). */
@@ -68,6 +103,7 @@ export function samePerson(a: PrintedPerson, b: PrintedPerson): boolean | null {
   const tb = b.name ? nameTokens(b.name) : []
   const arabic = (t: string[]): boolean => /[\u0600-\u06ff]/.test(t.join(''))
   if (ta.length === 0 || tb.length === 0 || arabic(ta) !== arabic(tb)) return dates
+  if (dates !== true && generationOf(ta) !== generationOf(tb)) return false // "Alex Test" and "Alex Test Jr"
   const [few, many] = ta.length <= tb.length ? [ta, tb] : [tb, ta]
   if (few.every((w) => many.some((h) => sameWord(w, h)))) return true
   return dates === true && few.every((w) => many.some((h) => sameWord(w, h) || (w.length > 2 && h.length > 2 && oneSlip(scanFold(w), scanFold(h)))))

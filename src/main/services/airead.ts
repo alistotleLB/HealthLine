@@ -4,13 +4,13 @@
 // value and unit (ai/ocr-check.ts). Printed-text pages of a mixed PDF keep the exact PDF text reader.
 // Returns null whenever the AI reading cannot be used (no key, offline, a bad answer, no rows): the import then
 // falls back to the OCR reading as before. Never a partial reading of a document.
-import { DATE_PATTERN, parseDate } from '../../core/parse'
+import { DATE_PATTERN, decimalEvidence, parseDate, styleOfEvidence } from '../../core/parse'
 import { localToday } from '../../core/days'
 import { normaliseUnit } from '../../core/units'
 import { ocrCheck } from '../ai/ocr-check'
 import type { AiModelProvider } from '../ai/types'
 import { VisionError, type PatientIdentity } from '../ai/vision'
-import { decimalCommaOf, rowsToExtracted, visionReadRows, type VisionDetails, type VisionRow } from '../ai/vision-rows'
+import { rowsToExtracted, visionReadRows, type VisionDetails, type VisionRow } from '../ai/vision-rows'
 import { checkReadRows, fastingNoteOf, matchBySample, readReport, readReportDetails } from '../extract'
 import { reportSamplesOf } from '../../core/sample'
 import { readRowDetails } from '../extract/row-details'
@@ -28,6 +28,10 @@ export interface AiReadOptions {
   standIn?: boolean
   /** How this report writes decimals, when an earlier reading of it settled that (Retry). */
   decimalComma?: boolean | null
+  /** Numbers and ranges printed in the rows that reading saved: they count beside the pages read now. */
+  printedBefore?: (string | null)[]
+  /** Pages of another person or another day in the file: their rows are read, but they say nothing about this report. */
+  foreign?: Set<number>
   signal?: AbortSignal
   /**
    * Called when the model was asked at least once (so the reading was paid for) and the reading still cannot be
@@ -77,7 +81,7 @@ export function identityOf(profile: { name: string; dateOfBirth: string } | null
  * Reads a document's OCR pages with the AI rows reading. `details` is the OCR reading's report (detailsOf).
  * Null: the AI reading could not be used, so the caller keeps the OCR path.
  * `whole` is every page of the report when `doc` holds only some of them (Retry): the title, the fasting note and the
- * other facts printed on the first page apply to the later ones too.
+ * other facts printed on the first page apply to the later ones too. Pages in `ai.foreign` are not in `whole`.
  */
 export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: ExtractedReport, opts: ReadOpts, ai: AiReadOptions, whole: PageReading[] = doc.pages): Promise<ExtractedReport | null> {
   const ocrPages = doc.pages.filter((p) => p.source === 'ocr')
@@ -119,7 +123,8 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
   if (!read.some((r) => r.rows.some((x) => x.column === 'current'))) return miss({ state: 'failed', message: AI_FIRST_MESSAGES.noRows })
 
   // The report details the model read (first page that prints each), settled against the OCR reading's.
-  const first = (k: keyof VisionDetails) => read.map((r) => r.details[k]).find((v) => !!v) ?? null
+  const own = read.filter((r) => !ai.foreign?.has(r.page.page))
+  const first = (k: keyof VisionDetails) => own.map((r) => r.details[k]).find((v) => !!v) ?? null
   const merged = mergeDetails(
     details,
     { labName: first('labName'), collected: first('collected'), reported: first('reported') },
@@ -138,9 +143,11 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
   const fasting = details.fasting ?? fastingNoteOf(allText)
   const samples = reportSamplesOf(allText)
   const rows: ExtractedRow[] = []
-  // One decimal style for the whole report, never page by page (audit A5): what an earlier reading of it settled, else
-  // every AI row together, else the OCR reading of all its pages.
-  const decimalComma = ai.decimalComma ?? decimalCommaOf(read.flatMap((r) => r.rows)) ?? details.decimalComma ?? null
+  // One decimal style for the whole report, never page by page (audit A5): what an earlier reading of it settled and
+  // every AI row together. Both styles printed: it has none, and unclear numbers are asked about. No sign: the OCR reading's.
+  const seen = decimalEvidence([...(ai.printedBefore ?? []), ...own.flatMap((r) => r.rows.flatMap((x) => [x.value, x.reference]))])
+  const shown = { comma: seen.comma || ai.decimalComma === true, point: seen.point || ai.decimalComma === false }
+  const decimalComma = shown.comma || shown.point ? styleOfEvidence(shown) : (details.decimalComma ?? null)
   // Printed-text pages (a mixed PDF): the PDF text reader's own rows, exact.
   const textPages = new Set(doc.pages.filter((p) => p.source === 'text').map((p) => p.page))
   rows.push(...details.rows.filter((r) => r.box && textPages.has(r.box.page)))
@@ -155,7 +162,7 @@ export async function aiFirstReport(doc: ReadDocumentResult, ocrDetails: Extract
     })
   }
   rows.sort((a, b) => (a.box?.page ?? 0) - (b.box?.page ?? 0))
-  readRowDetails(whole, rows, opts.catalogue)
+  readRowDetails(ai.foreign?.size ? [...whole, ...doc.pages.filter((p) => ai.foreign!.has(p.page))] : whole, rows, opts.catalogue)
   matchBySample(rows, opts, { labName: details.labName, fasting, report: samples })
   rows.forEach((r, i) => (r.position = i))
   return {

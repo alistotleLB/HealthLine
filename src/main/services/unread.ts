@@ -13,7 +13,7 @@ import { joinItems, toLines } from '../extract/layout'
 import type { ExtractedReport } from '../extract/types'
 import { unreadLines, type Cover } from '../extract/unread'
 import { pageReadings } from './pages'
-import { getReview, missingUnitIssue, refreshNote } from './review'
+import { getReview, missingUnitIssue, pageQuestions, recheckPageDates, refreshNote } from './review'
 
 /** Lines found again keep their id and answer: same page and the same text, or a box over the same place. */
 function sameLine(a: Pick<StoredUnreadLine, 'page' | 'box' | 'text'>, b: Pick<StoredUnreadLine, 'page' | 'box' | 'text'>): boolean {
@@ -33,15 +33,17 @@ function sameLine(a: Pick<StoredUnreadLine, 'page' | 'box' | 'text'>, b: Pick<St
  * Finds the report's unread lines again from its stored page readings, the rows of this reading (`ext`, which
  * also holds previous-only rows) and every stored row (rows the AI check or Ali added). Answers stay with lines
  * found again; lines added as results are always kept; unanswered lines no longer found are dropped.
- * On a report already in the records only the lines of `pages` (read now by Retry) are looked for: what Ali settled before
- * he confirmed stays as it is (audit A38). Never throws: a failure here must not lose an import. The report then stays marked
+ * On a report already in the records only the lines of `pages` (read now by Retry) and of pages an earlier, stopped Retry
+ * left unchecked are looked for: what Ali settled before he confirmed stays as it is (audit A38). Never throws: a failure here must not lose an import. The report then stays marked
  * as unchecked (setLinesUnchecked), so nothing is added automatically and Review says so.
  */
 export function refreshUnread(store: Store, reportId: string, ext: Pick<ExtractedReport, 'rows' | 'comments'> | null, pages?: Set<number>): void {
   try {
     const report = store.getReport(reportId)
-    if (!report || report.status === 'superseded' || (report.status === 'confirmed' && !pages)) return
-    const settled = (page: number): boolean => report.status === 'confirmed' && !pages!.has(page)
+    if (!report || report.status === 'superseded' || (report.status === 'confirmed' && !pages && !report.extract?.linesUnchecked)) return
+    const due = new Set([...(pages ?? []), ...(report.extract?.uncheckedPages ?? [])])
+    // A stop in an earlier version did not note which pages were left: then every page is looked at.
+    const settled = (page: number): boolean => report.status === 'confirmed' && due.size > 0 && !due.has(page)
     const readings = pageReadings(store, reportId)
     if (readings.length === 0) return setLinesUnchecked(store, reportId, false)
     const stored: Cover[] = store.listReportResults(reportId).map((r) => ({
@@ -75,6 +77,7 @@ export function refreshUnread(store: Store, reportId: string, ext: Pick<Extracte
     for (const b of before) if (!used.has(b.id) && (b.answer === 'added' || settled(b.page))) next.push(b)
     next.sort((a, b) => a.page - b.page || a.box.y - b.box.y || a.box.x - b.box.x)
     store.replaceUnreadLines(reportId, next)
+    recheckPageDates(store, reportId) // rows the AI check added too
     refreshNote(store, store.getReport(reportId)!)
     setLinesUnchecked(store, reportId, false)
   } catch {
@@ -82,12 +85,17 @@ export function refreshUnread(store: Store, reportId: string, ext: Pick<Extracte
   }
 }
 
-/** Marks a report whose printed lines still have to be checked against its rows, or clears the mark once they were. */
-export function setLinesUnchecked(store: Store, reportId: string, unchecked: boolean): void {
+/**
+ * Marks a report whose printed lines still have to be checked against its rows, or clears the mark once they were.
+ * `pages`: the ones a Retry read now, added to those an earlier stopped Retry left.
+ */
+export function setLinesUnchecked(store: Store, reportId: string, unchecked: boolean, pages?: Set<number>): void {
   const extract = store.getReport(reportId)?.extract
-  if (!extract || (extract.linesUnchecked === true) === unchecked) return
-  const { linesUnchecked: _was, ...rest } = extract
-  store.updateReportHeader(reportId, { extract: unchecked ? { ...rest, linesUnchecked: true } : rest })
+  if (!extract || (!unchecked && !extract.linesUnchecked)) return
+  const { linesUnchecked: was, uncheckedPages: left, ...rest } = extract
+  // Marked before without its pages: which ones is not known, so none are named and every page is looked at.
+  const due = pages && (!was || left) ? [...new Set([...(left ?? []), ...pages])].sort((a, b) => a - b) : left
+  store.updateReportHeader(reportId, { extract: unchecked ? { ...rest, linesUnchecked: true, ...(due ? { uncheckedPages: due } : {}) } : rest })
 }
 
 /** Review's list of a report's unread lines. */
@@ -169,7 +177,8 @@ export function answerUnread(store: Store, reportId: string, id: string, answer:
       // The test picker offers the candidates: with no close match, every test (Ali chooses; nothing is guessed).
       const candidates = match.candidates.length ? match.candidates : [...tests].sort((a, b) => a.name.localeCompare(b.name)).map((t) => ({ testId: t.id, name: t.name }))
       const issues: ReviewIssue[] = [
-        { field: 'value', kind: 'unparsed', severity: 'meaning', message: 'Added from a printed line HealthLine did not read. Type the value as printed.' }
+        { field: 'value', kind: 'unparsed', severity: 'meaning', message: 'Added from a printed line HealthLine did not read. Type the value as printed.' },
+        ...pageQuestions(store, report)(line.page)
       ]
       if (!match.testId) issues.push({ field: 'test', kind: 'unknown_test', severity: 'check', message: 'Choose which test this line is.' })
       // No unit is read from the line: a test measured in one needs it typed before the row can be confirmed.
