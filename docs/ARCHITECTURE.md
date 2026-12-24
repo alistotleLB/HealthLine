@@ -51,7 +51,8 @@ file -> sniff type -> store the original -> readDocument (scan.ts: PDF text, or 
     most). It draws with `@napi-rs/canvas`, the ready-made canvas that comes with pdfjs-dist. A page is empty only when nothing
     can be seen on it. A page with typed text is still read as a picture when, beside that text and away from the page's
     head and foot, it shows four or more lines of writing (`pdf.ts` `linesBesideText`): a scanned table under a typed
-    heading. A letterhead, logo or watermark behind printed text keeps the exact text. A picture page with a picture that cannot be decoded, or with writing in which no word is found, is failed.
+    heading. When the typed text holds no result at all (`holdsResults`), two lines and a smaller picture are enough, so a
+    table of one or two rows is not left out. A letterhead, logo or watermark behind printed text keeps the exact text. A picture page with a picture that cannot be decoded, or with writing in which no word is found, is failed.
   - Scanned PDF pages and photos (JPG, PNG, HEIC via
     jpeg-js, pngjs, libheif-js): straightened, then read by local OCR. Coordinates are pixels of the straightened
     page picture, which is stored as a PNG and shown on Review (boxes are fractions of it).
@@ -357,8 +358,11 @@ value is painted over.
 
 ### What keeps wrong data out (audit of 1.4.0, `tests/unit/audit-import.test.ts`)
 - **Units (A4):** `ocr-check.ts` `unitOnLine` compares whole units, so "g/L" is not found inside "mg/L",
-  and "/uL" not after "10^3" or "K", joined or a word of its own.
-- **Ranges of counts (A28):** `ocrCheck` compares both ends of "4-8" /HPF at the result's own place; the lab range beside
+  and "/uL" not after "10^3", "10 ^ 3" or "K", joined or a word of its own; the result itself ("103") is never the
+  power. The unit must be the one beside the result (`unitOfResult`): with another unit between them, "g/L" farther
+  along the line does not vouch for "mg/L" at the result.
+- **Ranges of counts (A28):** `ocrCheck` compares both ends of "4-8" /HPF at the result's own place, and doubts a single
+  number the AI gives where a range is printed; the lab range beside
   it proves nothing. Any other number read at the value's place is a doubt too.
 - **Decimal style (A5):** `core/parse.ts` `decimalStyleOf` decides once per report. A separator before exactly three digits
   is no evidence ("248.000", "1,250"). With no evidence, or with both styles on one report, `unclearPrintedNumber` rows
@@ -379,7 +383,8 @@ value is painted over.
   `other_page`) is answered only by accepting the row, never by correcting its value. Unread lines are looked for on the
   recovered pages of an added report as well (`refreshUnread` `pages`), and such a report is listed as waiting while a line
   is unanswered. "Clear from list" forgets the import but keeps what a report misses (`dismissBatch`, setting
-  `import-cleared.<id>`), so Review still offers Retry. A fasting note found late is filled in.
+  `import-cleared.<id>`), also when the last Retry was cut off or failed, so Review still offers Retry. A report whose printed
+  lines were never checked is checked then. A fasting note found late is filled in.
 - **Test changed by a later page (A31):** an accepted row that `rematchSamples` moves to another test asks about it.
 - **Duplicates (A32, A36):** rows waiting on an added report are compared again. When the first copy is deleted, replaced
   or changed, the row left out because of it waits again and says why (`store.reopenLeftOut`, A11).
@@ -494,7 +499,7 @@ Formulas, sources and rules: `docs/CALCULATIONS.md`.
   when it opens.
 - `src/main/services/sheets.ts`: All results (cumulative sheet) and Compare two reports view models.
 - `src/main/services/history.ts`: history points carry segment (a known method/specimen change breaks the line),
-  change, verdict and unusual; personal target ranges (migration 10, `personal_targets`) via `history.setTarget`.
+  change, verdict and unusual; personal target ranges (migration 10, `personal_targets`) via `history.setTarget`. A limit left untouched keeps its stored value; one typed as the same shown number takes it too, so rounding between units never turns the range around.
 - e2e: `HEALTHLINE_APP_OUT=<folder>` runs the specs against a build in another folder
   (`npx electron-vite build --outDir out-x`), so parallel work does not share `out/`.
 
@@ -648,11 +653,12 @@ A new screen that isn't remounted by a `key` with the profile id must load the s
 - Links (`document_links`) point at a confirmed lab report, a medicine, a measurement or a symptom/illness/note
   of the same profile (`linkTargetProfile`). Removing that item removes its links (store delete methods);
   listing skips any link whose item is gone.
-- Removing a document (audit A68): inside the transaction that deletes its row (cascading its text and links) the
-  stored file is only renamed to `<name>.deleting`; it is deleted after the commit. A file Windows refuses to move
-  keeps the row; a failed commit puts the file back; a deletion cut off in between is settled at the next start
-  (`recoverDocuments`): a file the database still names comes back, any other goes. Reports and profiles commit first
-  and delete their files afterwards.
+- Removing a document, discarding or deleting a report (with its page pictures) and clearing an import all go through
+  `documents.ts` `deleteWithFiles` (audit A68): inside the transaction that deletes its row (cascading its text and links) the
+  stored files are only renamed to `<name>.deleting`; they are deleted after the commit. A file Windows refuses to move
+  keeps everything; a failed commit puts the files back; a deletion cut off in between is settled at the next start
+  (`recoverDocuments`): a file the database still names comes back, any other goes. Deleting a profile
+  commits first and deletes its files afterwards.
 - Whose item it is (audit V1): every documents, timeline and doctor-question call that names only an item goes
   through `requireActiveItem` (`profile-check.ts`) and is refused when the item is not the active profile's, as
   Review's are. The screens are keyed by profile; a link to an item the person doesn't have says so (`notHereText`).
@@ -714,8 +720,10 @@ A new screen that isn't remounted by a `key` with the profile id must load the s
   switching, New or Delete profile, Settings, Alt+Left/Right, the mouse's back and forward buttons, the screen's own
   Back) and shows "Leave without saving?" while the screen's `registerUnsavedWork` check says something is typed.
   Closing the window (X, Alt+F4) goes through it too: `main/close-guard.ts` holds the close, asks the page
-  (`app:closeAsked`) and closes on its answer. No answer within 3 s (hung or crashed page), quitting ("Restart to
-  update") and a Windows shutdown close without asking. The Alt menu (`setMenu` in `main/index.ts`) holds text size and
+  (`app:closeAsked`) and closes on its answer. The page also tells main whenever something typed starts or stops being unsaved (`watchUnsavedWork`,
+  `app:unsavedWork`). No answer within 3 s with nothing typed, a crashed page, quitting ("Restart to
+  update") and a Windows shutdown close without asking. With something typed a slow page is waited for; if it has not
+  answered 30 s after the first try, closing the window again closes it. The Alt menu (`setMenu` in `main/index.ts`) holds text size and
   full screen only: Electron's default one could reload or quit past the question.
   Review's "Is this report yours?" shows the printed birth date as a date when it was read unambiguously
   (`dobIso`), otherwise exactly as printed (it used to format the printed text as if it were ISO: "1 Jan 0").
@@ -795,25 +803,32 @@ A new screen that isn't remounted by a `key` with the profile id must load the s
   never retired by an older one; on one day the printed time decides. Every replaced report goes through `store.supersede`, which also forgets the
   duplicate answers other waiting reports gave about its rows (A11).
 - **The report number alone replaces nothing (A2):** labs reuse numbers, so `planAmendment` links two reports only when
-  both name the same lab and both have one and the same settled collection day. An unread lab or an open date only asks;
-  once the date is answered, `recheckAmendLinks` links what is now certain and undoes a link that no longer holds. Otherwise
-  `ReportExtract.amendQuestion` is saved and Review asks "Same report / Different reports" (`answerAmendQuestion`); it
-  blocks confirming and automatic adding until answered.
-- **Retry plans amendments again (A10):** `mergeHeader` runs `planAmendment` whenever recovered pages change the
+  both name the same lab and both have one and the same settled collection day (`settledDay`: none while its question is
+  open). An unread lab or an open date only asks: `ReportExtract.amendQuestion` is saved and Review asks "Same report /
+  Different reports" (`answerAmendQuestion`); it blocks confirming and automatic adding until answered.
+  `store.openAmendQuestion` is the one test of whether it is still open, for Review and the waiting list.
+- **An answer holds for good:** it is kept in `ReportExtract.amendAnswers` and read from either report. "Different reports"
+  covers the other versions of both (`store.keptApart`) and passes to the heir when a report is deleted; the app never
+  links them. `planAgain` is the one way a saved report is planned again (a date answered, Retry, a dropped link).
+- **Links from 1.4.0:** that version linked by number and lab alone. `dropWrongLinks` runs before Review, confirming,
+  answering, discarding and deleting: a waiting amendment linked to a report of another or an open day is unlinked and
+  asked about, unless the person said they are one report.
+- **Retry plans amendments again (A10):** `mergeHeader` runs `planAgain` whenever recovered pages change the
   report's facts, also when the number was already known, and stores an original superseded when its amendment is confirmed. On a
   report already added it does the same (`store.settleAmendment` keeps one version), unless the recovered page is someone
   else's or another day's.
 - **Deleting or discarding a report in the middle (A3):** `keepFamilyLinked` links the reports that amended it to what
   it amended (or to the first of them), so the family still keeps exactly one confirmed report. An
   original imported after its amendments goes under the first of them, so deleting them all brings it back.
+  `restoreAfterDelete` serves deleting and discarding, and never leaves a family with replaced versions only.
 - **Amendment families (1.1.1, Codex review):** an amendment imported after another was confirmed points at that amendment, so links can chain (original <- A, original <- B, B <- C). `store.amendmentFamily` follows the links both ways; `applyAmendment` keeps one confirmed report per family (an amendment beats the original; then the later report date; with no dates, the one confirmed now), and `findDuplicates` leaves the whole family out. `deleteConfirmedReport` (`restoreAfterDelete`) brings back the best report that had been confirmed: another amendment first (later report date, then last confirmed), else the original; with none, the replaced report waits for review again. Deleting a report also deletes its saved AI explanations (`ai_outputs.report_id`), so later backups don't carry its values.
-- **Identical report:** same lab, accession, collection day, amended flag and the same printed rows: name, value, unit and reference range (`identicalReport`; units and ranges compared ignoring spacing, case and dash style, so a scan of a PDF still matches). A reprint that corrects only units or ranges is imported, not refused.
+- **Identical report:** same lab, accession, collection day, amended flag and the same printed rows, paired one to one: name, value, unit, reference range, flag, and method and sample where both print them (`identicalReport`; a date the lab's remembered format settles counts as settled; units and ranges compared ignoring spacing, case and dash style, so a scan of a PDF still matches). A reprint that corrects only units or ranges is imported, not refused.
 
 ## Backup and restore (Stage 7 part 1)
 
 - **Files:** `services/backup.ts` does the work with every path passed in (unit-tested in plain Node, `tests/unit/backup.test.ts`); `backup-main.ts` is the Electron side (native save/open/folder dialogs, File Explorer, the hourly timer, restart); `ipc.ts` registers `backup:*`; UI in `renderer/src/screens/BackupSettings.tsx` (Settings > Backup).
 - **Format** (`.hlbackup`, format 1): gzip (node:zlib, streamed) of `HLBACKUP` + format (uint32 LE) + manifest length (uint32 LE) + manifest JSON + entry bytes in manifest order. Manifest: app version, schema version, created at, profiles with confirmed-result and document counts, the row count of every table, entries `{name, size, sha256}`, `missingFiles` (names of stored files that were missing: an incomplete backup) and, for automatic ones, `copyId`; the last two are absent in backups made by 1.4.0 or earlier, and older versions ignore them. Entries: `healthline.db` (a `VACUUM INTO` copy, never the live file) then the files under `files/` as `files/<relative path>`, except ones HealthLine named itself that nothing in the database refers to (left over from a deletion Windows refused, audit A71; a finished import whose report was deleted doesn't count, and deleting the original clears the import's path) and `.hlbackup` files. Nothing else: the AI key stays in Credential Manager and is not backed up (the screen says so). A newer format number is refused.
-- **Checked before success:** written to `<name>.part`, read back from disk (every entry's size and sha256, `PRAGMA integrity_check` on the database copy opened read-only, schema version and every table's row count against the manifest), then renamed. Any failure deletes the part file and the screen says what went wrong. Stored files the database points at (originals in `source_files` and `documents`, page pictures in `report_pages`) that are missing from `files/` don't stop the backup: their names come back as `missingFiles` and Settings says which ones are not in it (`shared/backup-words.ts`; the automatic backup line says the same).
+- **Checked before success:** written to `<name>.part`, read back from disk (every entry's size and sha256, `PRAGMA integrity_check` on the database copy opened read-only, schema version and every table's row count against the manifest), then renamed. Any failure deletes the part file and the screen says what went wrong. Stored files the database points at (originals in `source_files` and `documents`, page pictures in `report_pages`) that are missing from `files/` (looked for by their exact place in it, not by name in some other folder) don't stop the backup: their names come back as `missingFiles` and Settings says which ones are not in it (`shared/backup-words.ts`; the automatic backup line says the same).
 - **Restore:** the chosen file is checked the same way while it is unpacked into `<dataDir>/restore-incoming` (same drive, so the swap is a rename). Each unpacked file is read back from disk and must match its checksum; a failed write stops the restore with nothing changed (audit A20). The counts and the missing originals shown before restoring come from the unpacked database, not from the manifest (audit A70); only confirmed results of confirmed reports count. Entry names are limited to `healthline.db` and `files/...` with no `..`. A schema newer than this build knows (`latestSchemaVersion()`: the migrations applied to an in-memory database) is refused; an older one is migrated by the normal open. The renderer gets a token and a summary for the app's own confirm dialog; on "Replace and restore" a "Before restore …" backup of the current data is saved in `<dataDir> safety backups` beside the data folder (newest 5 kept), the store is closed, the current database (+ -wal/-shm) and `files/` move to `<dataDir>/restore-previous`, the backup's move in, a `swap-done` marker is written, and the old copies are deleted. A failure midway moves everything back (the marker is removed first: one that could not be flushed must not make the roll back take the swap for finished; if it cannot be removed the swap is complete, and stands); a crash midway is undone by `recoverInterruptedRestore` before the store opens on the next start (`getStore` in ipc.ts). From the moment the store closes until the restart (about 1.5 s) every IPC handler is refused with `HealthLine is restarting...` (`restart-guard.ts`, applied by the `handle` wrapper in `ipc.ts`), so the screen never shows a closed-database error. Then `app.relaunch()` + `app.exit(0)` (tests set `HEALTHLINE_TEST_NO_RELAUNCH=1` to exit without restarting). Chromium's own files in userData are never touched.
 - **Safety rules (review fixes):** the staged database is opened and migrated (`migrateStaged`, journal mode DELETE, integrity check) before the swap, so a backup that can't be brought up to date is refused with nothing changed. The `.part` file, the staged database and files and the `swap-done` marker are fsynced before they are read back or renamed. Unpacking is refused when the manifest's total is over 100x the file size (floor 64 MB; originals barely compress, the database about 3-10x) or over the data drive's free space less 200 MB. Rollback moves the backup's items to `restore-discard` before moving the kept ones back and deletes them last. If `restore-previous` (without `swap-done`) is still there after recovery, `recoverInterruptedRestore` throws `RestoreRecoveryError`: index.ts shows the app's own message window (`startup-problem.ts`) and opens no database and no automatic backups. The same window reports a portable data folder that can't be written. The restart after a restore uses `PORTABLE_EXECUTABLE_FILE` as execPath in the portable build.
 - **Automatic backups:** settings keys `backup.frequency` (off/daily/weekly), `backup.folder` (null = `Documents\HealthLine backups`, created when first used), `backup.lastAuto` (JSON: at, ok, fileName, message) and `backup.lastAutoSavedAt`. Due after 23 hours (daily) or 7 days less an hour (weekly) since the last saved one; checked 15 s after start, every hour, and straight away when turned on or the folder changes. A chosen folder that is missing (an unplugged drive) is never created: Settings shows "Last automatic backup: couldn't save, the folder isn't there". After choosing another folder the first backup there is due at once (`backup.newFolder`, audit A72). A folder inside the data folder is refused, for backups by hand too (audit A69); one chosen earlier still works, with a warning. After each saved one, `pruneBackups` deletes this copy's own files named `HealthLine automatic backup YYYY-MM-DD HHMM[ (n)].hlbackup` beyond the newest 5, but always keeps its last complete one (audit A21). A backup is only deleted when a newer one was read back whole and found good (and one that may be complete only when that newer one is complete): the backup just written counts, as `writeBackup` has just checked it; any other is read in full first, so a damaged body or a missing `missingFiles` (1.4.0 or earlier) is never taken for complete. "Its own" means the manifest's `copyId` equals `<dataDir>/backup-copy-id`, a random mark kept outside the database so a restore can't hand it over (audit A67); automatic backups without a mark (1.4.0 or earlier) or not readable are never deleted. Nothing else in the folder is touched. One backup or restore runs at a time.

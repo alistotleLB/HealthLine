@@ -119,6 +119,27 @@ describe('a page without usable text is read whole (audit A25)', () => {
     expect((await read(onePage(`${table} ${typed(13)}`, [written(612, 600, 12, 100)])))).toMatchObject({ kind: 'image', writing: true })
   })
 
+  /** A typed heading: patient, dates and numbers, but no result. */
+  const heading = ['Cedar Test Lab', 'Patient: Rami Haddad   Born: 12/03/1984', 'Collected: 04/11/2025 08:00   No. QR-25-04418', 'Tel: 961 1 234567']
+  const lines = (list: string[]): string => `BT /F1 10 Tf ${list.map((t, i) => `1 0 0 1 60 ${760 - i * 14} Tm (${t.replace(/[()]/g, '\\$&')}) Tj`).join(' ')} ET`
+
+  it('reads a short scanned table under a typed heading (audit of 1.4.0, round 3)', async () => {
+    for (const rows of [3, 2]) {
+      // A picture 80 points high, a tenth of the page, with a header line and one or two results.
+      const table = `q 612 0 0 80 0 480 cm /Im0 Do Q ${lines(heading)}`
+      expect(await read(onePage(table, [written(612, 80, rows, 4)])), String(rows)).toMatchObject({ kind: 'image', writing: true })
+    }
+  })
+
+  it('keeps the exact text of a page with typed results, or with only a logo or a stamp under its heading (round 3)', async () => {
+    const small = `q 612 0 0 80 0 480 cm /Im0 Do Q`
+    expect((await read(onePage(`${small} ${lines([...heading, 'Glucose 5.4 mmol/L 3.9 - 5.5'])}`, [written(612, 80, 3, 4)]))).kind).toBe('text')
+    expect((await read(onePage(`${small} ${lines([...heading, 'Nitrite Negative'])}`, [written(612, 80, 3, 4)]))).kind).toBe('text')
+    // A banner at the head of the page, and a stamp of one line in the middle.
+    expect((await read(onePage(`q 612 0 0 90 0 700 cm /Im0 Do Q ${lines(heading)}`, [written(612, 90, 3, 4)]))).kind).toBe('text')
+    expect((await read(onePage(`${small} ${lines(heading)}`, [written(612, 80, 1, 30)]))).kind).toBe('text')
+  })
+
   it('keeps the exact text of a page printed over a letterhead or a watermark', async () => {
     const letterhead = written(612, 792, 3, 10)
     for (let y = 330; y < 470; y++) for (let x = 200; x < 400; x++) letterhead.data[y * 612 + x] = 120

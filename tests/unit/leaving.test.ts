@@ -4,9 +4,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { notHereText } from '../../src/renderer/src/lib/format'
-import { ANSWER_MS, CloseGuard, mayCloseNow } from '../../src/main/close-guard'
+import { ANSWER_MS, CloseGuard, mayCloseNow, STUCK_MS } from '../../src/main/close-guard'
 import { answerClosing, leaveOrAsk, manualHasTyped } from '../../src/renderer/src/lib/leaving'
-import { registerUnsavedWork } from '../../src/renderer/src/lib/updates'
+import { registerUnsavedWork, watchUnsavedWork } from '../../src/renderer/src/lib/updates'
 
 let off: (() => void) | null = null
 afterEach(() => {
@@ -107,6 +107,73 @@ describe('closing the window (audit A22)', () => {
     expect(win.force).toHaveBeenCalledOnce()
   })
 
+  it('a page that said something is typed is waited for, however slow it is (round 3)', () => {
+    const { win, guard } = setup()
+    guard.unsaved(true)
+    guard.closing()
+    vi.advanceTimersByTime(ANSWER_MS + 100)
+    expect(win.force).not.toHaveBeenCalled()
+    guard.answer('asking')
+    vi.advanceTimersByTime(STUCK_MS * 2)
+    expect(guard.closing()).toBe(false) // it did answer: never taken for stuck
+    vi.advanceTimersByTime(ANSWER_MS)
+    expect(win.force).not.toHaveBeenCalled()
+  })
+
+  it('a page with typed work that never answers can still be closed by hand, much later (round 3)', () => {
+    const { win, guard } = setup()
+    guard.unsaved(true)
+    expect(guard.closing()).toBe(false)
+    vi.advanceTimersByTime(STUCK_MS - 1000)
+    expect(guard.closing()).toBe(false)
+    vi.advanceTimersByTime(1000)
+    expect(win.force).not.toHaveBeenCalled() // never by itself
+    guard.closing()
+    vi.advanceTimersByTime(0)
+    expect(win.force).toHaveBeenCalledOnce()
+  })
+
+  it('a page whose work was saved or that is gone closes as before (round 3)', () => {
+    const { win, guard } = setup()
+    guard.unsaved(true)
+    guard.unsaved(false)
+    guard.closing()
+    vi.advanceTimersByTime(ANSWER_MS)
+    expect(win.force).toHaveBeenCalledOnce()
+    const other = setup()
+    other.guard.unsaved(true)
+    other.win.crashed.mockReturnValue(true)
+    expect(other.guard.closing()).toBe(true)
+  })
+
+  it('the page tells beforehand that something is typed, once each time it changes (round 3)', () => {
+    vi.useFakeTimers()
+    let typed = false
+    const page = new EventTarget()
+    const told: boolean[] = []
+    const stop = watchUnsavedWork((on) => told.push(on), page)
+    expect(told).toEqual([false])
+    off = registerUnsavedWork(() => typed)
+    typed = true
+    for (let i = 0; i < 3; i++) page.dispatchEvent(new Event('input'))
+    vi.runAllTimers()
+    expect(told).toEqual([false, true])
+    typed = false
+    page.dispatchEvent(new Event('click'))
+    vi.runAllTimers()
+    typed = true
+    page.dispatchEvent(new Event('change'))
+    vi.runAllTimers()
+    off() // the screen is left
+    vi.runAllTimers()
+    expect(told).toEqual([false, true, false, true, false])
+    stop()
+    typed = true
+    page.dispatchEvent(new Event('input'))
+    vi.runAllTimers()
+    expect(told).toHaveLength(5)
+  })
+
   it('quitting for an update or a shutdown is not held up', () => {
     const { win, guard } = setup()
     guard.settle()
@@ -117,8 +184,10 @@ describe('closing the window (audit A22)', () => {
   it('the window and the screen are wired to it', () => {
     const main = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
     expect(main).toContain('guardClosing(win)')
+    expect(main).toMatch(/appUnsavedWork, \(_e, on: unknown\) => guard\.unsaved\(on === true\)/)
     const app = readFileSync(join(process.cwd(), 'src/renderer/src/App.tsx'), 'utf8')
     expect(app).toMatch(/onCloseAsked\(\(\) => answerClosing\(leave,/)
+    expect(app).toMatch(/watchUnsavedWork\(\(on\) => void api\.app\.setUnsavedWork\(on\)/)
   })
 })
 

@@ -2,8 +2,8 @@
 // same file hashes, a result's source file still opens), damaged and newer backups refused, a failed swap puts the
 // data back, an interrupted swap is undone on start, and automatic backups keep the newest 5.
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CATALOGUE } from '../../src/main/db/catalogue'
@@ -567,6 +567,27 @@ describe('audit of 1.4.0: backups', () => {
     }
     await pruneBackups(folder, 'safety')
     expect(readdirSync(folder).sort().map((n) => join(folder, n))).toEqual([1, 3, 4, 5, 6, 7].map(at))
+  })
+
+  it('round 3: an original in the wrong folder of the backup does not make it a complete one', async () => {
+    const { sourceFileId } = seed()
+    const folder = join(work, 'safety')
+    mkdirSync(folder)
+    const at = (day: number): string => join(folder, backupFileName('safety', new Date(2026, 4, day, 9, 0)))
+    const here = storedFile(sourceFileId)
+    for (let d = 1; d <= 7; d++) {
+      if (d === 2) {
+        mkdirSync(join(dataDir, 'files', 'archive'))
+        renameSync(here, join(dataDir, 'files', 'archive', basename(here))) // moved by hand: HealthLine doesn't find it there
+      }
+      await backup(at(d))
+      if (d > 1) rewrite(at(d), at(d), (m) => delete m.missingFiles)
+      utimesSync(at(d), new Date(2026, 4, d), new Date(2026, 4, d))
+    }
+    await pruneBackups(folder, 'safety')
+    expect(existsSync(at(1))).toBe(true)
+    expect((await prepareRestore(at(7), dataDir)).summary.missingFiles).toEqual(['ferritin.pdf'])
+    expect((await prepareRestore(at(1), dataDir)).summary.missingFiles).toEqual([])
   })
 
   it('A71: the original of a deleted report stays out of backups, though its finished import names it', async () => {

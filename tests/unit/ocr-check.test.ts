@@ -2,7 +2,7 @@
 // when OCR clearly reads another number in the value's box, the row is always doubted, even when the AI's number
 // is printed elsewhere on the same line (the previous result, a range bound).
 import { describe, expect, it } from 'vitest'
-import { ocrCheck } from '../../src/main/ai/ocr-check'
+import { ocrCheck, unitOnLine } from '../../src/main/ai/ocr-check'
 import type { PageReading, TextItem } from '../../src/main/extract/page'
 import type { VisionRow } from '../../src/main/ai/vision-rows'
 
@@ -59,5 +59,54 @@ describe('ocrCheck: OCR clearly reads another value in the value box', () => {
   it('an unclear OCR reading in the value box does not overrule a value found on the line', () => {
     // OCR is unsure what it read there: the AI value, printed exactly on the line, is not doubted for it.
     expect(ocrCheck(row('5.4'), page('5.4', 0.5), { decimalComma: false }).loose).toBe(false)
+  })
+})
+
+describe('the scan check, round 3 of the 1.4.0 audit', () => {
+  /** One line: a name, the result at its place, then the other words after it (or before it, for a unit column on the left). */
+  const loose = (value: string, unit: string, printed: string, after: string[], before: string[] = []): boolean => {
+    const items = [item('Name', 20, 90), ...before.map((w, i) => item(w, 120 + i * 60, 170 + i * 60)), item(printed, 300, 340), ...after.map((w, i) => item(w, 380 + i * 80, 450 + i * 80))]
+    return ocrCheck({ ...row(value), unit, reference: null }, { ...page(), items }, { decimalComma: false }).loose
+  }
+
+  it('doubts one end of a range of counts', () => {
+    expect(loose('4', '/HPF', '4–8', ['/HPF'])).toBe(true)
+    expect(loose('4', '/HPF', '4 - 8', ['/HPF'])).toBe(true)
+    expect(loose('4', '/HPF', '4', ['/HPF', '0–8'])).toBe(false)
+    expect(loose('4–8', '/HPF', '4-8', ['/HPF'])).toBe(false)
+  })
+
+  it('sees a power of ten however it is spaced', () => {
+    for (const words of [['10', '^', '3', '/uL'], ['10 ^ 3 /uL'], ['10^3', '/uL'], ['x10', '*', '3', '/uL'], ['10³/uL'], ['103/uL']]) {
+      expect(loose('5.2', '/uL', '5.2', words), words.join(' ')).toBe(true)
+    }
+    expect(loose('5.2', 'cells/uL', '5.2', ['10', '^', '3', 'cells/uL'])).toBe(true)
+    expect(loose('5.2', '10^3/uL', '5.2', ['10', '^', '3', '/uL'])).toBe(false)
+  })
+
+  it('does not take the result itself for a power of ten', () => {
+    for (const v of ['10', '100', '103', '109', '1012', '5.4']) {
+      expect(loose(v, 'mg/dL', v, ['mg/dL']), v).toBe(false)
+      expect(loose(v, 'mg/dL', `${v} mg/dL`, []), v).toBe(false)
+      expect(loose(v, 'mg/dL', `${v}mg/dL`, []), v).toBe(false)
+      expect(loose(v, '/uL', v, ['/uL']), v).toBe(false)
+      expect(unitOnLine('mg/dL', [{ str: 'Glucose' }, { str: v }, { str: 'mg/dL' }]), v).toBe(true)
+    }
+    expect(loose('6 100', '/mm3', '6 100', ['/mm3'])).toBe(false)
+    expect(loose('103', '10³/uL', '103', ['/uL'])).toBe(true)
+  })
+
+  it('compares the unit printed beside the result, not one farther along the line', () => {
+    expect(loose('5', 'g/L', '5', ['mg/L', '3-7', '0.005', 'g/L'])).toBe(true)
+    expect(loose('5', 'g/L', '5mg/L', ['3-7', 'g/L'])).toBe(true)
+    expect(loose('5', 'mg/L', '5', ['mg/L', '3-7', '0.005', 'g/L'])).toBe(false)
+  })
+
+  it('leaves the usual layouts alone: range before the unit, unit before the result, two results on a line', () => {
+    expect(loose('5.4', 'mmol/L', '5.4', ['H', '3.9-6.1', 'mmol/L'])).toBe(false)
+    expect(loose('5.4', 'mmol/L', '5.4', ['3.9-6.1', '98', 'mg/dL'], ['mmol/L'])).toBe(false)
+    expect(loose('5.4', 'mmol/L', '5.4', ['12/03/2025', 'mmol/L'])).toBe(false)
+    expect(loose('55', '%', '55', ['%', '4.2', '10^9/L'])).toBe(false)
+    expect(loose('4.2', '10^9/L', '4.2', ['x', '10', '^', '9', '/L', '55', '%'])).toBe(false)
   })
 })

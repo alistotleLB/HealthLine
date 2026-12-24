@@ -70,9 +70,12 @@ function guardClosing(win: BrowserWindow): void {
   win.on('session-end', () => guard.settle()) // Windows is shutting down or signing out
   // A page that loads again listens again once it is ready.
   page.on('did-start-navigation', (e) => {
-    if (e.isMainFrame && !e.isSameDocument) guard.listen(false)
+    if (!e.isMainFrame || e.isSameDocument) return
+    guard.listen(false)
+    guard.unsaved(false)
   })
   page.ipc.handle(IPC.appCloseListening, (_e, on: unknown) => guard.listen(on === true))
+  page.ipc.handle(IPC.appUnsavedWork, (_e, on: unknown) => guard.unsaved(on === true))
   page.ipc.handle(IPC.appAnswerClose, (_e, answer: unknown) => {
     if (answer !== 'close' && answer !== 'asking') throw new Error('Answer close or asking.')
     guard.answer(answer)

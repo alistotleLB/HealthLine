@@ -99,8 +99,11 @@ export interface ReportExtract {
   /** A known lab this report's lab name looks like (N-020): Ali is asked once whether they are the same lab. */
   labQuestion?: { sameAs: string } | null
   /** Another report with the same number that may be another version of this one, but whose lab or collection date
-   *  does not settle it (audit A2). Asked on Review; `different` once Ali said they are not the same report. */
-  amendQuestion?: { reportId: string; different?: boolean } | null
+   *  does not settle it (audit A2). Asked on Review. */
+  amendQuestion?: { reportId: string } | null
+  /** What Ali answered about it: versions of one report (`same`), or different reports. Kept for good, and read from either
+   *  report (Store.amendAnswer), so nothing the app learns later goes against it. */
+  amendAnswers?: { reportId: string; same: boolean }[]
 }
 
 export interface StoredReport extends ReportSummary {
@@ -1019,12 +1022,57 @@ export class Store {
   }
 
   /** Before a report is deleted: the reports amending it stay one family (audit A3). They now amend what it amended;
-   *  when it amended nothing, the first of them takes its place. */
+   *  when it amended nothing, the first of them takes its place. What Ali answered about the deleted one goes on holding. */
   private keepFamilyLinked(report: StoredReport): void {
     const children = (this.db.prepare('SELECT id FROM reports WHERE supersedes_report_id = ? ORDER BY created_at, rowid').all(report.id) as Row[]).map((r) => String(r.id))
-    if (children.length === 0) return
     const parent = report.supersedesReportId ?? children[0]
-    for (const id of children) this.setSupersedes(id, id === parent ? null : parent)
+    if (!parent) return
+    for (const r of report.accession ? this.reportsByAccession(report.profileId, report.accession) : [])
+      if (this.amendAnswer(report.id, r.id) === false) this.saveAmendAnswer(parent, r.id, false)
+    for (const id of children) {
+      if (id !== parent && (this.amendAnswer(id, report.id) || this.amendAnswer(parent, report.id))) this.saveAmendAnswer(id, parent, true)
+      this.setSupersedes(id, id === parent ? null : parent)
+    }
+  }
+
+  /** What Ali said about two reports with one number, from whichever side he was asked: versions of one report (true),
+   *  different reports (false), or nothing yet (null). */
+  amendAnswer(a: string, b: string): boolean | null {
+    const said = (x: string, y: string): boolean | undefined => this.getReport(x)?.extract?.amendAnswers?.find((s) => s.reportId === y)?.same
+    return said(a, b) ?? said(b, a) ?? null
+  }
+
+  /** Remembers that answer in place of an earlier one about the same two. The question itself is answered with it. */
+  saveAmendAnswer(reportId: string, otherId: string, same: boolean): void {
+    for (const [id, about] of [[reportId, otherId], [otherId, reportId]]) {
+      const extract = this.getReport(id)?.extract
+      if (!extract) continue
+      const answers = [...(extract.amendAnswers ?? []).filter((s) => s.reportId !== about), ...(id === reportId ? [{ reportId: about, same }] : [])]
+      const amendQuestion = extract.amendQuestion?.reportId === about ? null : (extract.amendQuestion ?? null)
+      this.updateReportHeader(id, { extract: { ...extract, amendQuestion, amendAnswers: answers } })
+    }
+  }
+
+  /** Ali said that these two, or other versions of them, are different reports: they are never linked by the app. */
+  keptApart(a: string, b: string): boolean {
+    const others = this.amendmentFamily(b)
+    return this.amendmentFamily(a).some((x) => others.some((y) => this.amendAnswer(x, y) === false))
+  }
+
+  /**
+   * The report this one still has a question about ("is it another version of...?"), or null when nothing is open. The one
+   * condition for Review, its blockers and the waiting list. When the other was replaced meanwhile, the question is about
+   * the version in use instead: two versions of one report must never both count.
+   */
+  openAmendQuestion(report: StoredReport): StoredReport | null {
+    const asked = report.extract?.amendQuestion?.reportId
+    if (!asked || report.status === 'superseded' || report.supersedesReportId) return null
+    const family = this.amendmentFamily(asked)
+    if (family.includes(report.id) || this.keptApart(report.id, asked)) return null
+    const other = this.getReport(asked)
+    if (other?.status !== 'superseded') return other
+    const live = family.map((id) => this.getReport(id)).filter((r): r is StoredReport => r !== null && r.status !== 'superseded')
+    return live.find((r) => r.status === 'confirmed') ?? live[0] ?? null
   }
 
   /**
@@ -1068,16 +1116,15 @@ export class Store {
   listReportsWithWaitingRows(profileId: string): StoredReport[] {
     const rows = this.db
       .prepare(
-        `SELECT * FROM reports p WHERE p.profile_id = ? AND p.status = 'confirmed'
-           AND (EXISTS (SELECT 1 FROM results r WHERE r.report_id = p.id AND r.status = 'pending'
+        `SELECT * FROM (SELECT p.*, (EXISTS (SELECT 1 FROM results r WHERE r.report_id = p.id AND r.status = 'pending'
              AND r.id NOT IN (SELECT result_id FROM duplicate_answers WHERE answer = 'skip_new'))
-             OR EXISTS (SELECT 1 FROM report_unread_lines u WHERE u.report_id = p.id AND u.answer IS NULL)
-             OR EXISTS (SELECT 1 FROM reports o WHERE o.id = json_extract(p.extract_json, '$.amendQuestion.reportId') AND o.status <> 'superseded'
-               AND p.supersedes_report_id IS NULL AND json_extract(p.extract_json, '$.amendQuestion.different') IS NOT 1))
-         ORDER BY p.collected_at DESC, p.created_at DESC`
+             OR EXISTS (SELECT 1 FROM report_unread_lines u WHERE u.report_id = p.id AND u.answer IS NULL)) AS waits
+           FROM reports p WHERE p.profile_id = ? AND p.status = 'confirmed')
+         WHERE waits OR json_extract(extract_json, '$.amendQuestion.reportId') IS NOT NULL
+         ORDER BY collected_at DESC, created_at DESC`
       )
-      .all(profileId)
-    return (rows as Row[]).map(toReport)
+      .all(profileId) as Row[]
+    return rows.flatMap((r) => (r.waits || this.openAmendQuestion(toReport(r)) ? [toReport(r)] : []))
   }
 
   /**
@@ -1608,6 +1655,7 @@ export class Store {
       const report = this.getReport(reportId)
       if (!report) throw new Error('Report not found.')
       if (report.status !== 'pending_review') throw new Error('Only a report still waiting for review can be discarded.')
+      this.restoreAfterDelete(report)
       this.keepFamilyLinked(report)
       this.db.prepare('DELETE FROM results WHERE report_id = ?').run(reportId)
       this.db.prepare('DELETE FROM reports WHERE id = ?').run(reportId)
@@ -1625,15 +1673,10 @@ export class Store {
   }
 
   /**
-   * A27: deletes a confirmed report with its results (corrections, readings and answers go with them), its pages,
-   * unread lines and document links, in one transaction. An earlier report this one replaced as an amendment comes
-   * back (to the records if it had been confirmed, else to review). Returns the stored original to remove after
-   * commit when no other report uses it.
-   */
-  /**
-   * Before a confirmed report is deleted: the report that should feed the records instead comes back. Another
+   * Before a report is deleted or discarded: the report that should feed the records instead comes back. Another
    * amendment that had been confirmed wins over the original (the later-issued one, then the last confirmed);
-   * with none, the original that had been confirmed; with none, the report it replaced waits for review again.
+   * with none, the original that had been confirmed; with none, the report it replaced waits for review again. A family
+   * never ends up with replaced versions only: then the best of them waits for review, or it would stay out of sight.
    */
   private restoreAfterDelete(report: StoredReport): void {
     const family = this.amendmentFamily(report.id)
@@ -1651,10 +1694,19 @@ export class Store {
       this.db.prepare("UPDATE reports SET status = 'confirmed' WHERE id = ?").run(earlier[0].id)
       return
     }
-    if (report.supersedesReportId)
-      this.db.prepare("UPDATE reports SET status = 'pending_review' WHERE id = ? AND status = 'superseded' AND confirmed_at IS NULL").run(report.supersedesReportId)
+    const toReview = this.db.prepare("UPDATE reports SET status = 'pending_review' WHERE id = ? AND status = 'superseded'")
+    if (report.supersedesReportId) toReview.run(report.supersedesReportId)
+    if (family.some((r) => this.getReport(r.id)?.status === 'pending_review')) return
+    const best = family.sort((a, b) => Number(this.isAmendment(b)) - Number(this.isAmendment(a)) || issuedOrder(b, a))[0]
+    if (best) toReview.run(best.id)
   }
 
+  /**
+   * A27: deletes a confirmed report with its results (corrections, readings and answers go with them), its pages,
+   * unread lines and document links, in one transaction. An earlier report this one replaced as an amendment comes
+   * back (to the records if it had been confirmed, else to review). Returns the stored original to remove after
+   * commit when no other report uses it.
+   */
   deleteConfirmedReport(reportId: string): { storedPath: string | null } {
     return this.transaction(() => {
       const report = this.getReport(reportId)

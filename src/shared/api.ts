@@ -72,6 +72,9 @@ export interface HealthlineApi {
     onCloseAsked(listener: () => void): () => void
     /** 'close' lets the window go; 'asking' keeps it open while the screen asks the person first. */
     answerClose(answer: 'close' | 'asking'): Promise<void>
+    /** Something typed on the screen isn't saved (or no longer): told beforehand, so a page too slow to answer onCloseAsked is
+     *  waited for instead of closed. */
+    setUnsavedWork(on: boolean): Promise<void>
   }
   /** Updates through GitHub Releases. Checked on start; downloads in the background; installs only on "Restart to update". */
   updates: {
@@ -294,9 +297,10 @@ export const IPC = {
   appOpenHomepage: 'app:openHomepage',
   /** main -> renderer: the window is being closed. */
   appCloseAsked: 'app:closeAsked',
-  /** These two are registered per window (main/index.ts), not in ipc.ts. */
+  /** These three are registered per window (main/index.ts), not in ipc.ts. */
   appCloseListening: 'app:closeListening',
   appAnswerClose: 'app:answerClose',
+  appUnsavedWork: 'app:unsavedWork',
   updatesState: 'updates:state',
   updatesCheck: 'updates:check',
   updatesRestart: 'updates:restart',

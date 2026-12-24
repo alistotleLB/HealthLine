@@ -298,7 +298,11 @@ function keepUntouched(testId: string, stored: PersonalTarget, shown: PersonalTa
   }
   if ((['low', 'high'] as const).every((k) => typed[k] !== shown[k] || stored[k] === null)) return null
   const [low, high] = [limit('low'), limit('high')]
-  return low === undefined || high === undefined ? null : { low, high }
+  if (low === undefined || high === undefined) return null
+  // Both shown as the same number, but the typed one converts to just past the other (5.6 mmol/L is 101 mg/dL beside a kept
+  // 100): it is that same limit, or the range would be saved the wrong way round (audit of 1.4.0, round 3).
+  if (low !== null && high !== null && low > high) return typed.low === shown.low ? { low, high: low } : { low: high, high }
+  return { low, high }
 }
 
 /** Stage 4: saves or clears the personal target range a doctor gave. */

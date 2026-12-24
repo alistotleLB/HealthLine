@@ -3,6 +3,7 @@
 //   The earlier report stays viewable with status superseded; its results leave charts and the AI.
 // - An original imported after its amendment was confirmed is stored superseded right away; one imported while the
 //   amendment still waits for review waits too, linked to it, and is superseded when the amendment is confirmed.
+// - Only a settled collection day links two reports; anything less is asked about, and the answer holds for good.
 // - A report already in the profile (same accession, collection date, amended or not, and identical printed rows),
 //   for example a scan or photo of a PDF already imported, is refused with a plain message naming it. Units and
 //   reference ranges count too (spacing and case ignored): a reprint that corrects only those is imported.
@@ -63,35 +64,64 @@ const isAmended = (r: StoredReport): boolean => r.extract?.amended === true
 // Import-time checks
 // ---------------------------------------------------------------------------
 
+type PrintedDay = Pick<PrintedDate, 'iso' | 'candidates'>
+
 /** Days a printed collection date may be (one when read, two when it is ambiguous). */
-function collectedDays(ext: { collected: Pick<PrintedDate, 'iso' | 'candidates'> | null }): string[] {
-  if (!ext.collected) return []
-  if (ext.collected.iso) return [ext.collected.iso.slice(0, 10)]
-  return ext.collected.candidates.map((c) => c.slice(0, 10))
+const printedDays = (d: PrintedDay | null): string[] => (d ? (d.iso ? [d.iso] : d.candidates) : []).map((x) => x.slice(0, 10))
+
+/** The open question about a stored report's collection date, if there is one. */
+const openDate = (store: Store, r: StoredReport) => store.listDateQuestions(r.id).find((x) => x.field === 'collectedAt' && !x.answer)
+
+/** A stored report's collection day once nothing about it is open any more, else null: until then the stored date is only
+ *  a suggestion, also when it is the only one offered (audit of 1.4.0, round 3). */
+function settledDay(store: Store, r: StoredReport): string | null {
+  return openDate(store, r) ? null : r.collectedAt.slice(0, 10)
 }
 
-/** A report already in the profile that this reading repeats exactly (rows as printed), or null. */
-export function identicalReport(store: Store, profileId: string, ext: ExtractedReport): StoredReport | null {
+/**
+ * A report already in the profile that this reading repeats exactly (rows as printed), or null. `collected` is the date
+ * as the import settles it: the lab's remembered format can tell 1 February from 2 January.
+ */
+export function identicalReport(store: Store, profileId: string, ext: ExtractedReport, collected: PrintedDay | null = ext.collected): StoredReport | null {
   if (!ext.accession) return null
-  const days = collectedDays(ext)
+  const days = printedDays(collected)
   const rows = ext.rows.filter((r) => r.current)
   if (days.length === 0 || rows.length === 0) return null
   // Name, value, unit, range and flag as printed: a reprint that corrects only one of those is a new reading, not a repeat
   // (audit A37).
   const key = (name: string, text: string, unit: string | null, ref: string | null, flag: string | null): string =>
     `${norm(name)}|${normText(text)}|${looseText(unit)}|${looseText(ref)}|${flagMeaning(flag)}`
-  const want = rows.map((r) => key(r.reportedName, r.reportedText, r.unit, r.refText, r.labFlag)).sort()
+  const want = rows.map((r) => ({ row: r, key: key(r.reportedName, r.reportedText, r.unit, r.refText, r.labFlag) }))
   for (const r of store.reportsByAccession(profileId, ext.accession)) {
-    if (!sameLabAs(store, r.labName, ext.labName) || isAmended(r) !== ext.amended || !days.includes(r.collectedAt.slice(0, 10))) continue
-    const saved = store.listReportResults(r.id)
-    const have = saved
-      .map((x) => key(x.reportedName, x.reportedText, x.review ? x.review.printedUnit : x.unit, x.review ? x.review.printedRef : x.refText, x.review ? x.review.printedFlag : x.labFlag))
-      .sort()
-    // A reprint that corrects the method or the sample is a new reading too; one that prints neither says nothing.
-    const other = rows.some((x) => saved.some((s) => s.reportedName === x.reportedName && detailChanged(s, x) && !saved.some((t) => t.reportedName === x.reportedName && !detailChanged(t, x))))
-    if (have.length === want.length && have.every((k, i) => k === want[i]) && !other) return r
+    // A date still open is compared as printed; one that was not printed at all can't be the same.
+    const q = openDate(store, r)
+    const own = q ? (q.printed ? q.options.map((o) => o.iso.slice(0, 10)) : []) : [r.collectedAt.slice(0, 10)]
+    if (!sameLabAs(store, r.labName, ext.labName) || isAmended(r) !== ext.amended || !days.some((d) => own.includes(d))) continue
+    const saved = store
+      .listReportResults(r.id)
+      .map((x) => ({ row: x, key: key(x.reportedName, x.reportedText, x.review ? x.review.printedUnit : x.unit, x.review ? x.review.printedRef : x.refText, x.review ? x.review.printedFlag : x.labFlag) }))
+    // Row by row: a reprint that corrects the method or the sample is a new reading too; one that prints neither says nothing.
+    if (pairAll(want, saved, (a, b) => a.key === b.key && !detailChanged(a.row, b.row))) return r
   }
   return null
+}
+
+/** Can every item of one list be paired with its own item of the other? */
+function pairAll<A, B>(a: A[], b: B[], fits: (x: A, y: B) => boolean): boolean {
+  if (a.length !== b.length) return false
+  const pairOf = new Map<B, A>()
+  const place = (x: A, tried: Set<B>): boolean => {
+    for (const y of b) {
+      if (tried.has(y) || !fits(x, y)) continue
+      tried.add(y)
+      const holder = pairOf.get(y)
+      if (holder !== undefined && !place(holder, tried)) continue
+      pairOf.set(y, x)
+      return true
+    }
+    return false
+  }
+  return a.every((x) => place(x, new Set()))
 }
 
 /** Plain sentence naming a report already in HealthLine, for a refused import. */
@@ -114,26 +144,22 @@ export interface AmendPlan {
   askAboutId: string | null
 }
 
-/** Days a stored report's collection date may be: every date still offered while the question is open. */
-function storedDays(store: Store, r: StoredReport): string[] {
-  const q = store.listDateQuestions(r.id).find((x) => x.field === 'collectedAt' && !x.answer)
-  return q ? q.options.map((o) => o.iso.slice(0, 10)) : [r.collectedAt.slice(0, 10)]
-}
-
 /**
- * What an incoming reading means for amendments: called by the import before the report is saved, and by Retry when
- * recovered pages change what is known (`selfId`, the report itself). Labs reuse numbers, so the number alone never
- * replaces anything (audit A2): both must name the same lab and print one and the same collection day. A lab that could
- * not be read, or a date that can mean two days, settles nothing: Review asks.
+ * What an incoming reading means for amendments: called by the import before the report is saved, and by planAgain for a
+ * report already here (`selfId`). Labs reuse numbers, so the number alone never replaces anything (audit A2): both must
+ * name the same lab and have one and the same settled collection day. A lab that could not be read, or a date that is still
+ * open, settles nothing: Review asks. Reports Ali called different are left alone, whichever of them he said it on.
  */
-export function planAmendment(store: Store, profileId: string, ext: Pick<ExtractedReport, 'accession' | 'amended' | 'labName'> & { collected: Pick<PrintedDate, 'iso' | 'candidates'> | null }, selfId: string | null = null): AmendPlan {
+export function planAmendment(store: Store, profileId: string, ext: Pick<ExtractedReport, 'accession' | 'amended' | 'labName'> & { collected: PrintedDay | null }, selfId: string | null = null): AmendPlan {
   const none: AmendPlan = { supersedesReportId: null, storeSuperseded: false, linkAmendmentId: null, askAboutId: null }
   if (!ext.accession) return none
-  const same = store.reportsByAccession(profileId, ext.accession).filter((r) => r.id !== selfId && r.status !== 'superseded' && sameLabAs(store, r.labName, ext.labName))
-  const days = collectedDays(ext)
-  const oneDay = (list: string[]): string | null => (new Set(list).size === 1 ? list[0] : null)
-  const day = oneDay(days)
-  const sure = same.filter((r) => day !== null && labKnown(ext.labName) && labKnown(r.labName) && oneDay(storedDays(store, r)) === day)
+  const own = selfId ? store.amendmentFamily(selfId) : []
+  const same = store
+    .reportsByAccession(profileId, ext.accession)
+    .filter((r) => !own.includes(r.id) && r.status !== 'superseded' && sameLabAs(store, r.labName, ext.labName) && !(selfId && store.keptApart(selfId, r.id)))
+  const days = new Set(printedDays(ext.collected))
+  const day = days.size === 1 ? [...days][0] : null
+  const sure = same.filter((r) => day !== null && labKnown(ext.labName) && labKnown(r.labName) && settledDay(store, r) === day)
   // The newest report first; a confirmed one before one waiting for review.
   const pick = (list: StoredReport[]): StoredReport | null => list.find((r) => r.status === 'confirmed') ?? list[0] ?? null
   if (ext.amended) {
@@ -148,6 +174,25 @@ export function planAmendment(store: Store, profileId: string, ext: Pick<Extract
   // Only an amendment already confirmed replaces the original at once. While the amendment still waits for review,
   // the original waits too: confirming the amendment supersedes it, and discarding the amendment leaves it usable.
   return { ...none, storeSuperseded: amendment.status === 'confirmed', linkAmendmentId: link }
+}
+
+/**
+ * Plans a saved report again with what is known about it now, exactly as an import would (a page recovered by Retry, a
+ * date answered, a link that did not hold). A report that already amends another, or an original that already has its
+ * amendment, is left as it is.
+ */
+export function planAgain(store: Store, reportId: string): void {
+  const r = store.getReport(reportId)
+  if (!r || r.status === 'superseded' || r.supersedesReportId || (!isAmended(r) && store.amendmentFamily(r.id).length > 1)) return
+  const day = settledDay(store, r)
+  const plan = planAmendment(store, r.profileId, { accession: r.accession, amended: isAmended(r), labName: r.labName, collected: day ? { iso: day, candidates: [] } : null }, r.id)
+  if (r.extract && (r.extract.amendQuestion?.reportId ?? null) !== plan.askAboutId)
+    store.updateReportHeader(r.id, { extract: { ...r.extract, amendQuestion: plan.askAboutId ? { reportId: plan.askAboutId } : null } })
+  if (!plan.supersedesReportId && !plan.linkAmendmentId) return
+  if (plan.supersedesReportId) store.setSupersedes(r.id, plan.supersedesReportId)
+  applyAmendLink(store, plan, r.id)
+  if (r.status === 'confirmed') store.settleAmendment(r.id)
+  else if (plan.storeSuperseded) store.supersede(r.id)
 }
 
 /** The first report of an amendment family: the one that replaces nothing. */
@@ -170,65 +215,70 @@ export function applyAmendLink(store: Store, plan: AmendPlan, newReportId: strin
 // Review
 // ---------------------------------------------------------------------------
 
-/** The question still worth asking: the other report is still here and in use, and this one is not linked to it. Asked on
- *  an added report too, when a page read later raised it (audit A10). */
+/** The question still worth asking (store.openAmendQuestion). Asked on an added report too, when a page read later raised it
+ *  (audit A10). */
 export function amendQuestionOf(store: Store, report: StoredReport): ReviewView['amendQuestion'] {
-  const q = report.extract?.amendQuestion
-  if (!q || q.different || report.status === 'superseded' || report.supersedesReportId) return null
-  const other = store.getReport(q.reportId)
-  if (!other || other.status === 'superseded' || other.supersedesReportId === report.id) return null
-  return { reportId: other.id, labName: other.labName, collectedAt: other.collectedAt, accession: report.accession, thisIsAmended: isAmended(report) }
+  const other = store.openAmendQuestion(report)
+  return other && { reportId: other.id, labName: other.labName, collectedAt: other.collectedAt, accession: report.accession, thisIsAmended: isAmended(report) }
 }
 
 /** Ali's answer: are the two reports versions of one report? The amended one replaces the other, never by itself before it is confirmed. */
 export function answerAmendQuestion(store: Store, reportId: unknown, same: unknown): void {
   if (typeof reportId !== 'string') throw new Error('Report id must be text.')
   if (typeof same !== 'boolean') throw new Error('Answer yes or no.')
-  const report = store.getReport(reportId)
-  if (!report?.extract) throw new Error('That report is no longer in HealthLine.')
-  const q = amendQuestionOf(store, report)
-  if (!q) return
-  const extract = { ...report.extract, amendQuestion: same ? null : { reportId: q.reportId, different: true } }
+  if (!store.getReport(reportId)?.extract) throw new Error('That report is no longer in HealthLine.')
   store.transaction(() => {
-    store.updateReportHeader(report.id, { extract })
-    if (!same) return
-    if (q.thisIsAmended) {
-      store.setSupersedes(report.id, q.reportId)
-      store.settleAmendment(report.id)
+    dropWrongLinks(store, reportId)
+    const report = store.getReport(reportId)!
+    const q = amendQuestionOf(store, report)
+    if (!q) return
+    if (!same) {
+      store.saveAmendAnswer(report.id, q.reportId, false)
+      planAgain(store, report.id) // another report with this number may still have to be asked about
       return
     }
-    const other = store.getReport(q.reportId)!
-    store.setSupersedes(rootOf(store, other.id), report.id)
-    if (other.status === 'confirmed') store.supersede(report.id)
+    const [amended, original] = q.thisIsAmended ? [report.id, q.reportId] : [rootOf(store, q.reportId), report.id]
+    store.saveAmendAnswer(report.id, q.thisIsAmended ? original : amended, true)
+    store.updateReportHeader(report.id, { extract: { ...store.getReport(report.id)!.extract!, amendQuestion: null } })
+    store.setSupersedes(amended, original)
+    if (report.status === 'confirmed') store.settleAmendment(report.id)
+    else if (!q.thisIsAmended && store.getReport(q.reportId)!.status === 'confirmed') store.supersede(report.id)
   })
 }
 
 /**
- * After the collection date was settled: what could only be asked before may now be certain, and the reports are linked as
- * the import would have. A link made while the date could still mean another day (a report imported by an older version)
- * no longer holds when the two days differ: Review asks instead (audit A2).
+ * Links that don't hold: an amendment still waiting for review that points at a report of another day, or of a day nobody
+ * has settled, without Ali having said they are one report (version 1.4.0 linked by the number alone). They are undone and
+ * asked about instead, before anything is replaced. Every screen and action that uses a link comes through here first.
+ * Returns the reports that changed.
  */
+export function dropWrongLinks(store: Store, reportId: string): string[] {
+  const changed: string[] = []
+  for (const id of store.getReport(reportId) ? store.amendmentFamily(reportId) : []) {
+    const amended = store.getReport(id)
+    const original = amended?.supersedesReportId ? store.getReport(amended.supersedesReportId) : null
+    if (!amended?.extract || !original || amended.status !== 'pending_review' || store.amendAnswer(amended.id, original.id)) continue
+    const day = settledDay(store, amended)
+    if (day === null || settledDay(store, original) === day) continue // its own open date is answered before it can be confirmed
+    store.transaction(() => {
+      store.setSupersedes(amended.id, null)
+      // Older versions could retire the original while the amendment still waited.
+      if (!store.amendmentFamily(original.id).some((x) => store.getReport(x)?.status === 'confirmed')) store.restoreUnconfirmedOriginal(original.id)
+      planAgain(store, amended.id)
+      const now = store.getReport(amended.id)!
+      if (!now.supersedesReportId && !now.extract?.amendQuestion) store.updateReportHeader(now.id, { extract: { ...now.extract!, amendQuestion: { reportId: original.id } } })
+    })
+    changed.push(amended.id, original.id)
+  }
+  return changed
+}
+
+/** After a date was settled: what could only be asked before may now be certain, and the reports are linked as the import
+ *  would have; a link that no longer holds is asked about instead (audit A2). */
 export function recheckAmendLinks(store: Store, reportId: string): void {
-  const report = store.getReport(reportId)
-  if (!report || report.status !== 'pending_review') return
-  const unlink = (amended: StoredReport, original: StoredReport | null): void => {
-    if (!original?.extract || !amended.extract || amended.status !== 'pending_review' || storedDays(store, original).includes(storedDays(store, amended)[0])) return
-    store.setSupersedes(amended.id, null)
-    store.updateReportHeader(amended.id, { extract: { ...amended.extract, amendQuestion: { reportId: original.id } } })
-  }
-  if (report.supersedesReportId) unlink(report, store.getReport(report.supersedesReportId))
-  else for (const id of store.amendmentFamily(report.id)) {
-    const child = store.getReport(id)
-    if (child?.supersedesReportId === report.id) unlink(child, report)
-  }
-  const now = store.getReport(reportId)!
-  if (!now.extract || now.extract.amendQuestion?.different || store.amendmentFamily(reportId).length > 1) return
-  const plan = planAmendment(store, now.profileId, { accession: now.accession, amended: isAmended(now), labName: now.labName, collected: { iso: now.collectedAt, candidates: [] } }, reportId)
-  if (!plan.supersedesReportId && !plan.linkAmendmentId) return
-  store.updateReportHeader(reportId, { extract: { ...now.extract, amendQuestion: null } })
-  if (plan.supersedesReportId) store.setSupersedes(reportId, plan.supersedesReportId)
-  applyAmendLink(store, plan, reportId)
-  if (plan.storeSuperseded) store.supersede(reportId)
+  if (store.getReport(reportId)?.status !== 'pending_review') return
+  dropWrongLinks(store, reportId)
+  planAgain(store, reportId)
 }
 
 /** The earlier report this one amends (set at import), or null. */
