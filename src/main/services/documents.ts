@@ -329,14 +329,16 @@ export function updateDocument(store: Store, id: unknown, input: unknown): Docum
 /** Removes the document, its stored file, its text and its links. */
 export function removeDocument(store: Store, id: unknown): DocumentsView {
   const d = documentOf(store, id)
-  // The file goes first: if Windows refuses (another program has it open), the document stays whole and listed,
-  // never a record gone with its medical file left behind.
-  try {
-    removeOriginal(store, d.storedPath)
-  } catch {
-    throw new Error(`HealthLine couldn\u2019t delete its copy of \u201c${d.title}\u201d. Close any program that has it open and try again.`)
-  }
-  store.deleteDocument(d.id)
+  // Both or neither (audit A68): the entry goes first but is only final once the file is gone too. If the entry can't
+  // be deleted the file is never touched; if Windows refuses the file (another program has it open) the entry comes back.
+  store.transaction(() => {
+    store.deleteDocument(d.id)
+    try {
+      removeOriginal(store, d.storedPath)
+    } catch {
+      throw new Error(`HealthLine couldn\u2019t delete its copy of \u201c${d.title}\u201d. Close any program that has it open and try again.`)
+    }
+  })
   store.markAiOutdated(d.profileId, AI_KINDS_USING_TIMELINE)
   return buildDocuments(store, d.profileId)
 }

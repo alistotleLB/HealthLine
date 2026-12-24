@@ -12,7 +12,7 @@ import { getApi } from '../api'
 import { AddEntryDialog, EntryDialog } from '../components/TimelineDialogs'
 import { errorText } from '../lib/errors'
 import { MeasurementScreen } from './MeasurementScreen'
-import { plural } from '../lib/format'
+import { notHereText, plural } from '../lib/format'
 import { KIND_ICON, KIND_LABEL } from '../lib/timelineKinds'
 import '../styles/timeline.css'
 
@@ -542,16 +542,17 @@ export function TimelineScreen({
   const shown = useMemo(() => (view ? view.entries.filter((e) => matchesFilter(e, filter) && matchesSearch(e, query)) : []), [view, filter, query])
   const selected = shown.find((e) => e.key === selectedKey) ?? shown[0] ?? null
 
-  // Opened from Search for an entry that has since gone: say so, and don't pass another entry off as it.
+  // Opened from Search (or an old link) for an entry that has since gone or is another person's: say so, and don't
+  // pass another entry off as it.
   const checkedFocus = useRef(false)
   useEffect(() => {
-    if (!view || !focusKey || checkedFocus.current) return
+    if (!view || !profile || !focusKey || checkedFocus.current) return
     checkedFocus.current = true
     if (!view.entries.some((e) => e.key === focusKey)) {
       focusRow.current = false
-      setFlash('That entry is no longer on your timeline.')
+      setFlash(notHereText('entry', profile.name))
     }
-  }, [view, focusKey])
+  }, [view, profile, focusKey])
 
   useEffect(() => {
     if (!view) return

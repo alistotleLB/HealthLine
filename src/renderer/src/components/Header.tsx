@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { Check, ChevronDown, Folder, Info, LayoutList, MessageSquareText, PenLine, Search, Settings, TestTube, TrendingUp, Trash2, Upload, User, UserPlus } from 'lucide-react'
 import type { Profile } from '../../../shared/types'
 import { getApi } from '../api'
@@ -116,6 +116,7 @@ function ProfileMenu({
               className="menu-item"
               onClick={() => {
                 setOpen(false)
+                button.current?.focus() // the item is about to go; a question asked first gives focus back here
                 if (p.id !== profile?.id) onSwitch(p.id)
               }}
             >
@@ -131,6 +132,7 @@ function ProfileMenu({
               className="menu-item"
               onClick={() => {
                 setOpen(false)
+                button.current?.focus()
                 onNewProfile()
               }}
             >
@@ -147,6 +149,7 @@ function ProfileMenu({
               className="menu-item"
               onClick={() => {
                 setOpen(false)
+                button.current?.focus()
                 onDeleteProfile(profile)
               }}
             >
@@ -165,6 +168,7 @@ function ProfileMenu({
                 className="menu-item"
                 onClick={() => {
                   setOpen(false)
+                  button.current?.focus()
                   onOpenSettings()
                 }}
               >
@@ -199,7 +203,7 @@ function ProfileMenu({
 
 /** Search everything from any screen (Ali 2026-12-13, "Both"). A box on wide windows, a magnifier button where the
  *  header has no room for one; both lead to the Search page, which has the full box. Hidden on the Search page itself. */
-function HeaderSearch({ onSearch }: { onSearch: (query: string, replace: boolean) => void }) {
+function HeaderSearch({ onSearch }: { onSearch: (query: string, replace: boolean) => boolean }) {
   const [value, setValue] = useState('')
   // Letters typed before the Search page has opened replace its address rather than adding one per letter.
   const opened = useRef(false)
@@ -223,15 +227,13 @@ function HeaderSearch({ onSearch }: { onSearch: (query: string, replace: boolean
             // while it opens).
             setValue(e.target.value)
             if (e.target.value.trim()) {
-              onSearch(e.target.value, opened.current)
-              opened.current = true
+              opened.current = onSearch(e.target.value, opened.current)
             }
           }}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.preventDefault()
-              onSearch(value, opened.current)
-              opened.current = true
+              opened.current = onSearch(value, opened.current)
             }
           }}
         />
@@ -254,6 +256,7 @@ export function Header({
   current,
   profile,
   showSearch,
+  onNavigate,
   onSearch,
   onImport,
   onAddByHand,
@@ -267,8 +270,10 @@ export function Header({
   current: NavKey | null
   profile: Profile | null
   showSearch: boolean
-  /** replace: change the address without a new history entry. */
-  onSearch: (query: string, replace: boolean) => void
+  /** A link of the top bar was clicked (its #/ address). */
+  onNavigate: (href: string) => void
+  /** replace: change the address without a new history entry. Returns false when it asked first instead of going. */
+  onSearch: (query: string, replace: boolean) => boolean
   onImport: () => void
   onAddByHand: () => void
   onSwitchProfile: (id: string) => void
@@ -279,9 +284,13 @@ export function Header({
   /** The ready update's notes (the header pill's "See what's new"). */
   onWhatsNew: () => void
 }) {
+  const follow = (e: ReactMouseEvent, href: string): void => {
+    e.preventDefault()
+    onNavigate(href)
+  }
   return (
     <header className="app-header">
-      <a className="brand" href="#/" aria-label="HealthLine, latest results">
+      <a className="brand" href="#/" onClick={(e) => follow(e, '#/')} aria-label="HealthLine, latest results">
         <Logo />
         <span className="brand-name">HealthLine</span>
       </a>
@@ -292,6 +301,7 @@ export function Header({
             <li key={key}>
               <a
                 href={href}
+                onClick={(e) => follow(e, href)}
                 className={key === current ? 'nav-item is-current' : 'nav-item'}
                 aria-current={key === current ? 'page' : undefined}
                 data-tour={key}

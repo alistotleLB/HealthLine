@@ -171,6 +171,14 @@ describe('changing and removing', () => {
     expect(buildDocuments(store, pid).documents.map((d) => d.id)).toEqual([id])
   })
 
+  it('keeps the document and its file when the entry cannot be deleted (audit A68)', () => {
+    const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
+    store.db.exec("CREATE TRIGGER no_delete BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END")
+    expect(() => removeDocument(store, id)).toThrow('disk I/O error')
+    expect(buildDocuments(store, pid).documents.map((d) => d.id)).toEqual([id])
+    expect(files()).toHaveLength(1)
+  })
+
   it('refuses details that are not text instead of erasing them', () => {
     const id = (addDocuments(store, pid, [{ ...details, file: { name: 'a.pdf', bytes: pdf(['a']) } }], stub('x')).outcomes[0] as { documentId: string }).documentId
     expect(() => updateDocument(store, id, { ...details, note: 42 as never })).toThrow('The note must be text.')

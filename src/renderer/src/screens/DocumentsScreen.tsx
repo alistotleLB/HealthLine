@@ -9,7 +9,7 @@ import { fmtDay } from '../../../core/days'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
 import { errorText } from '../lib/errors'
-import { plural } from '../lib/format'
+import { notHereText, plural } from '../lib/format'
 import { forgetDoc, thumbnail } from '../lib/docs'
 import { SourcePage } from '../components/SourcePage'
 import { kindWord, SHELVES } from '../lib/documentKinds'
@@ -188,6 +188,14 @@ export function DocumentsScreen({
   useEffect(() => {
     if (load.state === 'ready' && selected && !docs.some((d) => d.id === selected)) setSelected(null)
   }, [load.state, docs, selected])
+
+  // Opened by a link to a document that has gone or is another person's (Alt+Left after switching, audit V1): say so.
+  const checkedFocus = useRef(false)
+  useEffect(() => {
+    if (load.state !== 'ready' || !profile || !focusId || checkedFocus.current) return
+    checkedFocus.current = true
+    if (!docs.some((d) => d.id === focusId)) setFlash(notHereText('document', profile.name))
+  }, [load.state, docs, focusId, profile])
 
   const act = async (fn: () => Promise<DocumentsView>, done: string): Promise<boolean> => {
     if (busy) return false

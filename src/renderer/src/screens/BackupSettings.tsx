@@ -2,7 +2,7 @@
 // native dialogs by the main process; this screen only shows them. Restore is confirmed in the app's own dialog.
 import { useCallback, useEffect, useState } from 'react'
 import { FolderOpen, LoaderCircle } from 'lucide-react'
-import { missingFilesSentence } from '../../../shared/backup-words'
+import { missingFilesSentence, restoreMissingSentence } from '../../../shared/backup-words'
 import type { BackupFrequency, BackupSchedule, BackupSummary, RestorePickResult } from '../../../shared/types'
 import { getApi } from '../api'
 import { Dialog } from '../components/Dialog'
@@ -224,7 +224,7 @@ export function BackupSettings() {
             <p className={schedule.last && !schedule.last.ok ? 'backup-auto-status field-error' : 'backup-auto-status'} role="status">
               {autoLine(schedule)}
             </p>
-            <p className="caption">HealthLine keeps the newest 5 automatic backups in this folder. It checks when it opens and every hour while it is open.</p>
+            <p className="caption">HealthLine keeps the newest 5 automatic backups it saved in this folder, and always the last complete one. It checks when it opens and every hour while it is open.</p>
           </>
         )}
         {autoError && (
@@ -284,6 +284,7 @@ export function BackupSettings() {
                   {plural(restore.summary.files, 'stored file', 'stored files')} ({size(restore.summary.sizeBytes)})
                 </dd>
               </dl>
+              {restore.summary.missingFiles.length > 0 && <p className="field-error">{restoreMissingSentence(restore.summary.missingFiles)}</p>}
               <p className="field-error">This replaces everything now in HealthLine on this computer.</p>
               <p className="caption backup-path">
                 A copy of your current data is saved first, in {restore.safetyFolder}. HealthLine restarts when the restore is done. Your AI key is not

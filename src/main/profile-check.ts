@@ -19,6 +19,36 @@ export function requireActiveReport(store: Store, reportId: unknown): string {
   return reportId
 }
 
+export type OwnedItem = 'document' | 'medicine' | 'dose' | 'measurement' | 'event' | 'question'
+
+const ITEM_WORDS: Record<OwnedItem, string> = { document: 'document', medicine: 'medicine', dose: 'medicine', measurement: 'measurement', event: 'entry', question: 'question' }
+
+function ownerOf(store: Store, what: OwnedItem, id: string): string | null {
+  switch (what) {
+    case 'document':
+      return store.getDocument(id)?.profileId ?? null
+    case 'dose':
+      return ownerOf(store, 'medicine', store.spanMedicineId(id) ?? '')
+    case 'medicine':
+      return store.getMedicine(id)?.profileId ?? null
+    case 'measurement':
+      return store.measurementProfile(id)
+    case 'event':
+      return store.timelineEventProfile(id)
+    case 'question':
+      return store.questionProfile(id)
+  }
+}
+
+/** The same for a document, a timeline item or a doctor question sent on its own (audit V1). An item that is gone, or
+ *  an id that isn't text, is left to the service, which says so in its own words. */
+export function requireActiveItem(store: Store, what: OwnedItem, id: unknown): unknown {
+  const owner = typeof id === 'string' ? ownerOf(store, what, id) : null
+  if (owner !== null && owner !== store.getActiveProfile()?.id)
+    throw new Error(`This ${ITEM_WORDS[what]} is ${store.getProfile(owner)?.name ?? 'another person'}'s. Switch to that profile to open it.`)
+  return id
+}
+
 /** A report id sent with a profile id: refused when the report belongs to another profile. A report that no longer
  *  exists is left to the service, which already says so in its own words (or falls back, as Compare does). */
 export function requireReportOf(store: Store, profileId: string, reportId: unknown): string {
